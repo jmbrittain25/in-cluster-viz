@@ -54,6 +54,7 @@ jobs:
         run: |
           printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes: [{role: control-plane}, {role: worker}, {role: worker}, {role: worker}]\n' > /tmp/kind.yaml
           kind create cluster --wait 3m --config /tmp/kind.yaml
+          kubectl wait --for condition=Ready nodes --all --timeout 3m
           kind load docker-image in-cluster-viz:dev
       - run: kubectl apply -k deploy/k8s/demo
       - name: Wait for every pod
