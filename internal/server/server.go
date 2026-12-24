@@ -92,7 +92,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/datasets/{ds}", s.handle(s.deleteDataset))
 	mux.HandleFunc("GET /api/recordings", s.handle(s.recordings))
 	// Other web sites must not be able to load or delete datasets.
-	return http.NewCrossOriginProtection().Handler(mux)
+	safe := http.NewCrossOriginProtection().Handler(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		safe.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) handle(f func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
@@ -317,7 +324,8 @@ func view(r *http.Request) (store.View, error) {
 	if err := errors.Join(e1, e2, e3, e4, e5); err != nil {
 		return store.View{}, badRequest("z, x, y, w and h must be whole numbers")
 	}
-	if z < 0 || z > 19 || w < 1 || h < 1 || w > 4096 || h > 4096 {
+	const far = 1 << 40
+	if z < 0 || z > 19 || w < 1 || h < 1 || w > 4096 || h > 4096 || x < -far || x > far || y < -far || y > far {
 		return store.View{}, badRequest("picture area out of range")
 	}
 	return store.View{Level: uint(z + 8), X0: x, Y0: y, W: w, H: h}, nil

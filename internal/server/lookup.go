@@ -503,6 +503,7 @@ func (s *Server) loadDataset(w http.ResponseWriter, r *http.Request) error {
 			slog.Error("load failed", "dataset", in.Name, "err", err)
 		}
 	}()
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	return reply(w, in)
 }
