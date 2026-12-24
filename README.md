@@ -164,8 +164,8 @@ kubectl apply -k deploy/k8s/demo
 kubectl -n viz port-forward svc/viz 8080:80
 ```
 
-These files pass validation against the Kubernetes schemas but have not run in a
-cluster yet.
+These files are accepted by a real Kubernetes API server (1.38), under its strictest
+pod security policy too, but have not run in a cluster yet.
 
 ## Develop
 

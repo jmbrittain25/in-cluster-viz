@@ -11,10 +11,11 @@ spec:
     metadata:
       labels: {app: clickhouse}
     spec:
-      securityContext: {fsGroup: 101}
+      securityContext: {runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, fsGroup: 101, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: clickhouse
           image: clickhouse/clickhouse-server:26.12.5.12
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           env:
             - {name: CLICKHOUSE_DB, value: viz}
             - name: CLICKHOUSE_USER
@@ -68,10 +69,11 @@ spec:
       # A service called kafka would otherwise set KAFKA_PORT, which the image
       # takes for a setting.
       enableServiceLinks: false
-      securityContext: {fsGroup: 1000}
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: kafka
           image: apache/kafka:4.3.1
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           env:
             - {name: KAFKA_NODE_ID, value: "1"}
             - {name: KAFKA_PROCESS_ROLES, value: "broker,controller"}
@@ -125,9 +127,11 @@ spec:
     metadata:
       labels: {app: s3}
     spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: s3
           image: versity/versitygw:v1.12.0
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           args: [posix, /data]
           env:
             - name: ROOT_ACCESS_KEY
