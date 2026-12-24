@@ -541,62 +541,82 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 	}
 
 	var rowsFound atomic.Uint64
-	rowsOf := func(t TableMap, sql func(t TableMap, dataset, source string) string, f objstore.Object) func(context.Context) error {
+	rowsOf := func(t TableMap, sql func(t TableMap, dataset, source string) string, files []objstore.Object) func(context.Context) error {
 		return func(ctx context.Context) error {
-			if f.Size == 0 {
-				return nil
-			}
-			from := s3Source(os.Config, f.Key, t.Format)
-			has, err := s.columns(ctx, from)
+			alike, err := s.alike(ctx, os.Config, t, files)
 			if err != nil {
 				return err
 			}
-			fit, err := t.fit(has)
-			if err != nil {
-				return err
+			for _, a := range alike {
+				from := s3Source(os.Config, t.Format, a.keys...)
+				var n uint64
+				if err := s.Conn.QueryRow(ctx, "SELECT count() FROM "+from).Scan(&n); err != nil {
+					return culprit(err, a.keys)
+				}
+				rowsFound.Add(n)
+				if err := s.Conn.Exec(ctx, sql(a.table, name, from)); err != nil {
+					return culprit(err, a.keys)
+				}
 			}
-			var n uint64
-			if err := s.Conn.QueryRow(ctx, "SELECT count() FROM "+from).Scan(&n); err != nil {
-				return err
-			}
-			rowsFound.Add(n)
-			return s.Conn.Exec(ctx, sql(fit, name, from))
+			return nil
 		}
 	}
 	type job struct {
-		o   objstore.Object
-		run func(context.Context) error
+		files []objstore.Object
+		size  int64
+		run   func(context.Context) error
 	}
 	var jobs []job
 	var total int64
+	count := 0
 	for _, p := range parts {
 		for kind, files := range p.files {
-			for _, f := range files {
-				if _, ok := loaded[f.Key]; ok {
-					continue
+			files = slices.DeleteFunc(slices.Clone(files), func(f objstore.Object) bool { _, ok := loaded[f.Key]; return ok })
+			slices.SortFunc(files, func(a, b objstore.Object) int { return strings.Compare(a.Key, b.Key) })
+			one := func(f func(ctx context.Context, key string) error) func([]objstore.Object) func(context.Context) error {
+				return func(files []objstore.Object) func(context.Context) error {
+					return func(ctx context.Context) error {
+						for _, o := range files {
+							if err := f(ctx, o.Key); err != nil {
+								return fmt.Errorf("%s: %w", path.Base(o.Key), err)
+							}
+						}
+						return nil
+					}
 				}
-				j := job{o: f}
-				switch kind {
-				case "orbits":
-					j.run = func(ctx context.Context) error { return s.loadOrbits(ctx, os, name, f.Key, p.HalfFOVDeg) }
-				case "sensors":
-					j.run = func(ctx context.Context) error { return s.loadSensors(ctx, os, name, f.Key) }
-				case "tasks":
-					j.run = func(ctx context.Context) error { return s.loadTasks(ctx, os, name, f.Key) }
-				case "measurements":
-					j.run = rowsOf(p.Measurements, TableMap.measurementsSQL, f)
-				case "tracks":
-					j.run = rowsOf(p.Tracks, TableMap.tracksSQL, f)
-				case "truth":
-					j.run = rowsOf(p.Truth, TableMap.truthSQL, f)
+			}
+			var run func([]objstore.Object) func(context.Context) error
+			switch kind {
+			case "orbits":
+				run = one(func(ctx context.Context, key string) error { return s.loadOrbits(ctx, os, name, key, p.HalfFOVDeg) })
+			case "sensors":
+				run = one(func(ctx context.Context, key string) error { return s.loadSensors(ctx, os, name, key) })
+			case "tasks":
+				run = one(func(ctx context.Context, key string) error { return s.loadTasks(ctx, os, name, key) })
+			case "measurements":
+				run = func(fs []objstore.Object) func(context.Context) error {
+					return rowsOf(p.Measurements, TableMap.measurementsSQL, fs)
+				}
+			case "tracks":
+				run = func(fs []objstore.Object) func(context.Context) error {
+					return rowsOf(p.Tracks, TableMap.tracksSQL, fs)
+				}
+			case "truth":
+				run = func(fs []objstore.Object) func(context.Context) error { return rowsOf(p.Truth, TableMap.truthSQL, fs) }
+			}
+			for _, fs := range bundles(files) {
+				j := job{files: fs, run: run(fs)}
+				for _, f := range fs {
+					j.size += f.Size
 				}
 				jobs = append(jobs, j)
-				total += f.Size
+				total += j.size
+				count += len(fs)
 			}
 		}
 	}
 	// The same order each time, oldest first where names hold the time.
-	slices.SortFunc(jobs, func(a, b job) int { return strings.Compare(a.o.Key, b.o.Key) })
+	slices.SortFunc(jobs, func(a, b job) int { return strings.Compare(a.files[0].Key, b.files[0].Key) })
 
 	begun := time.Now()
 	before := d.Measurements + d.Tracks + d.Truth
@@ -624,15 +644,26 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 	}()
 	for _, j := range jobs {
 		g.Go(func() error {
-			const mark = "INSERT INTO loaded_files (dataset, key, size, done, etag) VALUES (?, ?, ?, ?, ?)"
-			if err := s.Conn.Exec(gctx, mark, name, j.o.Key, uint64(j.o.Size), false, j.o.ETag); err != nil {
+			mark := func(done bool) error {
+				b, err := s.Conn.PrepareBatch(gctx, "INSERT INTO loaded_files (dataset, key, size, done, etag)")
+				if err != nil {
+					return err
+				}
+				for _, f := range j.files {
+					if err := b.Append(name, f.Key, uint64(f.Size), done, f.ETag); err != nil {
+						return err
+					}
+				}
+				return b.Send()
+			}
+			if err := mark(false); err != nil {
 				return err
 			}
 			if err := j.run(gctx); err != nil {
-				return fmt.Errorf("%s: %w", path.Base(j.o.Key), plain(err))
+				return err
 			}
-			done.Add(j.o.Size)
-			return s.Conn.Exec(gctx, mark, name, j.o.Key, uint64(j.o.Size), true, j.o.ETag)
+			done.Add(j.size)
+			return mark(true)
 		})
 	}
 	err = g.Wait()
@@ -651,18 +682,109 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 		d.Message = fmt.Sprintf("Left out %d of %d rows, which have no valid time or place.", found-kept, found)
 	}
 	save()
-	slog.Info("dataset loaded", "name", name, "files", len(jobs), "measurements", d.Measurements, "took", time.Since(begun).Round(100*time.Millisecond))
+	slog.Info("dataset loaded", "name", name, "files", count, "measurements", d.Measurements, "took", time.Since(begun).Round(100*time.Millisecond))
 	return nil
 }
 
-// s3Source is a ClickHouse table expression for one object.
-func s3Source(c objstore.Config, key, format string) string {
+// bundles splits files into groups to load at once. Small files take the
+// database about as long as large ones, so many of those go together.
+func bundles(files []objstore.Object) [][]objstore.Object {
+	const most, enough = 100, 16 << 20 // files, bytes
+	var out [][]objstore.Object
+	var size int64
+	alone := false
+	for _, f := range files {
+		// A list of names cannot hold one with a comma or such.
+		was := alone
+		alone = escape(f.Key) != f.Key
+		if n := len(out); n > 0 && !alone && !was && len(out[n-1]) < most && size+f.Size <= enough {
+			out[n-1] = append(out[n-1], f)
+			size += f.Size
+		} else {
+			out = append(out, []objstore.Object{f})
+			size = f.Size
+		}
+	}
+	return out
+}
+
+// set is files that hold the same columns, and how to read those.
+type set struct {
+	table TableMap
+	keys  []string
+}
+
+// alike sorts files by the columns they have. Read together, a column that some
+// of them lack would be zero in those without a word.
+func (s *Store) alike(ctx context.Context, c objstore.Config, t TableMap, files []objstore.Object) ([]set, error) {
+	has, typed := make([][]string, len(files)), make([]string, len(files))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(4)
+	for i, f := range files {
+		if f.Size == 0 {
+			continue
+		}
+		g.Go(func() (err error) {
+			if has[i], typed[i], err = s.columns(gctx, s3Source(c, t.Format, f.Key)); err != nil {
+				return culprit(err, []string{f.Key})
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	var out []set
+	at := map[string]int{}
+	for i, f := range files {
+		if has[i] == nil {
+			continue
+		}
+		k, ok := at[typed[i]]
+		if !ok {
+			fit, err := t.fit(has[i])
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", path.Base(f.Key), err)
+			}
+			k, at[typed[i]] = len(out), len(out)
+			out = append(out, set{table: fit})
+		}
+		out[k].keys = append(out[k].keys, f.Key)
+	}
+	return out, nil
+}
+
+// culprit says which of some files made a query fail, as far as is known.
+func culprit(err error, keys []string) error {
+	name := path.Base(keys[0])
+	if len(keys) > 1 {
+		name = fmt.Sprintf("one of the %d files from %s to %s", len(keys), name, path.Base(keys[len(keys)-1]))
+		for _, k := range keys {
+			if strings.Contains(err.Error(), k) {
+				name = path.Base(k)
+				break
+			}
+		}
+	}
+	return fmt.Errorf("%s: %w", name, plain(err))
+}
+
+// s3Source is a ClickHouse table expression for some objects.
+func s3Source(c objstore.Config, format string, keys ...string) string {
 	auth := ""
 	if c.AccessKey != "" {
 		auth = quote(c.AccessKey) + ", " + quote(c.SecretKey) + ", "
 	}
 	// A key may hold characters that s3() would read as a pattern.
-	return fmt.Sprintf("s3(%s, %s%s)", quote(c.URL(escape(key))), auth, quote(format))
+	all := make([]string, len(keys))
+	for i, k := range keys {
+		all[i] = escape(k)
+	}
+	one := all[0]
+	if len(all) > 1 {
+		one = "{" + strings.Join(all, ",") + "}"
+	}
+	return fmt.Sprintf("s3(%s, %s%s)", quote(c.URL(one)), auth, quote(format))
 }
 
 // escape writes a key as a URL path in which nothing has a special meaning.
@@ -678,24 +800,26 @@ func escape(key string) string {
 	return b.String()
 }
 
-func (s *Store) columns(ctx context.Context, source string) (names []string, err error) {
+// columns gives the names of a file's columns, and all of those with their types.
+func (s *Store) columns(ctx context.Context, source string) (names []string, typed string, err error) {
 	rows, err := s.Conn.Query(ctx, "DESCRIBE TABLE "+source)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer rows.Close()
-	about := make([]string, len(rows.Columns())) // the first is the name
+	about := make([]string, len(rows.Columns())) // name and type come first
 	into := make([]any, len(about))
 	for i := range about {
 		into[i] = &about[i]
 	}
 	for rows.Next() {
 		if err := rows.Scan(into...); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		names = append(names, about[0])
+		typed += about[0] + " " + about[1] + "\n"
 	}
-	return names, rows.Err()
+	return names, typed, rows.Err()
 }
 
 // plain puts the errors that a wrong recording causes in words for the person

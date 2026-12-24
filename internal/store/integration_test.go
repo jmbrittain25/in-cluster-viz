@@ -261,3 +261,45 @@ func TestNewest(t *testing.T) {
 		}
 	}
 }
+
+// Many small files are loaded together, also when they do not all hold the same
+// columns, and one that cannot be read is named.
+func TestManySmallFiles(t *testing.T) {
+	ctx, st, obj := services(t)
+	const name, prefix = "integration-many", "tests/many"
+	t.Cleanup(func() { st.Delete(context.WithoutCancel(ctx), name) })
+	put := func(key, text string) {
+		t.Helper()
+		if err := obj.Put(ctx, prefix+key, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { obj.Remove(context.WithoutCancel(ctx), prefix+key) })
+	}
+	put("/mapping.yaml", "measurements: {format: CSVWithNames}\n")
+	for i := range 130 {
+		head, extra := "t,lon,lat,type", ""
+		switch i % 3 {
+		case 1:
+			head, extra = "t,lon,lat,type,value", ",7"
+		case 2: // in another order
+			put(fmt.Sprintf("/measurements/date=2026-03-01/hour=%02d/%d.csv", i%24, i), fmt.Sprintf("lat,lon,t,type\n10,%d,2026-03-01 00:%02d:01,air\n10,%d,2026-03-01 00:%02d:02,air\n", i, i%60, i, i%60))
+			continue
+		}
+		put(fmt.Sprintf("/measurements/date=2026-03-01/hour=%02d/%d.csv", i%24, i), fmt.Sprintf("%s\n2026-03-01 00:%02d:01,%d,10,air%s\n2026-03-01 00:%02d:02,%d,10,air%s\n", head, i%60, i, extra, i%60, i, extra))
+	}
+	put("/measurements/site a, b (1).csv", "t,lon,lat\n2026-03-01 00:00:01,5,10\n")
+	if err := st.Load(ctx, obj, name, prefix, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	var n, valued, right uint64
+	if err := st.Conn.QueryRow(ctx, "SELECT count(), countIf(value = 7), countIf(lat = 10) FROM measurements WHERE dataset = ?", name).Scan(&n, &valued, &right); err != nil {
+		t.Fatal(err)
+	}
+	if n != 261 || valued != 2*43 || right != n {
+		t.Errorf("%d rows, %d with a value, %d in the right place; want 261, 86, 261", n, valued, right)
+	}
+	put("/measurements/wrong.csv", "when,x,y\n1,2,3\n")
+	if err := st.Load(ctx, obj, name, prefix, false, nil); err == nil || !strings.Contains(err.Error(), "wrong.csv") {
+		t.Errorf("a file without the columns: %v", err)
+	}
+}
