@@ -54,7 +54,10 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	conn, err := clickhouse.Open(&clickhouse.Options{
 		Addr: strings.Split(cfg.Addr, ","), Auth: clickhouse.Auth{Database: cfg.Database, Username: cfg.User, Password: cfg.Password},
 		MaxOpenConns: 24, MaxIdleConns: 8, DialTimeout: 5 * time.Second,
-		Settings: clickhouse.Settings{"max_execution_time": 0},
+		Settings: clickhouse.Settings{"max_execution_time": 0,
+			// Ask the disk for all columns at once. On a slow or networked disk
+			// that makes the first look at a moment several times faster.
+			"local_filesystem_read_prefetch": 1},
 	})
 	if err != nil {
 		return nil, err
@@ -80,7 +83,8 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	}
 	fast, err := chpool.New(ctx, chpool.Options{
 		ClientOptions: ch.Options{Address: strings.Split(cfg.Addr, ",")[0], Database: cfg.Database, User: cfg.User, Password: cfg.Password,
-			Logger: zap.NewNop(), Compression: ch.CompressionDisabled},
+			Logger: zap.NewNop(), Compression: ch.CompressionDisabled,
+			Settings: []ch.Setting{{Key: "local_filesystem_read_prefetch", Value: "1"}}},
 		MaxConns: 24, MinConns: 1,
 	})
 	if err != nil {
