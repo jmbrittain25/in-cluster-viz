@@ -334,20 +334,22 @@ async function remove(d, button) {
 async function load(prefix, name) {
   $('load-error').hidden = true;
   try {
-    await api('api/datasets', { method: 'POST', body: JSON.stringify({ prefix, name }) });
+    const got = await (await api('api/datasets', { method: 'POST', body: JSON.stringify({ prefix, name }) })).json();
+    loads.add(got.name);
     setTimeout(pollSets, 300);
   } catch (e) { $('load-error').textContent = e.message; $('load-error').hidden = false; }
 }
 let setsTimer;
+const loads = new Set(); // names to report on once they are done
 async function pollSets() {
   clearTimeout(setsTimer);
-  const was = Object.fromEntries((S.sets || []).map(s => [s.name, s.status]));
   try { await datasets(); } catch (e) { trouble(e); setsTimer = setTimeout(pollSets, 5000); return; }
-  for (const s of S.sets) if (was[s.name] === 'loading' && s.status !== 'loading') toast(s.status === 'ready' ? `${s.name} is ready.` : `${s.name} did not load. ${s.message}`);
+  for (const s of S.sets) if (s.status === 'loading') loads.add(s.name);
+  for (const s of S.sets) if (loads.has(s.name) && s.status !== 'loading' && loads.delete(s.name)) toast(s.status === 'ready' ? `${s.name} is ready.` : `${s.name} did not load. ${s.message}`);
   if ($('data-dialog').open) listSets();
   const mine = S.sets.find(s => s.name === S.ds);
   if (mine && S.set && mine.status !== 'live' && (mine.measurements !== S.set.measurements || mine.status !== S.set.status)) useDataset(S.ds, true);
-  if ($('data-dialog').open || S.sets.some(s => s.status === 'loading')) setsTimer = setTimeout(pollSets, 2500);
+  if ($('data-dialog').open || loads.size) setsTimer = setTimeout(pollSets, loads.size ? 1000 : 2500);
 }
 $('dataset').onclick = async () => {
   $('data-dialog').showModal(); listSets(); pollSets();

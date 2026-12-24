@@ -55,6 +55,13 @@ func (d *data) datasets(ctx context.Context) ([]store.Dataset, error) {
 	return s, nil
 }
 
+// forget makes the next reader look the datasets up again.
+func (d *data) forget() {
+	d.mu.Lock()
+	d.setAt = time.Time{}
+	d.mu.Unlock()
+}
+
 func (d *data) dataset(ctx context.Context, name string) (*store.Dataset, error) {
 	all, err := d.datasets(ctx)
 	if err != nil {

@@ -54,7 +54,7 @@ type Server struct {
 	tiles   *cache
 	batch   *batcher
 	draw    chan struct{} // limits concurrent drawing to the cores there are
-	loading atomic.Bool
+	loading atomic.Pointer[string]
 	base    context.Context
 	After   func(ctx context.Context, dataset string) error // runs once a dataset has loaded
 }

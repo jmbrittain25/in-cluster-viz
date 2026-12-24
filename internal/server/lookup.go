@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -431,11 +432,21 @@ func (s *Server) scores(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) listDatasets(w http.ResponseWriter, r *http.Request) error {
+	loading := s.loading.Load()
 	all, err := s.d.datasets(r.Context())
 	if err != nil {
 		return err
 	}
 	out := append([]store.Dataset{}, all...)
+	// The list may be a moment old; a page that just asked for a load relies on
+	// seeing it.
+	if loading != nil {
+		i := slices.IndexFunc(out, func(d store.Dataset) bool { return d.Name == *loading })
+		if i < 0 {
+			out, i = append(out, store.Dataset{Name: *loading}), len(out)
+		}
+		out[i].Status = "loading"
+	}
 	for i := range out {
 		if out[i].Status == "live" {
 			out[i].To = time.Now().UTC()
@@ -494,11 +505,12 @@ func (s *Server) loadDataset(w http.ResponseWriter, r *http.Request) error {
 	if !store.ValidName(in.Name) || in.Name == store.Live {
 		return badRequest("a name may use letters, digits, dots, dashes and underscores, and cannot be \"live\"")
 	}
-	if !s.loading.CompareAndSwap(false, true) {
+	if !s.loading.CompareAndSwap(nil, &in.Name) {
 		return badRequest("another dataset is loading; try again when it is done")
 	}
 	go func() {
-		defer s.loading.Store(false)
+		defer s.loading.Store(nil)
+		defer s.d.forget()
 		if err := s.Load(s.base, in.Name, in.Prefix, in.Fresh); err != nil {
 			slog.Error("load failed", "dataset", in.Name, "err", err)
 		}
