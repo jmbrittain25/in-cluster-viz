@@ -140,6 +140,15 @@ func decode(topic string, rs []*kgo.Record) (b batch) {
 
 func element(o sgp4.OMM, at time.Time) (*orbit.Elements, error) { return orbit.FromOMM(o, at) }
 
+// linger returns a context that lasts a while longer than ctx, to finish what
+// was begun: a batch that is stored must also be marked as read, or the next
+// reader stores it again.
+func linger(ctx context.Context, more time.Duration) (context.Context, context.CancelFunc) {
+	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	context.AfterFunc(ctx, func() { time.AfterFunc(more, cancel) })
+	return out, cancel
+}
+
 // retry keeps trying until f works or ctx ends. Kafka holds the data meanwhile.
 func retry(ctx context.Context, what string, f func() error) error {
 	for wait := time.Second; ; wait = min(2*wait, 30*time.Second) {
@@ -193,6 +202,8 @@ func Run(ctx context.Context, cfg Config, st *store.Store) (err error) {
 			}
 		}
 	}()
+	work, end := linger(ctx, 8*time.Second)
+	defer end()
 	seen := newProgress()
 	said, rows, bad := time.Now(), 0, 0
 	var busy time.Duration
@@ -202,29 +213,29 @@ func Run(ctx context.Context, cfg Config, st *store.Store) (err error) {
 			return nil
 		}
 		begun := time.Now()
-		if err := retry(ctx, "storing measurements", func() error { return st.InsertMeasurements(ctx, store.Live, b.meas, begun) }); err != nil {
+		if err := retry(work, "storing measurements", func() error { return st.InsertMeasurements(work, store.Live, b.meas, begun) }); err != nil {
 			return nil
 		}
-		if err := retry(ctx, "storing tracks", func() error { return st.InsertTracks(ctx, store.Live, b.tracks) }); err != nil {
+		if err := retry(work, "storing tracks", func() error { return st.InsertTracks(work, store.Live, b.tracks) }); err != nil {
 			return nil
 		}
 		if len(b.orbits) > 0 {
-			if err := retry(ctx, "storing orbits", func() error {
+			if err := retry(work, "storing orbits", func() error {
 				var os []store.Orbit
 				var ss []wire.Sensor
 				for _, e := range b.orbits {
 					os = append(os, store.Orbit{Sat: e.Sat, OMM: e.JSON(), Epoch: e.Epoch, Received: e.Received})
 					ss = append(ss, wire.Sensor{Satellite: e.Sat, HalfFOVDeg: cfg.HalfFOVDeg})
 				}
-				if err := st.SaveSensors(ctx, store.Live, ss, true); err != nil {
+				if err := st.SaveSensors(work, store.Live, ss, true); err != nil {
 					return err
 				}
-				return st.SaveOrbits(ctx, store.Live, os)
+				return st.SaveOrbits(work, store.Live, os)
 			}); err != nil {
 				return nil
 			}
 		}
-		if err := cl.CommitUncommittedOffsets(ctx); err != nil && ctx.Err() == nil {
+		if err := cl.CommitUncommittedOffsets(work); err != nil {
 			slog.Warn("committing offsets", "err", err)
 		}
 		cl.AllowRebalance()

@@ -51,13 +51,15 @@ export function showScores(box, rows, worst, show, others = [], compare, than) {
 
   const legend = el('div', { className: 'legend' }, ...KINDS.map(([, n, c]) => { const i = el('i'); i.style.background = c; return el('span', {}, i, n); }),
     ...than ? [el('span', {}, el('i', { className: 'dashed' }), than.name)] : []);
+  // While nothing matches there is no error to show, which is not an error of 0.
+  const off = f => r => r.matched ? f(r) : null;
   const lines = f => KINDS.flatMap(([k, name, color]) => [{ name, color, pts: of(k).map(r => ({ x: r.x, y: f(r) })) },
     ...than ? [{ name: `${name} in ${than.name}`, color, dashed: true, pts: theirs(k).map(r => ({ x: r.x, y: f(r) })) }] : []]).filter(s => s.pts.length);
   const charts = el('div', { className: 'charts' },
-    chart('Position error', 'Median distance from the true position', lines(r => r.median), metres),
-    chart('Honest uncertainty', 'Share of true positions inside the 95% ellipsoid. Well under 95% means overconfident', lines(r => r.inside95), pct, { min: 'fit', ref: .95 }),
-    ...moves ? [chart('Velocity error', 'Median difference from the true velocity', lines(r => r.velMedian), speed),
-      chart('Honest velocity uncertainty', 'Share of true velocities inside the 95% ellipsoid of the velocity covariance', lines(r => r.velInside95), pct, { min: 'fit', ref: .95 })] : [],
+    chart('Position error', 'Median distance from the true position', lines(off(r => r.median)), metres),
+    chart('Honest uncertainty', 'Share of true positions inside the 95% ellipsoid. Well under 95% means overconfident', lines(off(r => r.inside95)), pct, { min: 'fit', ref: .95 }),
+    ...moves ? [chart('Velocity error', 'Median difference from the true velocity', lines(off(r => r.velMedian)), speed),
+      chart('Honest velocity uncertainty', 'Share of true velocities inside the 95% ellipsoid of the velocity covariance', lines(off(r => r.velInside95)), pct, { min: 'fit', ref: .95 })] : [],
     chart('Missed objects', 'Share of objects with no track within 20 km', lines(r => r.missed / Math.max(1, r.truth)), pct),
     chart('False tracks', 'Share of tracks that match no object', lines(r => r.false / Math.max(1, r.tracks)), pct));
 
@@ -72,7 +74,7 @@ export function showScores(box, rows, worst, show, others = [], compare, than) {
 
   const all = el('details', {}, el('summary', { textContent: 'Every scored moment as a table' }), el('div', { className: 'scroll' }, el('table', {},
     el('thead', {}, el('tr', {}, ...['Time (UTC)', 'Type', 'Objects', 'Tracks', 'Missed', 'False', 'Switches', 'Median error', '95% of errors under', 'Inside 95%', 'Velocity error', 'Velocity inside 95%'].map(t => el('th', { textContent: t })))),
-    el('tbody', {}, ...now.sort((a, b) => a.t < b.t ? -1 : 1).map(r => el('tr', {}, ...[r.t.slice(0, 16).replace('T', ' '), r.kind, r.truth, r.tracks, r.missed, r.false, r.switches, metres(r.median), metres(r.p95), pct(r.inside95), ...r.velMedian ? [speed(r.velMedian), pct(r.velInside95)] : ['–', '–']].map(v => el('td', { textContent: v }))))))));
+    el('tbody', {}, ...now.sort((a, b) => a.t < b.t ? -1 : 1).map(r => el('tr', {}, ...[r.t.slice(0, 16).replace('T', ' '), r.kind, r.truth, r.tracks, r.missed, r.false, r.switches, ...r.matched ? [metres(r.median), metres(r.p95), pct(r.inside95)] : ['–', '–', '–'], ...r.velMedian ? [speed(r.velMedian), pct(r.velInside95)] : ['–', '–']].map(v => el('td', { textContent: v }))))))));
   const bad = el('div', { className: 'faults' }, ...FAULTS.map(([fault, title, fmt]) => {
     const of = worst.filter(w => w.fault === fault), kind = fault === 'error' || fault === 'false' ? 'track' : 'truth';
     return el('div', {}, el('h4', { textContent: title }), ...of.map(w => el('button', { type: 'button', title: 'Show it on the map', onclick: () => show(kind, w.id, Date.parse(w.t)) },
@@ -84,7 +86,7 @@ export function showScores(box, rows, worst, show, others = [], compare, than) {
 
 function chart(title, note, series, fmt, opt = {}) {
   const W = 480, H = 170, m = { l: 46, r: 10, t: 10, b: 22 };
-  const xs = series.flatMap(s => s.pts.map(p => p.x)), ys = series.flatMap(s => s.pts.map(p => p.y));
+  const xs = series.flatMap(s => s.pts.map(p => p.x)), ys = series.flatMap(s => s.pts.map(p => p.y)).filter(y => y != null);
   const x0 = Math.min(...xs), x1 = Math.max(...xs, x0 + 1);
   let lo = 0, hi = Math.max(...ys, 1e-6);
   if (opt.min === 'fit') { lo = Math.min(...ys, opt.ref); hi = 1; }
@@ -102,8 +104,10 @@ function chart(title, note, series, fmt, opt = {}) {
   }
   if (opt.ref != null) g.append(svg('line', { x1: m.l, x2: W - m.r, y1: Y(opt.ref), y2: Y(opt.ref), stroke: 'var(--soft)', 'stroke-dasharray': '4 4' }));
   for (const s of series) {
-    g.append(svg('polyline', { points: s.pts.map(p => X(p.x).toFixed(1) + ',' + Y(p.y).toFixed(1)).join(' '), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', ...s.dashed ? { 'stroke-dasharray': '5 4', 'stroke-width': 1.5 } : {}, style: `stroke:${s.color}` }));
-    if (s.pts.length < 12 && !s.dashed) for (const p of s.pts) g.append(svg('circle', { cx: X(p.x), cy: Y(p.y), r: 3, style: `fill:${s.color}` }));
+    let pen = 'M';
+    const d = s.pts.map(p => { if (p.y == null) { pen = 'M'; return ''; } const to = pen + X(p.x).toFixed(1) + ',' + Y(p.y).toFixed(1); pen = 'L'; return to; }).join('');
+    g.append(svg('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', ...s.dashed ? { 'stroke-dasharray': '5 4', 'stroke-width': 1.5 } : {}, style: `stroke:${s.color}` }));
+    if (s.pts.length < 12 && !s.dashed) for (const p of s.pts) if (p.y != null) g.append(svg('circle', { cx: X(p.x), cy: Y(p.y), r: 3, style: `fill:${s.color}` }));
   }
   const cross = svg('line', { y1: m.t, y2: H - m.b, stroke: 'var(--soft)', visibility: 'hidden' }), read = el('p', { textContent: note });
   g.append(cross);
@@ -111,7 +115,7 @@ function chart(title, note, series, fmt, opt = {}) {
     const b = g.getBoundingClientRect(), v = x0 + ((e.clientX - b.left) / b.width * W - m.l) / (W - m.l - m.r) * (x1 - x0);
     const near = series[0].pts.reduce((a, p) => Math.abs(p.x - v) < Math.abs(a.x - v) ? p : a);
     cross.setAttribute('x1', X(near.x)); cross.setAttribute('x2', X(near.x)); cross.setAttribute('visibility', 'visible');
-    read.textContent = new Date(near.x).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + ' ' + clock(near.x) + ' UTC: ' + series.map(s => `${s.name} ${fmt(s.pts.find(p => p.x === near.x)?.y ?? 0)}`).join(', ');
+    read.textContent = new Date(near.x).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + ' ' + clock(near.x) + ' UTC: ' + series.map(s => `${s.name} ${(y => y == null ? '–' : fmt(y))(s.pts.find(p => p.x === near.x)?.y)}`).join(', ');
   });
   g.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); read.textContent = note; });
   return el('div', { className: 'chart' }, el('h4', { textContent: title }), read, g);
