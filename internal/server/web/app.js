@@ -311,6 +311,39 @@ function setTime(t, quiet) {
   $('clock-date').textContent = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }) + ' UTC' + (later ? ', predicted' : '');
   if (!quiet) scrub();
 }
+// readTime understands 13:42, 13:42:10 and 2026-12-24 13:42, always in UTC. A
+// time alone means the day that is nearest to the selected moment and has data.
+function readTime(text) {
+  const m = text.trim().match(/^(?:(\d{4}-\d\d-\d\d)[ T]+)?(\d{1,2}):(\d\d)(?::(\d\d))?\s*(?:Z|UTC)?$/i);
+  if (!m) return NaN;
+  const clock = `${m[2].padStart(2, '0')}:${m[3]}:${m[4] || '00'}Z`;
+  if (m[1]) return Date.parse(`${m[1]}T${clock}`);
+  const day = 86400e3, near = Date.parse(`${new Date(S.t).toISOString().slice(0, 10)}T${clock}`);
+  const all = [near, near - day, near + day].sort((a, b) => Math.abs(a - S.t) - Math.abs(b - S.t));
+  return all.find(t => t >= slider.lo && t <= slider.hi) ?? near;
+}
+function askTime(on) {
+  const input = $('clock-input');
+  if (on === !input.hidden) return;
+  $('clock-set').hidden = on; input.hidden = !on;
+  if (on) { input.value = new Date(S.t).toISOString().slice(0, 19).replace('T', ' '); input.focus(); input.select(); }
+}
+$('clock-set').onclick = () => askTime(true);
+$('clock-input').onblur = () => askTime(false);
+$('clock-input').onkeydown = e => {
+  if (e.key === 'Escape') { askTime(false); $('clock-set').focus(); }
+  if (e.key !== 'Enter') return;
+  e.preventDefault(); // or it would press the button that gets the focus next
+  const t = readTime(e.target.value);
+  if (isNaN(t)) return toast('Type a time in UTC, such as 13:42:10 or 2026-12-24 13:42.');
+  if (t < slider.lo || t > slider.hi) toast('There is no data at that time, so this is the nearest.');
+  else $('toast').hidden = true;
+  askTime(false); $('clock-set').focus();
+  goLive(false); if (S.playing) togglePlay(false);
+  setTime(slider.clamp(t));
+  const w = slider.a1 - slider.a0;
+  if (S.t < slider.a0 || S.t > slider.a1) slider.show(S.t - w / 2, S.t + w / 2);
+};
 const slider = new Slider($('slider'), {
   change(t, done) { goLive(false); if (S.playing) togglePlay(false); if (t !== S.t) setTime(t); if (done && moving) rest(); },
   axis() { tasksView?.draw(); },
@@ -685,6 +718,7 @@ document.addEventListener('keydown', e => {
   if (e.target.closest('input:not([type=range]):not([type=checkbox]),select,dialog') || e.ctrlKey || e.metaKey) return;
   if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); togglePlay(); }
   if (e.key === 'l') goLive(true);
+  if (e.key === 't') { e.preventDefault(); askTime(true); }
   if (e.key === '?') $('help-dialog').showModal();
   if (e.key === 'Escape') select('');
 });

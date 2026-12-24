@@ -65,6 +65,7 @@ the data too.
   whole path.
 - **Uncertainty ellipses** show the horizontal part of each covariance. Those of
   measurements appear when 10,000 or fewer are in view.
+- Click the clock, or press T, to type an exact time.
 - **Truth** and **Tracker scores** appear for recordings that hold truth: position
   error, missed and false tracks, identity switches, projection error by lead
   time, velocity error, and how often the truth lies inside the stated 95%

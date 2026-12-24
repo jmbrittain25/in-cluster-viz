@@ -102,7 +102,10 @@
       <option value="1">1×</option><option value="10">10×</option><option value="60">60×</option><option value="300">300×</option><option value="1200">1200×</option>
     </select>
     <button id="live" class="field" hidden title="Follow live data (L)">Live</button>
-    <div id="clock"><b id="clock-time">--:--:--</b><span id="clock-date"></span></div>
+    <div id="clock">
+      <button id="clock-set" title="Go to a time (T)"><b id="clock-time">--:--:--</b><span id="clock-date"></span></button>
+      <input id="clock-input" class="field" aria-label="Go to a time, in UTC" autocomplete="off" spellcheck="false" hidden>
+    </div>
     <label class="span">Look back <output id="back-out"></output><input id="back" type="range" min="0" step="1"></label>
     <label class="span">Look ahead <output id="ahead-out"></output><input id="ahead" type="range" min="0" step="1"></label>
     <span class="grow"></span>
@@ -149,7 +152,7 @@
     <dd><b>Bars on the time line.</b> How many measurements there were. A cut bar is a burst that goes on far above the top.</dd>
   </dl>
   <h3>Keys</h3>
-  <p><kbd>Space</kbd> play or pause · <kbd>←</kbd> <kbd>→</kbd> step through time, with <kbd>Shift</kbd> five times as far · <kbd>L</kbd> follow live data · <kbd>Esc</kbd> let go of the selection</p>
+  <p><kbd>Space</kbd> play or pause · <kbd>←</kbd> <kbd>→</kbd> step through time, with <kbd>Shift</kbd> five times as far · <kbd>T</kbd> go to a time · <kbd>L</kbd> follow live data · <kbd>Esc</kbd> let go of the selection</p>
 </dialog>
 
 <dialog id="scores-dialog">

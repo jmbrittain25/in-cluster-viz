@@ -110,6 +110,21 @@ const tests = {
     assert.notEqual(await page.locator('#clock-time').innerText(), before);
   },
 
+  async 'an exact time can be typed'(browser) {
+    const page = await open(browser, '#ds=demo&at=3,30,20');
+    await settled(page);
+    const [h, m] = (await page.locator('#clock-time').innerText()).split(':'), want = `${h}:${m}:07`;
+    await page.keyboard.press('t');
+    await page.keyboard.type(want); await page.keyboard.press('Enter');
+    await settled(page);
+    assert.equal(await page.locator('#clock-time').innerText(), want);
+    await page.click('#clock-set');
+    await page.keyboard.type('noon'); await page.keyboard.press('Enter');
+    await page.getByText('Type a time in UTC').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#clock-time').innerText(), want);
+  },
+
   async 'a track can be found, and a link to it opened in the same page'(browser) {
     const page = await open(browser, '#ds=demo');
     await settled(page);

@@ -100,7 +100,11 @@ input[type=checkbox] { flex: none; width: 15px; height: 15px; margin: 0; accent-
 #speed { padding: 0 4px; }
 #live.on { border-color: var(--good); }
 #live.on::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--good); }
-#clock { display: grid; min-width: 128px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+#clock { min-width: 164px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+#clock-set { display: grid; padding: 2px 6px; margin-left: -6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#clock-set[hidden] { display: none; }
+#clock-set:hover { background: rgb(255 255 255 / .07); }
+#clock-input { width: 164px; }
 #clock b { font-size: 19px; font-weight: 600; }
 #clock span { color: var(--soft); font-size: 12px; }
 .span { display: grid; grid-template-columns: auto auto; justify-content: space-between; width: 172px; color: var(--soft); font-size: 12px; }
