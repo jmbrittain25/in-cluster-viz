@@ -1,0 +1,240 @@
+// Package ingest moves live data from its sources into the store, and records
+// it to S3 for later replay.
+package ingest
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/akhenakh/sgp4"
+	"github.com/twmb/franz-go/pkg/kgo"
+
+	"github.com/jmbrittain25/in-cluster-viz/internal/orbit"
+	"github.com/jmbrittain25/in-cluster-viz/internal/sim"
+	"github.com/jmbrittain25/in-cluster-viz/internal/store"
+	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
+)
+
+type Config struct {
+	Brokers    []string
+	TaskingURL string
+	HalfFOVDeg float64 // for satellites, which do not report it themselves
+}
+
+func consumer(brokers []string, group string) (*kgo.Client, error) {
+	return kgo.NewClient(
+		kgo.SeedBrokers(brokers...), kgo.ConsumerGroup(group),
+		kgo.ConsumeTopics(wire.TopicMeasurements, wire.TopicTracks, wire.TopicOrbits),
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
+		kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(),
+		kgo.FetchMaxWait(250*time.Millisecond), kgo.FetchMaxBytes(64<<20), kgo.FetchMaxPartitionBytes(8<<20),
+		kgo.UnknownTopicRetries(-1),
+	)
+}
+
+// batch is what one round of reading produced.
+type batch struct {
+	meas   []wire.Measurement
+	tracks []wire.Track
+	orbits []*orbit.Elements
+	bad    int
+}
+
+// read polls until it has enough or a second has passed.
+func read(ctx context.Context, cl *kgo.Client, enough int) (*batch, bool) {
+	b := &batch{}
+	deadline := time.Now().Add(time.Second)
+	for {
+		pctx, cancel := context.WithDeadline(ctx, deadline)
+		fs := cl.PollRecords(pctx, enough)
+		cancel()
+		if fs.IsClientClosed() || ctx.Err() != nil {
+			return b, false
+		}
+		fs.EachError(func(t string, p int32, err error) {
+			if err != context.DeadlineExceeded {
+				slog.Warn("reading Kafka", "topic", t, "partition", p, "err", err)
+			}
+		})
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		fs.EachPartition(func(p kgo.FetchTopicPartition) {
+			if len(p.Records) == 0 {
+				return
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				o := decode(p.Topic, p.Records)
+				mu.Lock()
+				b.meas = append(b.meas, o.meas...)
+				b.tracks = append(b.tracks, o.tracks...)
+				b.orbits = append(b.orbits, o.orbits...)
+				b.bad += o.bad
+				mu.Unlock()
+			}()
+		})
+		wg.Wait()
+		if len(b.meas) >= enough || !time.Now().Before(deadline) {
+			return b, true
+		}
+	}
+}
+
+func decode(topic string, rs []*kgo.Record) (b batch) {
+	for _, r := range rs {
+		switch topic {
+		case wire.TopicMeasurements:
+			var m wire.Measurement
+			if json.Unmarshal(r.Value, &m) != nil || m.T <= 0 || !(m.Lat >= -90 && m.Lat <= 90) {
+				b.bad++
+				continue
+			}
+			b.meas = append(b.meas, m)
+		case wire.TopicTracks:
+			var t wire.Track
+			if json.Unmarshal(r.Value, &t) != nil || t.ID == "" || t.T <= 0 {
+				b.bad++
+				continue
+			}
+			if t.Issued == 0 {
+				t.Issued = t.T
+			}
+			b.tracks = append(b.tracks, t)
+		case wire.TopicOrbits:
+			omms, err := orbit.Parse(r.Value)
+			if err != nil {
+				b.bad++
+			}
+			for _, o := range omms {
+				if e, err := element(o, r.Timestamp); err != nil {
+					b.bad++
+				} else {
+					b.orbits = append(b.orbits, e)
+				}
+			}
+		}
+	}
+	return
+}
+
+func element(o sgp4.OMM, at time.Time) (*orbit.Elements, error) { return orbit.FromOMM(o, at) }
+
+// retry keeps trying until f works or ctx ends. Kafka holds the data meanwhile.
+func retry(ctx context.Context, what string, f func() error) error {
+	for wait := time.Second; ; wait = min(2*wait, 30*time.Second) {
+		err := f()
+		if err == nil || ctx.Err() != nil {
+			return ctx.Err()
+		}
+		slog.Error(what, "err", err, "retry_in", wait)
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// Run feeds the live dataset. Offsets are committed only after the rows are
+// stored, so a crash repeats at most the last batch and loses nothing.
+func Run(ctx context.Context, cfg Config, st *store.Store) error {
+	cl, err := consumer(cfg.Brokers, "viz-ingest")
+	if err != nil {
+		return err
+	}
+	defer cl.CloseAllowingRebalance()
+	if err := retry(ctx, "live dataset", func() error { return st.LiveExtent(ctx) }); err != nil {
+		return nil
+	}
+	go tasks(ctx, cfg.TaskingURL, func(ts []wire.Task) error { return st.SaveTasks(ctx, store.Live, ts) })
+	go func() {
+		for ctx.Err() == nil {
+			select {
+			case <-time.After(15 * time.Second):
+				if err := st.LiveExtent(ctx); err != nil && ctx.Err() == nil {
+					slog.Error("live dataset", "err", err)
+				}
+			case <-ctx.Done():
+			}
+		}
+	}()
+	said, rows, bad := time.Now(), 0, 0
+	var busy time.Duration
+	for {
+		b, ok := read(ctx, cl, 250_000)
+		if !ok {
+			return nil
+		}
+		begun := time.Now()
+		if err := retry(ctx, "storing measurements", func() error { return st.InsertMeasurements(ctx, store.Live, b.meas, begun) }); err != nil {
+			return nil
+		}
+		if err := retry(ctx, "storing tracks", func() error { return st.InsertTracks(ctx, store.Live, b.tracks) }); err != nil {
+			return nil
+		}
+		if len(b.orbits) > 0 {
+			if err := retry(ctx, "storing orbits", func() error {
+				var os []store.Orbit
+				var ss []wire.Sensor
+				for _, e := range b.orbits {
+					os = append(os, store.Orbit{Sat: e.Sat, OMM: e.JSON(), Epoch: e.Epoch, Received: e.Received})
+					ss = append(ss, wire.Sensor{Satellite: e.Sat, HalfFOVDeg: cfg.HalfFOVDeg})
+				}
+				if err := st.SaveSensors(ctx, store.Live, ss, true); err != nil {
+					return err
+				}
+				return st.SaveOrbits(ctx, store.Live, os)
+			}); err != nil {
+				return nil
+			}
+		}
+		if err := cl.CommitUncommittedOffsets(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("committing offsets", "err", err)
+		}
+		cl.AllowRebalance()
+		busy += time.Since(begun)
+		rows += len(b.meas)
+		bad += b.bad
+		if d := time.Since(said); d > 30*time.Second {
+			lag := time.Duration(0)
+			if n := len(b.meas); n > 0 {
+				lag = time.Since(time.UnixMilli(b.meas[n-1].T)).Round(time.Millisecond)
+			}
+			slog.Info("ingest", "measurements_per_second", int(float64(rows)/d.Seconds()), "busy", int(100*busy.Seconds()/d.Seconds()), "lag", lag.String(), "rejected", bad)
+			said, rows, bad, busy = time.Now(), 0, 0, 0
+		}
+	}
+}
+
+// tasks polls the tasking service and passes on what changed.
+func tasks(ctx context.Context, url string, save func([]wire.Task) error) {
+	if url == "" {
+		return
+	}
+	var since time.Time
+	for ctx.Err() == nil {
+		wait := 15 * time.Second
+		ts, err := sim.FetchTasks(ctx, url, since)
+		if err == nil && len(ts) > 0 {
+			err = save(ts)
+		}
+		if err != nil {
+			slog.Warn("tasking service", "err", err)
+			wait = 5 * time.Second
+		} else {
+			for _, t := range ts {
+				if t.Updated.After(since) {
+					since = t.Updated
+				}
+			}
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+		}
+	}
+}

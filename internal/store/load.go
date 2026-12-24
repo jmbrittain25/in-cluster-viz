@@ -1,0 +1,473 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+	"gopkg.in/yaml.v3"
+
+	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
+	"github.com/jmbrittain25/in-cluster-viz/internal/orbit"
+	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
+)
+
+// Mapping says how a recording's files and columns relate to ours. A file
+// called mapping.yaml at the prefix overrides any part of the defaults, which
+// match what the simulator writes.
+type Mapping struct {
+	Measurements TableMap `yaml:"measurements"`
+	Tracks       TableMap `yaml:"tracks"`
+	Truth        TableMap `yaml:"truth"`
+	Orbits       string   `yaml:"orbits"`  // folder of TLE or OMM files
+	Sensors      string   `yaml:"sensors"` // folder of sensor lists
+	Tasks        string   `yaml:"tasks"`   // folder of task lists
+	// HalfFOVDeg applies to satellites that no sensor file names.
+	HalfFOVDeg float64 `yaml:"half_fov_deg"`
+}
+
+type TableMap struct {
+	Folder  string            `yaml:"folder"`
+	Format  string            `yaml:"format"`  // Parquet, CSVWithNames or JSONEachRow
+	Columns map[string]string `yaml:"columns"` // our name: their name
+	Time    string            `yaml:"time"`    // datetime, s, ms, us or ns
+	Angle   string            `yaml:"angle"`   // deg or rad
+	Length  string            `yaml:"length"`  // m or km
+	Frame   string            `yaml:"frame"`   // axes of covariances: ecef or enu
+}
+
+func defaultMapping() Mapping {
+	same := func(names ...string) map[string]string {
+		m := map[string]string{}
+		for _, n := range names {
+			m[n] = n
+		}
+		return m
+	}
+	t := TableMap{Format: "Parquet", Time: "datetime", Angle: "deg", Length: "m", Frame: "ecef"}
+	meas, tracks, truth := t, t, t
+	meas.Folder, meas.Columns = "measurements", same("t", "lon", "lat", "alt", "cov_xx", "cov_xy", "cov_xz", "cov_yy", "cov_yz", "cov_zz", "type", "value", "sensor", "track")
+	tracks.Folder, tracks.Columns = "tracks", same("track", "t", "issued", "type", "lon", "lat", "alt", "vel", "cov", "proj_t", "proj_lon", "proj_lat", "proj_alt", "proj_cov")
+	truth.Folder, truth.Columns = "truth", same("object", "type", "t", "lon", "lat", "alt", "ve", "vn", "vu")
+	return Mapping{Measurements: meas, Tracks: tracks, Truth: truth, Orbits: "orbits", Sensors: "sensors", Tasks: "tasks", HalfFOVDeg: 60}
+}
+
+func (m *Mapping) check() error {
+	for name, t := range map[string]*TableMap{"measurements": &m.Measurements, "tracks": &m.Tracks, "truth": &m.Truth} {
+		one := func(what, v string, allowed ...string) error {
+			for _, a := range allowed {
+				if v == a {
+					return nil
+				}
+			}
+			return fmt.Errorf("mapping: %s.%s is %q; it must be one of %s", name, what, v, strings.Join(allowed, ", "))
+		}
+		if err := errors.Join(one("format", t.Format, "Parquet", "CSVWithNames", "JSONEachRow"), one("time", t.Time, "datetime", "s", "ms", "us", "ns"),
+			one("angle", t.Angle, "deg", "rad"), one("length", t.Length, "m", "km"), one("frame", t.Frame, "ecef", "enu")); err != nil {
+			return err
+		}
+	}
+	if m.Tracks.Frame != "ecef" {
+		return errors.New("mapping: tracks.frame must be ecef")
+	}
+	return nil
+}
+
+// col is SQL for one of their columns, or a constant if it is not mapped.
+func (t TableMap) col(name, missing string) string {
+	if c := t.Columns[name]; c != "" {
+		return ident(c)
+	}
+	return missing
+}
+
+func (t TableMap) timeSQL(e string) string {
+	switch t.Time {
+	case "s":
+		return "fromUnixTimestamp64Milli(toInt64(" + e + " * 1000), 'UTC')"
+	case "ms":
+		return "fromUnixTimestamp64Milli(toInt64(" + e + "), 'UTC')"
+	case "us":
+		return "fromUnixTimestamp64Milli(intDiv(toInt64(" + e + "), 1000), 'UTC')"
+	case "ns":
+		return "fromUnixTimestamp64Milli(intDiv(toInt64(" + e + "), 1000000), 'UTC')"
+	}
+	if t.Format == "Parquet" {
+		return "toDateTime64(" + e + ", 3, 'UTC')"
+	}
+	return "parseDateTime64BestEffort(toString(" + e + "), 3, 'UTC')"
+}
+
+func (t TableMap) angle(e string) string {
+	if t.Angle == "rad" {
+		return "degrees(" + e + ")"
+	}
+	return e
+}
+
+func (t TableMap) length(e string, power int) string {
+	if t.Length == "km" && e != "0" {
+		return e + " * " + [3]string{"1", "1e3", "1e6"}[power]
+	}
+	return e
+}
+
+func (m Mapping) measurementsSQL(dataset, source string) string {
+	t := m.Measurements
+	tm := t.timeSQL(t.col("t", "''"))
+	recv := tm
+	if t.Columns["received"] != "" {
+		recv = t.timeSQL(t.col("received", ""))
+	}
+	cov := ""
+	for _, c := range []string{"xx", "xy", "xz", "yy", "yz", "zz"} {
+		cov += t.length(t.col("cov_"+c, "0"), 2) + ", "
+	}
+	return fmt.Sprintf(`INSERT INTO measurements_in (dataset, t, t_recv, lon, lat, alt, xx, xy, xz, yy, yz, zz, local, kind, value, sensor, track)
+		SELECT %s, %s, %s, %s, %s, %s, %s %t, toString(%s), %s, toString(%s), toString(%s) FROM %s`,
+		quote(dataset), tm, recv, t.angle(t.col("lon", "0")), t.angle(t.col("lat", "0")), t.length(t.col("alt", "0"), 1), cov, t.Frame == "enu",
+		t.col("type", "''"), t.col("value", "0"), t.col("sensor", "''"), t.col("track", "''"), source)
+}
+
+func (m Mapping) tracksSQL(dataset, source string) string {
+	t := m.Tracks
+	arr := func(name string, f func(string) string) string {
+		if t.Columns[name] == "" {
+			return "[]"
+		}
+		return "arrayMap(x -> " + f("x") + ", " + t.col(name, "") + ")"
+	}
+	// Projected times are plain milliseconds inside a list in Parquet.
+	pt := t
+	if pt.Time == "datetime" && pt.Format == "Parquet" {
+		pt.Time = "ms"
+	}
+	issued := "issued"
+	if t.Columns["issued"] == "" {
+		issued = "t"
+	}
+	return fmt.Sprintf(`INSERT INTO tracks_in (dataset, track, t, issued, kind, lon, lat, alt, vel, cov, proj_t, proj_lon, proj_lat, proj_alt, proj_cov)
+		SELECT %s, toString(%s), %s, %s, toString(%s), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s FROM %s`,
+		quote(dataset), t.col("track", "''"), t.timeSQL(t.col("t", "''")), t.timeSQL(t.col(issued, "''")), t.col("type", "''"),
+		t.angle(t.col("lon", "0")), t.angle(t.col("lat", "0")), t.length(t.col("alt", "0"), 1),
+		arr("vel", func(x string) string { return t.length(x, 1) }), arr("cov", func(x string) string { return t.length(x, 2) }),
+		arr("proj_t", pt.timeSQL), arr("proj_lon", t.angle), arr("proj_lat", t.angle),
+		arr("proj_alt", func(x string) string { return t.length(x, 1) }), arr("proj_cov", func(x string) string { return t.length(x, 2) }), source)
+}
+
+func (m Mapping) truthSQL(dataset, source string) string {
+	t := m.Truth
+	return fmt.Sprintf(`INSERT INTO truth (dataset, object, kind, t, lon, lat, alt, ve, vn, vu)
+		SELECT %s, toString(%s), %s, %s, %s, %s, %s, %s, %s, %s FROM %s`,
+		quote(dataset), t.col("object", "''"), kindSQL("toString("+t.col("type", "''")+")"), t.timeSQL(t.col("t", "''")),
+		t.angle(t.col("lon", "0")), t.angle(t.col("lat", "0")), t.length(t.col("alt", "0"), 1),
+		t.length(t.col("ve", "0"), 1), t.length(t.col("vn", "0"), 1), t.length(t.col("vu", "0"), 1), source)
+}
+
+func readMapping(ctx context.Context, os *objstore.Store, prefix string) (Mapping, error) {
+	m := defaultMapping()
+	b, err := os.Get(ctx, prefix+"/mapping.yaml")
+	if objstore.IsMissing(err) {
+		return m, nil
+	}
+	if err != nil {
+		return m, err
+	}
+	d := yaml.NewDecoder(strings.NewReader(string(b)))
+	d.KnownFields(true)
+	if err := d.Decode(&m); err != nil {
+		return m, fmt.Errorf("mapping.yaml: %w", err)
+	}
+	return m, m.check()
+}
+
+// Load brings a recording into the database as a named dataset. Files already
+// loaded are skipped, so loading again picks up only what is new; fresh starts
+// from nothing instead.
+func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix string, fresh bool) (err error) {
+	if !ValidName(name) || name == Live {
+		return fmt.Errorf("%q cannot be used as a dataset name", name)
+	}
+	prefix = strings.Trim(prefix, "/")
+	d := Dataset{Name: name, Prefix: prefix, Status: "loading", Created: time.Now().UTC(), From: time.Unix(0, 0), To: time.Unix(0, 0)}
+	existing, err := s.Datasets(ctx)
+	if err != nil {
+		return err
+	}
+	for _, e := range existing {
+		if e.Name == name {
+			d.Created, d.From, d.To = e.Created, e.From, e.To
+			if e.Prefix != prefix {
+				fresh = true
+			}
+		}
+	}
+	save := func() { // must record a failure even if ctx was cancelled
+		if e := s.SaveDataset(context.WithoutCancel(ctx), d); e != nil {
+			slog.Error("saving dataset", "err", e)
+		}
+	}
+	defer func() {
+		if err != nil {
+			d.Status, d.Message = "failed", err.Error()
+			save()
+		}
+	}()
+	d.Message = "Reading the file list"
+	save()
+	if fresh {
+		if err = s.Clear(ctx, name); err != nil {
+			return err
+		}
+	}
+	m, err := readMapping(ctx, os, prefix)
+	if err != nil {
+		return err
+	}
+	files, err := os.List(ctx, prefix+"/")
+	if err != nil {
+		return err
+	}
+	loaded := map[string]bool{}
+	rows, err := s.Conn.Query(ctx, "SELECT key FROM loaded_files WHERE dataset = ?", name)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var k string
+		if err = rows.Scan(&k); err != nil {
+			return err
+		}
+		loaded[k] = true
+	}
+	rows.Close()
+
+	type table struct {
+		folder, format string
+		sql            func(dataset, source string) string
+	}
+	big := []table{
+		{m.Measurements.Folder, m.Measurements.Format, m.measurementsSQL},
+		{m.Tracks.Folder, m.Tracks.Format, m.tracksSQL},
+		{m.Truth.Folder, m.Truth.Format, m.truthSQL},
+	}
+	under := func(key, folder string) bool { return folder != "" && strings.HasPrefix(key, prefix+"/"+folder+"/") }
+
+	type job struct {
+		o   objstore.Object
+		run func(context.Context) error
+	}
+	var jobs []job
+	var total, matched int64
+	for _, f := range files {
+		var run func(context.Context) error
+		switch {
+		case under(f.Key, m.Orbits):
+			run = func(ctx context.Context) error { return s.loadOrbits(ctx, os, name, f.Key, m.HalfFOVDeg) }
+		case under(f.Key, m.Sensors):
+			run = func(ctx context.Context) error { return s.loadSensors(ctx, os, name, f.Key) }
+		case under(f.Key, m.Tasks):
+			run = func(ctx context.Context) error { return s.loadTasks(ctx, os, name, f.Key) }
+		default:
+			for _, t := range big {
+				if under(f.Key, t.folder) {
+					run = func(ctx context.Context) error {
+						return s.Conn.Exec(ctx, t.sql(name, s3Source(os.Config, f.Key, t.format)))
+					}
+				}
+			}
+		}
+		if run == nil {
+			continue
+		}
+		matched++
+		if !loaded[f.Key] {
+			jobs = append(jobs, job{f, run})
+			total += f.Size
+		}
+	}
+	if matched == 0 {
+		return fmt.Errorf("found no recording under %s; it should hold folders such as measurements/ and tracks/", prefix)
+	}
+
+	begun := time.Now()
+	var done atomic.Int64
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(3)
+	stop := make(chan struct{})
+	ticked := make(chan struct{})
+	go func() { // show progress, and let the data so far be viewed
+		defer close(ticked)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(3 * time.Second):
+			}
+			d.Message = fmt.Sprintf("Loaded %d%% of %s", 100*done.Load()/max(total, 1), size(total))
+			if s.Extent(ctx, &d) == nil {
+				save()
+			}
+		}
+	}()
+	for _, j := range jobs {
+		g.Go(func() error {
+			if err := j.run(gctx); err != nil {
+				return fmt.Errorf("%s: %w", path.Base(j.o.Key), err)
+			}
+			done.Add(j.o.Size)
+			return s.Conn.Exec(gctx, "INSERT INTO loaded_files (dataset, key, size) VALUES (?, ?, ?)", name, j.o.Key, uint64(j.o.Size))
+		})
+	}
+	err = g.Wait()
+	close(stop)
+	<-ticked
+	if err != nil {
+		return err
+	}
+	if err = s.Extent(ctx, &d); err != nil {
+		return err
+	}
+	d.Status, d.Message = "ready", ""
+	save()
+	slog.Info("dataset loaded", "name", name, "files", len(jobs), "measurements", d.Measurements, "took", time.Since(begun).Round(100*time.Millisecond))
+	return nil
+}
+
+// s3Source is a ClickHouse table expression for one object.
+func s3Source(c objstore.Config, key, format string) string {
+	auth := ""
+	if c.AccessKey != "" {
+		auth = quote(c.AccessKey) + ", " + quote(c.SecretKey) + ", "
+	}
+	// A key may hold characters that s3() would read as a pattern.
+	return fmt.Sprintf("s3(%s, %s%s)", quote(c.URL(globSafe.Replace(key))), auth, quote(format))
+}
+
+var globSafe = strings.NewReplacer("%", "%25", "*", "%2A", "?", "%3F", "{", "%7B", "}", "%7D", "#", "%23", " ", "%20")
+
+func size(n int64) string {
+	if n < 1e9 {
+		return fmt.Sprintf("%.0f MB", float64(n)/1e6)
+	}
+	return fmt.Sprintf("%.1f GB", float64(n)/1e9)
+}
+
+// Orbit is a stored element set.
+type Orbit struct {
+	Sat, OMM        string
+	Epoch, Received time.Time
+}
+
+func (s *Store) SaveOrbits(ctx context.Context, dataset string, os []Orbit) error {
+	b, err := s.Conn.PrepareBatch(ctx, "INSERT INTO orbits (dataset, sat, epoch, t_recv, omm)")
+	if err != nil {
+		return err
+	}
+	for _, o := range os {
+		if err := b.Append(dataset, o.Sat, o.Epoch, o.Received, o.OMM); err != nil {
+			return err
+		}
+	}
+	return b.Send()
+}
+
+func (s *Store) loadOrbits(ctx context.Context, os *objstore.Store, dataset, key string, halfFOV float64) error {
+	data, err := os.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	omms, err := orbit.Parse(data)
+	if err != nil {
+		return err
+	}
+	var out []Orbit
+	skipped := 0
+	for _, o := range omms {
+		e, err := orbit.FromOMM(o, time.Time{})
+		if err != nil {
+			skipped++ // for example a deep-space orbit
+			slog.Warn("orbit skipped", "satellite", o.ObjectName, "err", err)
+			continue
+		}
+		out = append(out, Orbit{e.Sat, e.JSON(), e.Epoch, e.Received})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sensors := make([]wire.Sensor, len(out))
+	for i := range out {
+		sensors[i] = wire.Sensor{Satellite: out[i].Sat, HalfFOVDeg: halfFOV}
+	}
+	return errors.Join(s.SaveOrbits(ctx, dataset, out), s.SaveSensors(ctx, dataset, sensors, true))
+}
+
+// SaveSensors stores fields of view. A fallback never replaces a known value.
+func (s *Store) SaveSensors(ctx context.Context, dataset string, in []wire.Sensor, fallback bool) error {
+	b, err := s.Conn.PrepareBatch(ctx, "INSERT INTO sensors (dataset, sat, half_fov, updated)")
+	if err != nil {
+		return err
+	}
+	at := time.Now()
+	if fallback {
+		at = time.Unix(0, 0)
+	}
+	for _, x := range in {
+		if err := b.Append(dataset, x.Satellite, x.HalfFOVDeg, at); err != nil {
+			return err
+		}
+	}
+	return b.Send()
+}
+
+func (s *Store) loadSensors(ctx context.Context, os *objstore.Store, dataset, key string) error {
+	data, err := os.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	var in []wire.Sensor
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	return s.SaveSensors(ctx, dataset, in, false)
+}
+
+func (s *Store) loadTasks(ctx context.Context, os *objstore.Store, dataset, key string) error {
+	data, err := os.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	var in []wire.Task
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	return s.SaveTasks(ctx, dataset, in)
+}
+
+// SaveTasks stores task versions; every version is kept.
+func (s *Store) SaveTasks(ctx context.Context, dataset string, in []wire.Task) error {
+	if len(in) == 0 {
+		return nil
+	}
+	b, err := s.Conn.PrepareBatch(ctx, "INSERT INTO tasks (dataset, id, version, t_recv, name, t_start, t_end, status, priority, sat, polygon)")
+	if err != nil {
+		return err
+	}
+	for _, t := range in {
+		poly := make([][]any, len(t.Polygon))
+		for i, p := range t.Polygon {
+			poly[i] = []any{p[0], p[1]}
+		}
+		if err := b.Append(dataset, t.ID, uint32(t.Version), t.Updated, t.Name, t.Start, t.End, t.Status, uint8(t.Priority), t.Satellite, poly); err != nil {
+			return err
+		}
+	}
+	return b.Send()
+}

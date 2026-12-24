@@ -1,0 +1,617 @@
+// Package server is the viz tool's web service: map tiles, overlay images,
+// lookups and dataset management. It keeps no state that matters, so any number
+// of copies can run side by side.
+package server
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"math"
+	"net/http"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/jmbrittain25/in-cluster-viz/internal/basemap"
+	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
+	"github.com/jmbrittain25/in-cluster-viz/internal/raster"
+	"github.com/jmbrittain25/in-cluster-viz/internal/render"
+	"github.com/jmbrittain25/in-cluster-viz/internal/store"
+	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
+)
+
+//go:embed web
+var web embed.FS
+
+const (
+	tileSize = 512
+	// MaxEllipses is how many measurement ellipses one view may show. Beyond
+	// this they would cover each other.
+	MaxEllipses = 10_000
+	maxTrail    = 6 * time.Hour // for paths that are not selected
+)
+
+var errNotFound = errors.New("no such dataset")
+
+type badRequest string
+
+func (e badRequest) Error() string { return string(e) }
+
+type Server struct {
+	d       *data
+	st      *store.Store
+	obj     *objstore.Store
+	tiles   *cache
+	draw    chan struct{} // limits concurrent drawing to the cores there are
+	loading atomic.Bool
+	base    context.Context
+	After   func(ctx context.Context, dataset string) error // runs once a dataset has loaded
+}
+
+func New(ctx context.Context, st *store.Store, obj *objstore.Store, stale time.Duration) *Server {
+	return &Server{
+		d:  &data{st: st, stale: stale, plans: map[string]*plan{}, cache: newCache(256 << 20)},
+		st: st, obj: obj, tiles: newCache(256 << 20), draw: make(chan struct{}, runtime.GOMAXPROCS(0)), base: ctx,
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	root, _ := fs.Sub(web, "web")
+	files := http.FileServerFS(root)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
+	mux.HandleFunc("GET /readyz", s.handle(func(w http.ResponseWriter, r *http.Request) error { return s.st.Conn.Ping(r.Context()) }))
+	mux.HandleFunc("GET /tiles/base/{z}/{x}/{y}", s.handle(s.baseTile))
+	mux.HandleFunc("GET /tiles/meas/{ds}/{z}/{x}/{y}", s.handle(s.measTile))
+	mux.HandleFunc("GET /api/overlay/{ds}", s.handle(s.overlay))
+	mux.HandleFunc("GET /api/summary/{ds}", s.handle(s.summary))
+	mux.HandleFunc("GET /api/pick/{ds}", s.handle(s.pick))
+	mux.HandleFunc("GET /api/entity/{ds}", s.handle(s.entity))
+	mux.HandleFunc("GET /api/search/{ds}", s.handle(s.search))
+	mux.HandleFunc("GET /api/tasks/{ds}", s.handle(s.tasks))
+	mux.HandleFunc("GET /api/histogram/{ds}", s.handle(s.histogram))
+	mux.HandleFunc("GET /api/scores/{ds}", s.handle(s.scores))
+	mux.HandleFunc("GET /api/datasets", s.handle(s.listDatasets))
+	mux.HandleFunc("POST /api/datasets", s.handle(s.loadDataset))
+	mux.HandleFunc("DELETE /api/datasets/{ds}", s.handle(s.deleteDataset))
+	mux.HandleFunc("GET /api/recordings", s.handle(s.recordings))
+	return mux
+}
+
+func (s *Server) handle(f func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		err := f(w, r)
+		if err == nil || r.Context().Err() != nil {
+			return // done, or the browser has moved on
+		}
+		var bad badRequest
+		code := 500
+		switch {
+		case errors.As(err, &bad):
+			code = 400
+		case errors.Is(err, errNotFound):
+			code = 404
+		default:
+			slog.Error("request failed", "path", r.URL.Path, "query", r.URL.RawQuery, "err", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(code)
+		msg := err.Error()
+		if code == 500 {
+			msg = "The server could not answer. Its log has the details."
+		}
+		json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	}
+}
+
+func reply(w http.ResponseWriter, v any) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	return json.NewEncoder(w).Encode(v)
+}
+
+func sendPNG(w http.ResponseWriter, b []byte, cache string) error {
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", cache)
+	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	w.Write(b)
+	return nil
+}
+
+// drawing waits for a free core, or for the browser to give up.
+func (s *Server) drawing(ctx context.Context, f func()) error {
+	select {
+	case s.draw <- struct{}{}:
+		defer func() { <-s.draw }()
+		f()
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func tileAt(r *http.Request) (z, x, y int, err error) {
+	z, e1 := strconv.Atoi(r.PathValue("z"))
+	x, e2 := strconv.Atoi(r.PathValue("x"))
+	y, e3 := strconv.Atoi(strings.TrimSuffix(r.PathValue("y"), ".png"))
+	if e1 != nil || e2 != nil || e3 != nil || z < 0 || z > 18 || x < 0 || y < 0 || x >= 1<<z || y >= 1<<z {
+		return 0, 0, 0, badRequest("no such tile")
+	}
+	return
+}
+
+func (s *Server) baseTile(w http.ResponseWriter, r *http.Request) error {
+	z, x, y, err := tileAt(r)
+	if err != nil {
+		return err
+	}
+	key := fmt.Sprintf("base/%d/%d/%d", z, x, y)
+	if b, ok := s.tiles.get(key); ok {
+		return sendPNG(w, b.([]byte), "public, max-age=86400")
+	}
+	var b []byte
+	err = s.drawing(r.Context(), func() {
+		c := raster.New(tileSize, tileSize)
+		size := 1 / float64(int(1)<<z)
+		basemap.Draw(c, float64(x)*size, float64(y)*size, size)
+		b = c.PNG()
+	})
+	if err != nil {
+		return err
+	}
+	s.tiles.put(key, b, len(b), 0)
+	return sendPNG(w, b, "public, max-age=86400")
+}
+
+// request is what the time controls, layers and filters ask for.
+type request struct {
+	set         *store.Dataset
+	at          time.Time
+	back, ahead time.Duration
+	filter      store.Filter
+	mode        store.Mode
+	layers      map[string]bool
+	conf        float64
+	selKind     string
+	selID       string
+}
+
+func (q *request) window() store.Window { return store.Window{From: q.at.Add(-q.back), To: q.at} }
+
+func (s *Server) parse(r *http.Request) (*request, error) {
+	set, err := s.d.dataset(r.Context(), r.PathValue("ds"))
+	if err != nil {
+		return nil, err
+	}
+	v := r.URL.Query()
+	q := &request{set: set, mode: store.ByType, conf: 0.95, layers: map[string]bool{}}
+	num := func(name string, def, lo, hi float64) float64 {
+		t := v.Get(name)
+		if t == "" {
+			return def
+		}
+		f, e := strconv.ParseFloat(t, 64)
+		if e != nil || !(f >= lo && f <= hi) {
+			err = badRequest(fmt.Sprintf("%s must be a number from %g to %g", name, lo, hi))
+		}
+		return f
+	}
+	q.at = time.UnixMilli(int64(num("t", float64(set.To.UnixMilli()), 0, 1e14))).UTC()
+	q.back = time.Duration(num("back", 600, 0, 40*86400)) * time.Second
+	q.ahead = time.Duration(num("ahead", 0, 0, 10*86400)) * time.Second
+	q.conf = num("conf", 0.95, 0.01, 0.9999)
+	if m := v.Get("mode"); m != "" {
+		q.mode = store.Mode(m)
+	}
+	switch q.mode {
+	case store.ByType, store.ByAge, store.ByCount, store.BySigma, store.ByValue:
+	default:
+		err = badRequest("unknown mode")
+	}
+	if k := v.Get("kinds"); k != "" {
+		for _, n := range strings.Split(k, ",") {
+			q.filter.Kinds = append(q.filter.Kinds, wire.ParseKind(n))
+		}
+	}
+	q.filter.Sensor = v.Get("sensor")
+	for _, l := range strings.Split(v.Get("layers"), ",") {
+		q.layers[l] = true
+	}
+	q.selKind, q.selID, _ = strings.Cut(v.Get("sel"), ":")
+	return q, err
+}
+
+// fresh reports whether data near the selected time may still be arriving.
+func (q *request) fresh() bool {
+	return q.set.Status == "loading" || (q.set.Status == "live" && time.Since(q.at) < 2*time.Minute)
+}
+
+func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
+	z, x, y, err := tileAt(r)
+	if err != nil {
+		return err
+	}
+	q, err := s.parse(r)
+	if err != nil {
+		return err
+	}
+	key := fmt.Sprintf("meas/%s/%d/%d/%d/%d/%d/%d/%s/%v/%s", q.set.Name, q.set.Created.UnixMilli(), z, x, y, q.at.UnixMilli(), q.back, q.mode, q.filter.Kinds, q.filter.Sensor)
+	if q.set.Status != "live" {
+		key += fmt.Sprint(q.set.Measurements)
+	}
+	control := "private, max-age=300"
+	if q.fresh() {
+		control = "no-store"
+	} else if b, ok := s.tiles.get(key); ok {
+		return sendPNG(w, b.([]byte), control)
+	}
+	size := render.PointSize(z)
+	pad := size
+	v := store.View{Level: uint(z + 9), X0: int64(x*tileSize - pad), Y0: int64(y*tileSize - pad), W: tileSize + 2*pad, H: tileSize + 2*pad}
+	ox, repeat := -pad, 0
+	if z == 0 {
+		v.X0, v.W, ox, repeat = 0, tileSize, 0, 0
+	}
+	p, err := s.st.Pixels(r.Context(), q.set.Name, v, q.window(), q.filter, q.mode)
+	if err != nil {
+		return err
+	}
+	b := blank
+	if len(p.P) > 0 {
+		if err := s.drawing(r.Context(), func() {
+			c := raster.New(tileSize, tileSize)
+			render.Pixels(c, p, q.mode, size, ox, -pad, repeat, 1)
+			b = c.PNG()
+		}); err != nil {
+			return err
+		}
+	}
+	if !q.fresh() {
+		s.tiles.put(key, b, len(b), 0)
+	}
+	return sendPNG(w, b, control)
+}
+
+var blank = raster.New(tileSize, tileSize).PNG()
+
+// view reads the picture area: z is the map zoom, x and y the top-left corner
+// in 256-pixel-tile world pixels, w and h the size.
+func view(r *http.Request) (store.View, error) {
+	v := r.URL.Query()
+	z, e1 := strconv.Atoi(v.Get("z"))
+	x, e2 := strconv.ParseInt(v.Get("x"), 10, 64)
+	y, e3 := strconv.ParseInt(v.Get("y"), 10, 64)
+	w, e4 := strconv.Atoi(v.Get("w"))
+	h, e5 := strconv.Atoi(v.Get("h"))
+	if err := errors.Join(e1, e2, e3, e4, e5); err != nil {
+		return store.View{}, badRequest("z, x, y, w and h must be whole numbers")
+	}
+	if z < 0 || z > 19 || w < 1 || h < 1 || w > 4096 || h > 4096 {
+		return store.View{}, badRequest("picture area out of range")
+	}
+	return store.View{Level: uint(z + 8), X0: x, Y0: y, W: w, H: h}, nil
+}
+
+// overlay draws tracks, satellites, tasks, truth and ellipses for a view. With
+// the "meas" layer it also draws the measurements, at half detail, which is
+// what the page shows while the user drags the time slider.
+func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
+	q, err := s.parse(r)
+	if err != nil {
+		return err
+	}
+	v, err := view(r)
+	if err != nil {
+		return err
+	}
+	key := "overlay" + r.URL.RequestURI() + fmt.Sprint(q.set.Measurements, q.set.Tracks)
+	if !q.fresh() {
+		if b, ok := s.tiles.get(key); ok {
+			return sendPNG(w, b.([]byte), "private, max-age=60")
+		}
+	}
+	scene := &render.Scene{At: q.at, Back: q.back, Ahead: q.ahead, Scale: geo.Scale2D(q.conf), SelKind: q.selKind, SelID: q.selID,
+		Icons: true, Labels: !q.layers["meas"], Footprints: q.layers["footprints"], Paths: q.layers["paths"],
+		TrackEllipses: q.layers["ellipses"], Projections: q.layers["projections"]}
+	var pix *store.Pixels
+	g, ctx := errgroup.WithContext(r.Context())
+	g.Go(func() (err error) { return s.fill(ctx, q, v, scene) })
+	if q.layers["meas"] {
+		half := store.View{Level: v.Level - 1, X0: v.X0 >> 1, Y0: v.Y0 >> 1, W: v.W/2 + 1, H: v.H/2 + 1}
+		g.Go(func() (err error) {
+			pix, err = s.st.Pixels(ctx, q.set.Name, half, q.window(), q.filter, q.mode)
+			return
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	var b []byte
+	if err := s.drawing(r.Context(), func() {
+		c := raster.New(v.W, v.H)
+		if pix != nil {
+			repeat := 0
+			if int64(v.W) > v.World() {
+				repeat = int(v.World())
+			}
+			render.Pixels(c, pix, q.mode, max(2, render.PointSize(int(v.Level)-9)), 0, 0, repeat, 2)
+		}
+		render.Overlay(c, v, scene)
+		b = c.PNG()
+	}); err != nil {
+		return err
+	}
+	if !q.fresh() {
+		s.tiles.put(key, b, len(b), 0)
+	}
+	return sendPNG(w, b, "no-cache")
+}
+
+// fill gathers what a scene needs, asking for its parts at the same time.
+func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.Scene) error {
+	p, err := s.d.plan(ctx, q.set)
+	if err != nil {
+		return err
+	}
+	if q.layers["tasks"] || q.selKind == "task" {
+		for _, t := range p.tasksAt(q.at, q.back, q.ahead, q.layers["actual"]) {
+			if q.layers["tasks"] || t.ID == q.selID {
+				sc.Tasks = append(sc.Tasks, t)
+			}
+		}
+	}
+	switch {
+	case q.layers["satellites"] || q.layers["footprints"] || q.layers["paths"]:
+		sc.Satellites = p.sats
+	case q.selKind == "satellite" && p.satsBy[q.selID] != nil:
+		sc.Satellites = append(sc.Satellites, p.satsBy[q.selID])
+	}
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(4)
+	wantTrack := func(k wire.Kind) bool {
+		if len(q.filter.Kinds) == 0 {
+			return true
+		}
+		for _, x := range q.filter.Kinds {
+			if x == k {
+				return true
+			}
+		}
+		return false
+	}
+	trailStep := func(d time.Duration) time.Duration {
+		// Enough points for a smooth line on screen, no more.
+		return max(time.Second, d/90)
+	}
+	back := min(q.back, maxTrail)
+	if q.layers["tracks"] || q.selKind == "track" {
+		g.Go(func() error {
+			all, err := s.d.tracksAt(ctx, q.set, q.at)
+			if err != nil {
+				return err
+			}
+			for _, t := range all {
+				if t.ID == q.selID && q.selKind == "track" || q.layers["tracks"] && wantTrack(t.Kind) {
+					sc.Tracks = append(sc.Tracks, t)
+				}
+			}
+			return nil
+		})
+	}
+	if q.layers["tracks"] && q.layers["trails"] && back > 0 {
+		g.Go(func() (err error) {
+			sc.Trails, err = s.st.Trails(ctx, "tracks", "", q.set.Name, store.Window{From: q.at.Add(-back), To: q.at}, q.filter.Kinds, trailStep(back))
+			return
+		})
+	}
+	var one []store.Trail
+	if q.selKind == "track" && q.back > 0 {
+		g.Go(func() (err error) {
+			one, err = s.st.Trails(ctx, "tracks", q.selID, q.set.Name, q.window(), nil, trailStep(q.back)/4)
+			return
+		})
+	}
+	var actual []store.Trail
+	if q.layers["actual"] && q.ahead > 0 && (q.layers["tracks"] || q.selKind == "track") {
+		g.Go(func() (err error) {
+			id := ""
+			if !q.layers["tracks"] {
+				id = q.selID
+			}
+			ahead := min(q.ahead, maxTrail)
+			actual, err = s.st.Trails(ctx, "tracks", id, q.set.Name, store.Window{From: q.at, To: q.at.Add(ahead)}, q.filter.Kinds, trailStep(ahead))
+			return
+		})
+	}
+	if q.layers["truth"] || q.selKind == "truth" {
+		g.Go(func() error {
+			all, err := s.d.truthAt(ctx, q.set, q.at, q.filter.Kinds)
+			for _, o := range all {
+				if q.layers["truth"] || o.ID == q.selID {
+					sc.Truth = append(sc.Truth, o)
+				}
+			}
+			return err
+		})
+		if q.back > 0 && q.set.Truth > 0 {
+			g.Go(func() (err error) {
+				id, w := "", store.Window{From: q.at.Add(-back), To: q.at}
+				if !q.layers["truth"] || !q.layers["trails"] {
+					id = q.selID
+				}
+				if id == "" && !q.layers["trails"] {
+					return nil
+				}
+				sc.TruthTrails, err = s.st.Trails(ctx, "truth", id, q.set.Name, w, q.filter.Kinds, trailStep(back))
+				return
+			})
+		}
+	}
+	if q.selKind == "track" && q.set.Truth > 0 && q.layers["truth"] {
+		g.Go(func() error { l, err := s.link(ctx, q); sc.Link = l; return err })
+	}
+	if q.layers["ellipses"] && q.layers["measurements"] {
+		g.Go(func() error {
+			ms, err := s.st.Measurements(ctx, q.set.Name, v, q.window(), q.filter, MaxEllipses+1, false)
+			if len(ms) <= MaxEllipses {
+				sc.Ellipses = ms
+			}
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	if len(one) > 0 {
+		keep := sc.Trails[:0]
+		for _, t := range sc.Trails {
+			if t.ID != q.selID {
+				keep = append(keep, t)
+			}
+		}
+		sc.Trails = append(keep, one...)
+	}
+	join(sc)
+	sc.Actual = actual
+	return nil
+}
+
+// join carries each trail on from its last report to where the track is now.
+func join(sc *render.Scene) {
+	at := map[string]*store.Track{}
+	for i := range sc.Tracks {
+		at[sc.Tracks[i].ID] = &sc.Tracks[i]
+	}
+	for i := range sc.Trails {
+		if t := at[sc.Trails[i].ID]; t != nil {
+			r := &sc.Trails[i]
+			r.T, r.Lon, r.Lat = append(r.T, sc.At.UnixMilli()), append(r.Lon, t.Lon), append(r.Lat, t.Lat)
+		}
+	}
+	truth := map[string]*render.Object{}
+	for i := range sc.Truth {
+		truth[sc.Truth[i].ID] = &sc.Truth[i]
+	}
+	for i := range sc.TruthTrails {
+		if t := truth[sc.TruthTrails[i].ID]; t != nil {
+			r := &sc.TruthTrails[i]
+			r.T, r.Lon, r.Lat = append(r.T, sc.At.UnixMilli()), append(r.Lon, t.Lon), append(r.Lat, t.Lat)
+		}
+	}
+}
+
+func (s *Server) link(ctx context.Context, q *request) (*render.Link, error) {
+	m, err := s.st.MatchFor(ctx, q.set.Name, q.selID, "", q.at)
+	if m == nil || err != nil {
+		return nil, err
+	}
+	ts, err := s.d.tracksAt(ctx, q.set, q.at)
+	if err != nil {
+		return nil, err
+	}
+	os, err := s.d.truthAt(ctx, q.set, q.at, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range ts {
+		if t.ID == m.Track {
+			for _, o := range os {
+				if o.ID == m.Object {
+					return &render.Link{Lon1: t.Lon, Lat1: t.Lat, Lon2: o.Lon, Lat2: o.Lat}, nil
+				}
+			}
+		}
+	}
+	return nil, nil
+}
+
+// summary counts what is in view, so the page can say what it is showing.
+func (s *Server) summary(w http.ResponseWriter, r *http.Request) error {
+	q, err := s.parse(r)
+	if err != nil {
+		return err
+	}
+	v, err := view(r)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Measurements uint64 `json:"measurements"`
+		Tracks       int    `json:"tracks"`
+		Satellites   int    `json:"satellites"`
+		Tasks        int    `json:"tasks"`
+		Upcoming     int    `json:"upcoming"`
+		MaxEllipses  int    `json:"maxEllipses"`
+	}
+	out.MaxEllipses = MaxEllipses
+	g, ctx := errgroup.WithContext(r.Context())
+	g.Go(func() (err error) {
+		out.Measurements, err = s.st.Count(ctx, q.set.Name, v, q.window(), q.filter)
+		return
+	})
+	g.Go(func() error {
+		ts, err := s.d.tracksAt(ctx, q.set, q.at)
+		for i := range ts {
+			if inView(v, ts[i].Lon, ts[i].Lat) && kindWanted(q.filter.Kinds, ts[i].Kind) {
+				out.Tracks++
+			}
+		}
+		return err
+	})
+	p, err := s.d.plan(r.Context(), q.set)
+	if err != nil {
+		return err
+	}
+	for _, h := range p.sats {
+		if e := h.KnownAt(q.at); e != nil {
+			if lon, lat, _, err := e.Geodetic(q.at); err == nil && inView(v, lon, lat) {
+				out.Satellites++
+			}
+		}
+	}
+	for _, t := range p.tasksAt(q.at, 0, q.ahead, q.layers["actual"]) {
+		if t.Phase == render.Active {
+			out.Tasks++
+		} else {
+			out.Upcoming++
+		}
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	return reply(w, out)
+}
+
+func kindWanted(ks []wire.Kind, k wire.Kind) bool {
+	for _, x := range ks {
+		if x == k {
+			return true
+		}
+	}
+	return len(ks) == 0
+}
+
+func inView(v store.View, lon, lat float64) bool {
+	world := float64(v.World())
+	x := math.Mod(geo.MercX(lon)*world-float64(v.X0), world)
+	if x < 0 {
+		x += world
+	}
+	y := geo.MercY(lat)*world - float64(v.Y0)
+	return x < float64(v.W) && y >= 0 && y < float64(v.H)
+}

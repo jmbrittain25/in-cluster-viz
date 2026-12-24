@@ -1,0 +1,239 @@
+// Package score compares a tracker's output with the truth: position error,
+// missed and false tracks, identity switches, and whether the stated
+// uncertainty holds the true position as often as it claims.
+package score
+
+import (
+	"context"
+	"log/slog"
+	"math"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/store"
+	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
+)
+
+const (
+	step = 10 * time.Minute // time between scored moments
+	// A track further than this from every true object matches nothing.
+	gate = 20e3
+	// chi-square, 3 degrees of freedom, 95%
+	chi95 = 7.815
+)
+
+// Leads are the look-ahead times scored, in minutes. Zero is the current state.
+var Leads = []int{0, 5, 15, 30, 60}
+
+type tally struct {
+	truth, tracks, matched, switches int
+	errs                             []float64
+	inside                           int
+}
+
+// Run scores a whole dataset and stores the result.
+func Run(ctx context.Context, st *store.Store, set store.Dataset) error {
+	if set.Truth == 0 || set.Tracks == 0 {
+		return nil
+	}
+	begun := time.Now()
+	last := map[string]string{} // object to the track that last followed it
+	// Projections made earlier, waiting for the truth at the time they predict.
+	type guess struct {
+		object string
+		lead   int
+		p      store.FullState
+		kind   wire.Kind
+	}
+	due := map[int64][]guess{}
+	n := 0
+	for at := set.From.Truncate(step).Add(step); !at.After(set.To); at = at.Add(step) {
+		tracks, err := st.TrackStates(ctx, set.Name, at)
+		if err != nil {
+			return err
+		}
+		truth, err := st.TruthAt(ctx, set.Name, at.Add(time.Second), nil)
+		if err != nil {
+			return err
+		}
+		if len(truth) == 0 {
+			continue
+		}
+		byID := make(map[string]*wire.Truth, len(truth))
+		for i := range truth {
+			move(&truth[i], at)
+			byID[truth[i].Object] = &truth[i]
+		}
+		tallies := map[[2]int]*tally{}
+		get := func(k wire.Kind, lead int) *tally {
+			t := tallies[[2]int{int(k), lead}]
+			if t == nil {
+				t = &tally{}
+				tallies[[2]int{int(k), lead}] = t
+			}
+			return t
+		}
+		for i := range truth {
+			get(truth[i].Kind, 0).truth++
+		}
+		pairs := match(tracks, truth)
+		var rows []store.Match
+		for i := range tracks {
+			get(tracks[i].Kind, 0).tracks++
+		}
+		for _, m := range pairs {
+			t, o := &tracks[m.track], &truth[m.truth]
+			c := get(o.Kind, 0)
+			c.matched++
+			c.add(m.dist, t.FullState, o)
+			if prev := last[o.Object]; prev != "" && prev != t.ID {
+				c.switches++
+			}
+			last[o.Object] = t.ID
+			rows = append(rows, store.Match{Track: t.ID, Object: o.Object, Err: float32(m.dist)})
+			for _, p := range t.Projected {
+				lead := int(math.Round(p.T.Sub(t.T).Minutes()))
+				if slices.Contains(Leads, lead) && lead > 0 {
+					due[p.T.UnixMilli()] = append(due[p.T.UnixMilli()], guess{o.Object, lead, p, o.Kind})
+				}
+			}
+		}
+		// Check the projections that were made for this moment, and for the
+		// few minutes since the last one.
+		for ms, gs := range due {
+			if ms > at.UnixMilli() {
+				continue
+			}
+			delete(due, ms)
+			when := time.UnixMilli(ms)
+			where := byID
+			if !when.Equal(at) {
+				then, err := st.TruthAt(ctx, set.Name, when.Add(time.Second), nil)
+				if err != nil {
+					return err
+				}
+				where = map[string]*wire.Truth{}
+				for i := range then {
+					move(&then[i], when)
+					where[then[i].Object] = &then[i]
+				}
+			}
+			for _, g := range gs {
+				if o := where[g.object]; o != nil {
+					c := get(g.kind, g.lead)
+					c.matched++
+					c.add(geo.Distance(g.p.Lon, g.p.Lat, o.Lon, o.Lat), g.p, o)
+				}
+			}
+		}
+		var out []store.Score
+		for k, c := range tallies {
+			slices.Sort(c.errs)
+			q := func(f float64) float32 {
+				if len(c.errs) == 0 {
+					return 0
+				}
+				return float32(c.errs[min(len(c.errs)-1, int(f*float64(len(c.errs))))])
+			}
+			s := store.Score{T: at, Kind: wire.Kind(k[0]).String(), LeadMin: uint16(k[1]), Matched: uint32(c.matched),
+				ErrMedian: q(0.5), ErrP95: q(0.95)}
+			if k[1] == 0 {
+				s.Truth, s.Tracks, s.Switches = uint32(c.truth), uint32(c.tracks), uint32(c.switches)
+				s.Missed, s.False = uint32(max(0, c.truth-c.matched)), uint32(max(0, c.tracks-c.matched))
+			}
+			if c.matched > 0 {
+				s.Inside95 = float32(c.inside) / float32(c.matched)
+			}
+			out = append(out, s)
+		}
+		if err := st.SaveScores(ctx, set.Name, at, out, rows); err != nil {
+			return err
+		}
+		n++
+	}
+	slog.Info("tracker scored", "dataset", set.Name, "moments", n, "took", time.Since(begun).Round(100*time.Millisecond))
+	return nil
+}
+
+func move(o *wire.Truth, at time.Time) {
+	dt := float64(at.UnixMilli()-o.T) / 1000
+	o.Lon, o.Lat = geo.Step(o.Lon, o.Lat, float64(o.VE)*dt, float64(o.VN)*dt)
+	o.Alt += o.VU * float32(dt)
+}
+
+func (c *tally) add(dist float64, s store.FullState, o *wire.Truth) {
+	c.errs = append(c.errs, dist)
+	// Measure the offset in the frame of the estimate, in three dimensions.
+	r := geo.ENU(s.Lon, s.Lat)
+	d := geo.ToECEF(o.Lon, o.Lat, float64(o.Alt)).Sub(geo.ToECEF(s.Lon, s.Lat, float64(s.Alt))).Mul(&r)
+	if dist > 30e3 {
+		// Over long distances the ground curves away from the flat frame.
+		e, n := geo.Offset(s.Lon, s.Lat, o.Lon, o.Lat)
+		d = geo.Vec3{e, n, float64(o.Alt - s.Alt)}
+	}
+	if m, ok := mahalanobis(d, s.Cov); ok && m <= chi95 {
+		c.inside++
+	}
+}
+
+func mahalanobis(d geo.Vec3, c geo.Cov3) (float64, bool) {
+	a, b, e, f, g, h := c[0], c[1], c[2], c[3], c[4], c[5]
+	A, B, C := f*h-g*g, e*g-b*h, b*g-e*f
+	det := a*A + b*B + e*C
+	if det <= 0 {
+		return 0, false
+	}
+	D, E, F := a*h-e*e, b*e-a*g, a*f-b*b
+	return (d[0]*(A*d[0]+B*d[1]+C*d[2]) + d[1]*(B*d[0]+D*d[1]+E*d[2]) + d[2]*(C*d[0]+E*d[1]+F*d[2])) / det, true
+}
+
+type pair struct {
+	track, truth int
+	dist         float64
+}
+
+// match pairs tracks with true objects of the same type one to one, nearest
+// pairs first.
+func match(tracks []store.TrackState, truth []wire.Truth) []pair {
+	type cell struct {
+		k    wire.Kind
+		x, y int
+	}
+	const deg = 0.25
+	cols := int(360 / deg)
+	key := func(k wire.Kind, lon, lat float64) cell {
+		return cell{k, int((geo.WrapLon(lon) + 180) / deg), int((lat + 90) / deg)}
+	}
+	grid := map[cell][]int{}
+	for i := range truth {
+		k := key(truth[i].Kind, truth[i].Lon, truth[i].Lat)
+		grid[k] = append(grid[k], i)
+	}
+	var cands []pair
+	for i := range tracks {
+		t := &tracks[i]
+		c := key(t.Kind, t.Lon, t.Lat)
+		wide := int(math.Ceil(gate / (111e3 * deg * math.Max(0.02, math.Cos(t.Lat*geo.Deg)))))
+		for dx := -wide; dx <= wide; dx++ {
+			for dy := -1; dy <= 1; dy++ {
+				for _, j := range grid[cell{c.k, ((c.x+dx)%cols + cols) % cols, c.y + dy}] {
+					if d := geo.Distance(t.Lon, t.Lat, truth[j].Lon, truth[j].Lat); d <= gate {
+						cands = append(cands, pair{i, j, d})
+					}
+				}
+			}
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool { return cands[i].dist < cands[j].dist })
+	usedT, usedO := make([]bool, len(tracks)), make([]bool, len(truth))
+	var out []pair
+	for _, c := range cands {
+		if !usedT[c.track] && !usedO[c.truth] {
+			usedT[c.track], usedO[c.truth] = true, true
+			out = append(out, c)
+		}
+	}
+	return out
+}
