@@ -12,6 +12,11 @@ import (
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
 
+// filled is how many measurements make the archiver finish its files early. It
+// writes files only just before it commits its place in Kafka: a crash with
+// files already written would record their contents twice.
+const filled = 2_000_000
+
 // Archive records live data to S3 as it arrives, one folder a day, in the
 // layout that offline datasets load from. It has its own place in Kafka and
 // moves on only once files are safely stored.
@@ -47,8 +52,8 @@ func Archive(ctx context.Context, cfg Config, obj *objstore.Store, prefix string
 			return d, nil
 		}
 		// Start each day with everything known so far, so that it stands alone.
-		d := &day{meas: objstore.NewParquet[wire.MeasurementRow](ctx, obj, k+"/measurements/"+run, 1_000_000, 2),
-			tracks: objstore.NewParquet[wire.TrackRow](ctx, obj, k+"/tracks/"+run, 100_000, 1)}
+		d := &day{meas: objstore.NewParquet[wire.MeasurementRow](ctx, obj, k+"/measurements/"+run, 2*filled, 2),
+			tracks: objstore.NewParquet[wire.TrackRow](ctx, obj, k+"/tracks/"+run, filled, 1)}
 		days[k] = d
 		if len(orbits) > 0 {
 			all := make([]sgp4.OMM, 0, len(orbits))
@@ -133,7 +138,7 @@ func Archive(ctx context.Context, cfg Config, obj *objstore.Store, prefix string
 			}
 		default:
 		}
-		if time.Since(last) >= every || held >= 6_000_000 {
+		if time.Since(last) >= every || held >= filled {
 			if err := flush(); err != nil {
 				return err
 			}

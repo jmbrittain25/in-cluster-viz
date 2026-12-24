@@ -32,6 +32,8 @@ func consumer(brokers []string, group string) (*kgo.Client, error) {
 		kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(),
 		kgo.FetchMaxWait(250*time.Millisecond), kgo.FetchMaxBytes(64<<20), kgo.FetchMaxPartitionBytes(8<<20),
 		kgo.UnknownTopicRetries(-1),
+		// After a crash, take over from the old process within ten seconds.
+		kgo.SessionTimeout(10*time.Second), kgo.HeartbeatInterval(2*time.Second),
 	)
 }
 
@@ -200,6 +202,14 @@ func Run(ctx context.Context, cfg Config, st *store.Store) error {
 		rows += len(b.meas)
 		bad += b.bad
 		if d := time.Since(said); d > 30*time.Second {
+			if len(b.meas) == 0 {
+				// The client retries for ever without a word.
+				pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				if err := cl.Ping(pctx); err != nil && ctx.Err() == nil {
+					slog.Warn("Kafka does not answer", "err", err)
+				}
+				cancel()
+			}
 			lag := time.Duration(0)
 			if n := len(b.meas); n > 0 {
 				lag = time.Since(time.UnixMilli(b.meas[n-1].T)).Round(time.Millisecond)
