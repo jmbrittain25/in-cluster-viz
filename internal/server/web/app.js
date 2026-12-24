@@ -111,7 +111,20 @@ async function picture(pane, a, q, signal) {
   return L.imageOverlay(img, L.latLngBounds(map.unproject([a.x, a.y + a.h], a.z), map.unproject([a.x + a.w, a.y], a.z)), { pane });
 }
 
-let tiles, pendingTiles, over, frame, overAbort;
+let tiles, pendingTiles, over, frame, overAbort, tilesAbort;
+
+// announce tells the server which tiles will be asked for, so that it can make
+// them together. A browser asks for no more than six at a time.
+function announce(q) {
+  tilesAbort?.abort();
+  tilesAbort = new AbortController();
+  const b = map.getPixelBounds(), z = map.getZoom() - 1, n = 2 ** z, size = 512;
+  if (z < 0) return;
+  const x0 = Math.floor(b.min.x / size), x1 = Math.min(x0 + n - 1, Math.ceil(b.max.x / size) - 1), wrap = x => ((x % n) + n) % n;
+  const y0 = Math.max(0, Math.floor(b.min.y / size)), y1 = Math.min(n - 1, Math.ceil(b.max.y / size) - 1);
+  if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 6) return;
+  fetch(`api/tiles/${S.ds}?${q}&z=${z}&x0=${wrap(x0)}&x1=${wrap(x1)}&y0=${y0}&y1=${y1}`, { signal: tilesAbort.signal }).catch(() => {});
+}
 
 // Measurements at full detail: a new layer loads unseen, then takes over.
 function refreshTiles() {
@@ -122,6 +135,7 @@ function refreshTiles() {
   if (S.sensor) q.set('sensor', S.sensor);
   const url = `tiles/meas/${S.ds}/{z}/{x}/{y}.png?${q}`;
   if (tiles && tiles._url === url && !tiles.holes) return Promise.resolve();
+  announce(q);
   const next = pendingTiles = L.tileLayer(url, { ...tileOpts, pane: 'meas', opacity: 0, updateWhenZooming: false });
   next.on('tileerror', () => { next.holes = true; trouble(new Error('Failed to fetch')); });
   return new Promise(done => {
@@ -179,7 +193,7 @@ const busy = () => S.playing || moving;
 /* ---- while time is moving: one rough picture for the whole screen ---- */
 
 let moving = false, idle, frames = 0;
-let roughAt = 0, asked = 0, shownAsk = 0, waiting = 0, behind = false;
+let roughAt = 0, asked = 0, shownAsk = 0, waiting = 0, behind = false, roughAbort = new AbortController();
 async function rough() {
   const n = ++asked, q = query(), zoom = map.getZoom();
   if (S.layers.has('measurements') && S.kinds.size) q.set('layers', q.get('layers') + ',meas');
@@ -187,7 +201,7 @@ async function rough() {
   if (Math.abs(S.t - roughAt) > 600e3) q.set('layers', q.get('layers').split(',').filter(l => l !== 'trails').join());
   roughAt = S.t; waiting++;
   try {
-    const next = await picture('frame', area(0), q);
+    const next = await picture('frame', area(0), q, roughAbort.signal);
     // Two are on the way at once and may arrive in either order.
     if (!busy() || S.playing || n < shownAsk || zoom !== map.getZoom()) return;
     shownAsk = n;
@@ -201,8 +215,17 @@ async function rough() {
 function scrub() {
   moving = true; settling++;
   clearTimeout(idle);
-  idle = setTimeout(() => { moving = false; settle(); }, 250);
+  idle = setTimeout(rest, 250);
   if (waiting >= 2) behind = true; else rough();
+}
+
+// rest ends the dragging. Rough pictures still on the way would only slow down
+// the full detail.
+function rest() {
+  clearTimeout(idle);
+  moving = behind = false;
+  roughAbort.abort(); roughAbort = new AbortController();
+  settle();
 }
 
 // play asks for pictures ahead of need, and shows them in order at an even pace.
@@ -257,7 +280,7 @@ function setTime(t, quiet) {
   if (!quiet) scrub();
 }
 const slider = new Slider($('slider'), {
-  change(t, done) { goLive(false); if (S.playing) togglePlay(false); if (t !== S.t) setTime(t); },
+  change(t, done) { goLive(false); if (S.playing) togglePlay(false); if (t !== S.t) setTime(t); if (done && moving) rest(); },
   axis() { tasksView?.draw(); },
 });
 var tasksView = new TaskTimeline($('tasks-canvas'), slider, t => {

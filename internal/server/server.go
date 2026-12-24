@@ -92,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /readyz", s.handle(func(w http.ResponseWriter, r *http.Request) error { return s.st.Conn.Ping(r.Context()) }))
 	mux.HandleFunc("GET /tiles/base/{z}/{x}/{y}", s.handle(s.baseTile))
 	mux.HandleFunc("GET /tiles/meas/{ds}/{z}/{x}/{y}", s.handle(s.measTile))
+	mux.HandleFunc("GET /api/tiles/{ds}", s.handle(s.measTiles))
 	mux.HandleFunc("GET /api/overlay/{ds}", s.handle(s.overlay))
 	mux.HandleFunc("GET /api/summary/{ds}", s.handle(s.summary))
 	mux.HandleFunc("GET /api/pick/{ds}", s.handle(s.pick))
@@ -314,31 +315,84 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	b, err := s.tile(r.Context(), q, z, x, y)
+	if err != nil {
+		return err
+	}
+	control := "private, max-age=300"
+	if q.fresh() {
+		control = "no-store"
+	}
+	return sendPNG(w, b, control)
+}
+
+// measTiles draws all the tiles of a view before they are asked for. Browsers
+// open six connections at a time to a server, so without it the tiles of a large
+// screen would come in rounds, each with a query of its own. It ends once all are
+// drawn, or when the browser moves on.
+func (s *Server) measTiles(w http.ResponseWriter, r *http.Request) error {
+	q, err := s.parse(r)
+	if err != nil {
+		return err
+	}
+	var at [5]int
+	for i, name := range []string{"z", "x0", "x1", "y0", "y1"} {
+		if at[i], err = strconv.Atoi(r.URL.Query().Get(name)); err != nil {
+			return badRequest(name + " must be a whole number")
+		}
+	}
+	z, x0, x1, y0, y1 := at[0], at[1], at[2], at[3], at[4]
+	if z < 0 || z > 18 || x0 < 0 || x1 >= 1<<z || y0 < 0 || y1 >= 1<<z || y0 > y1 {
+		return badRequest("no such tiles")
+	}
+	cols := x1 - x0 + 1
+	if cols <= 0 {
+		cols += 1 << z // over the date line
+	}
+	if cols < 1 || cols > 32 || y1-y0 >= 32 || cols*(y1-y0+1) > 128 {
+		return badRequest("too many tiles")
+	}
+	g, ctx := errgroup.WithContext(r.Context())
+	for i := range cols {
+		for y := y0; y <= y1; y++ {
+			g.Go(func() error { _, err := s.tile(ctx, q, z, (x0+i)%(1<<z), y); return err })
+		}
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// tile is the picture of the measurements in one map tile.
+func (s *Server) tile(ctx context.Context, q *request, z, x, y int) ([]byte, error) {
 	key := fmt.Sprintf("meas/%s/%d/%d/%d/%d/%d/%s/%v/%s", q.set.Key(), z, x, y, q.at.UnixMilli(), q.back, q.mode, q.filter.Kinds, q.filter.Sensor)
-	control, ttl := "private, max-age=300", time.Duration(0)
+	ttl := time.Duration(0)
 	if q.fresh() {
 		// Pages snap the live time to the same steps, so a short-lived copy
 		// serves everyone who is watching.
-		control, ttl = "no-store", 5*time.Second
+		ttl = 5 * time.Second
 	}
 	size := render.PointSize(z)
 	pad := size
-	b, err := fetch(r.Context(), s.tiles, key, func() ([]byte, int, time.Duration, error) {
+	return fetch(ctx, s.tiles, key, func() ([]byte, int, time.Duration, error) {
 		var p *store.Pixels
 		var err error
 		ox, repeat := -pad, 0
 		if z == 0 {
 			ox, repeat = 0, tileSize
-			p, err = s.st.Pixels(r.Context(), q.set.Name, store.View{Level: 9, Y0: int64(-pad), W: tileSize, H: tileSize + 2*pad}, q.window(), q.filter, q.mode)
+			p, err = s.st.Pixels(ctx, q.set.Name, store.View{Level: 9, Y0: int64(-pad), W: tileSize, H: tileSize + 2*pad}, q.window(), q.filter, q.mode)
 		} else {
-			p, err = s.batch.pixels(r.Context(), q.set, z, x, y, pad, q.window(), q.filter, q.mode)
+			p, err = s.batch.pixels(ctx, q.set, z, x, y, pad, q.window(), q.filter, q.mode)
 		}
 		if err != nil {
 			return nil, 0, 0, err
 		}
 		b := blank
 		if len(p.P) > 0 {
-			err = s.drawing(r.Context(), tileSize*tileSize, func() {
+			err = s.drawing(ctx, tileSize*tileSize, func() {
 				c := raster.New(tileSize, tileSize)
 				render.Pixels(c, p, q.mode, size, ox, -pad, repeat, 1)
 				b = c.PNG(false)
@@ -346,10 +400,6 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 		}
 		return b, len(b), ttl, err
 	})
-	if err != nil {
-		return err
-	}
-	return sendPNG(w, b, control)
 }
 
 var blank = raster.New(tileSize, tileSize).PNG(false)
