@@ -235,7 +235,7 @@ const slider = new Slider($('slider'), {
 var tasksView = new TaskTimeline($('tasks-canvas'), slider, t => {
   goLive(false); if (S.playing) togglePlay(false);
   if (S.t < t.start || S.t >= t.end) setTime(slider.clamp(t.start + 1000), true);
-  select('task', t.id, true);
+  select('task', t.id, closeUp('task'));
 });
 
 for (const [id, steps] of [['back', BACK], ['ahead', AHEAD]]) {
@@ -363,7 +363,15 @@ $('load-form').onsubmit = e => { e.preventDefault(); load($('prefix').value.trim
 $('help-open').onclick = () => $('help-dialog').showModal();
 $('scores-open').onclick = async () => {
   $('scores-dialog').showModal(); $('scores-body').textContent = 'Loading…';
-  try { showScores($('scores-body'), await (await api(`api/scores/${S.ds}`)).json()); } catch (e) { $('scores-body').textContent = e.message; }
+  try {
+    const [rows, worst] = await Promise.all(['scores', 'worst'].map(async p => (await api(`api/${p}/${S.ds}`)).json()));
+    showScores($('scores-body'), rows, worst, (kind, id, t) => {
+      $('scores-dialog').close();
+      S.layers.add('truth'); S.layers.add('tracks'); showLayers();
+      if (S.playing) togglePlay(false);
+      setTime(t, true); select(kind, id, 9);
+    });
+  } catch (e) { $('scores-body').textContent = e.message; }
 };
 for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', e => { if (e.target === d) d.close(); });
 
@@ -393,10 +401,14 @@ const box = $('details-body');
 function select(kind, id, fly) {
   S.sel = kind ? `${kind}:${id}` : ''; tasksView.sel = kind === 'task' ? id : null; tasksView.draw();
   if (!kind) $('details').hidden = true;
-  S.playing || settle().then(() => fly && flyTo());
+  flying = fly || 0;
+  if (!S.playing) settle(); else if (kind) refreshDetails();
 }
-let spot = null;
-const flyTo = () => { if (spot) map.setView([spot.lat, spot.lon], Math.max(map.getZoom(), S.sel.startsWith('task') || S.sel.startsWith('sat') ? 4 : 6)); };
+// spot is where the selection is. flying asks to go there once that is known, at
+// this zoom or closer.
+let spot = null, flying = 0;
+const flyTo = zoom => { if (spot) map.setView([spot.lat, spot.lon], Math.max(map.getZoom(), zoom)); };
+const closeUp = kind => kind === 'task' || kind === 'satellite' ? 4 : 6;
 const facts = list => { const d = el('dl'); for (const f of list || []) d.append(el('dt', { textContent: f.name }), el('dd', { textContent: f.value })); return d; };
 let detailsFor = 0;
 async function refreshDetails() {
@@ -406,9 +418,10 @@ async function refreshDetails() {
     const e = await (await api(`api/entity/${S.ds}?${query()}`)).json();
     if (id !== detailsFor || !S.sel) return;
     spot = e.lat != null ? e : null;
+    if (flying) { const zoom = flying; flying = 0; flyTo(zoom); }
     box.replaceChildren(el('h2', { textContent: e.title }), el('p', { textContent: e.note }), facts(e.facts));
     const does = el('div', { className: 'actions' });
-    if (spot) does.append(el('button', { className: 'field', textContent: 'Go to it', onclick: flyTo }));
+    if (spot) does.append(el('button', { className: 'field', textContent: 'Go to it', onclick: () => flyTo(closeUp(S.sel.split(':')[0])) }));
     if (e.start) does.append(el('button', { className: 'field', textContent: 'Go to its start', onclick: () => { goLive(false); setTime(slider.clamp(e.start + 1000)); } }));
     if (S.sel.startsWith('satellite:')) {
       const sat = S.sel.slice(10), only = S.sensor === sat;
@@ -416,7 +429,7 @@ async function refreshDetails() {
     }
     if (does.children.length) box.append(does);
     $('details').hidden = false;
-  } catch (e) { if (e.name !== 'AbortError') { S.sel = ''; $('details').hidden = true; } }
+  } catch (e) { flying = 0; if (e.name !== 'AbortError') { S.sel = ''; $('details').hidden = true; } }
 }
 // onlySensor narrows the measurements to those of one satellite.
 function onlySensor(name) {
@@ -474,7 +487,7 @@ $('search').addEventListener('input', () => {
   searchTimer = setTimeout(async () => {
     try {
       const hits = await (await api(`api/search/${S.ds}?${query({ q: text })}`)).json();
-      list.replaceChildren(...hits.map(h => el('li', {}, el('button', { onclick: () => { list.hidden = true; $('search').value = ''; select(h.kind, h.id, true); } }, h.title, el('small', { textContent: h.note })))));
+      list.replaceChildren(...hits.map(h => el('li', {}, el('button', { onclick: () => { list.hidden = true; $('search').value = ''; select(h.kind, h.id, closeUp(h.kind)); } }, h.title, el('small', { textContent: h.note })))));
       if (!hits.length) list.append(el('p', { textContent: 'Nothing found at the selected time' }));
       list.hidden = false;
     } catch (e) { trouble(e); }

@@ -89,7 +89,7 @@ type Score struct {
 	Inside95  float32   `json:"inside95"`
 }
 
-func (s *Store) SaveScores(ctx context.Context, dataset string, at time.Time, scores []Score, matches []Match) error {
+func (s *Store) SaveScores(ctx context.Context, dataset string, at time.Time, scores []Score, matches []Match, faults []Fault) error {
 	b, err := s.Conn.PrepareBatch(ctx, "INSERT INTO scores")
 	if err != nil {
 		return err
@@ -110,7 +110,58 @@ func (s *Store) SaveScores(ctx context.Context, dataset string, at time.Time, sc
 			return err
 		}
 	}
+	if err := b.Send(); err != nil || len(faults) == 0 {
+		return err
+	}
+	if b, err = s.Conn.PrepareBatch(ctx, "INSERT INTO faults"); err != nil {
+		return err
+	}
+	for _, f := range faults {
+		if err := b.Append(dataset, at, f.Fault, f.ID); err != nil {
+			return err
+		}
+	}
 	return b.Send()
+}
+
+// The ways a tracker can go wrong. The ID of a fault is a track for FalseTrack
+// and FarOff, and a true object for the others.
+const (
+	FarOff     = "error"
+	FalseTrack = "false"
+	Missed     = "missed"
+	Switched   = "switch"
+)
+
+type Fault struct {
+	Fault string    `json:"fault"`
+	ID    string    `json:"id"`
+	T     time.Time `json:"t"`     // when to look: at the worst, or at the first
+	Value float64   `json:"value"` // metres for FarOff, else the number of scored moments
+}
+
+// Worst lists the tracks and objects that did worst in each way.
+func (s *Store) Worst(ctx context.Context, dataset string, each int) ([]Fault, error) {
+	rows, err := s.Conn.Query(ctx, `SELECT * FROM (
+		SELECT 'error' AS fault, track AS id, argMax(t, err) AS at, toFloat64(max(err)) AS value
+		FROM matches FINAL WHERE dataset = ? GROUP BY id ORDER BY value DESC, id LIMIT ?
+		UNION ALL
+		SELECT toString(fault), id, min(t) AS at, toFloat64(count()) AS value
+		FROM faults FINAL WHERE dataset = ? GROUP BY fault, id ORDER BY value DESC, id LIMIT ? BY fault
+	) ORDER BY fault, value DESC, id`, dataset, each, dataset, each)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Fault{}
+	for rows.Next() {
+		var f Fault
+		if err := rows.Scan(&f.Fault, &f.ID, &f.T, &f.Value); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) Scores(ctx context.Context, dataset string) ([]Score, error) {

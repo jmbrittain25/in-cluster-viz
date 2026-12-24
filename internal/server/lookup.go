@@ -432,6 +432,19 @@ func (s *Server) scores(w http.ResponseWriter, r *http.Request) error {
 	return reply(w, out)
 }
 
+// worst lists where the tracker did worst.
+func (s *Server) worst(w http.ResponseWriter, r *http.Request) error {
+	set, err := s.d.dataset(r.Context(), r.PathValue("ds"))
+	if err != nil {
+		return err
+	}
+	out, err := s.st.Worst(r.Context(), set.Name, 6)
+	if err != nil {
+		return err
+	}
+	return reply(w, out)
+}
+
 func (s *Server) listDatasets(w http.ResponseWriter, r *http.Request) error {
 	loading := s.loading.Load()
 	s.d.forget() // another copy of the service may have changed the list

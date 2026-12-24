@@ -131,6 +131,10 @@ dialog h3 { margin: 20px 0 8px; font-size: 14px; }
 .legend { display: flex; gap: 16px; margin: 12px 0 0; }
 .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: 3px; border-radius: 2px; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px 28px; }
+.faults { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px 24px; margin: 8px 0 20px; }
+.faults button { display: grid; grid-template-columns: 1fr auto 3.2em; gap: 10px; width: 100%; padding: 5px 6px; margin: 0 -6px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: right; cursor: pointer; }
+.faults button:hover, .faults button:focus-visible { background: rgb(255 255 255 / .08); }
+.faults b { text-align: left; font-weight: 500; }
 .chart h4 { margin: 12px 0 0; font-size: 13px; font-weight: 600; }
 .chart p { margin: 0 0 4px; color: var(--soft); font-size: 12px; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }

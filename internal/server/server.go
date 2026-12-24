@@ -95,6 +95,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{ds}", s.handle(s.tasks))
 	mux.HandleFunc("GET /api/histogram/{ds}", s.handle(s.histogram))
 	mux.HandleFunc("GET /api/scores/{ds}", s.handle(s.scores))
+	mux.HandleFunc("GET /api/worst/{ds}", s.handle(s.worst))
 	mux.HandleFunc("GET /api/datasets", s.handle(s.listDatasets))
 	mux.HandleFunc("POST /api/datasets", s.handle(s.loadDataset))
 	mux.HandleFunc("DELETE /api/datasets/{ds}", s.handle(s.deleteDataset))

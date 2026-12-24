@@ -203,7 +203,7 @@ func (s *Store) Clear(ctx context.Context, name string) error {
 			}
 		}
 	}
-	for _, t := range []string{"orbits", "sensors", "tasks", "loaded_files", "scores", "matches"} {
+	for _, t := range []string{"orbits", "sensors", "tasks", "loaded_files", "scores", "matches", "faults"} {
 		if err := s.Conn.Exec(ctx, "DELETE FROM "+t+" WHERE dataset = "+quote(name)); err != nil {
 			return err
 		}

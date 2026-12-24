@@ -49,7 +49,8 @@ the data too.
   measurements appear when 10,000 or fewer are in view.
 - **Truth** and **Tracker scores** appear for recordings that hold truth: position
   error, missed and false tracks, identity switches, projection error by lead
-  time, and how often the truth lies inside the stated 95% region.
+  time, and how often the truth lies inside the stated 95% region. **Where it went
+  wrong** lists the worst tracks and objects; pick one to see that moment.
 - The address bar holds the whole view, so a link shows someone else the same.
 
 ## How it works

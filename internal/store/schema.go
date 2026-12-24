@@ -224,6 +224,11 @@ func schema(retentionDays int) []string {
 		`CREATE TABLE IF NOT EXISTS matches (
 			dataset LowCardinality(String), t DateTime('UTC'), track String, object String, err Float32
 		) ENGINE = ReplacingMergeTree PARTITION BY dataset ORDER BY (dataset, t, track)`,
+		// What went wrong at each scored moment: a track with no object, an
+		// object with no track, or an object that changed tracks.
+		`CREATE TABLE IF NOT EXISTS faults (
+			dataset LowCardinality(String), t DateTime('UTC'), fault LowCardinality(String), id String
+		) ENGINE = ReplacingMergeTree ORDER BY (dataset, fault, id, t)`,
 	}
 	out = append(out, total("cells_minute", "toStartOfMinute", MinuteLevel)...)
 	out = append(out, total("cells_hour", "toStartOfHour", MinuteLevel)...)

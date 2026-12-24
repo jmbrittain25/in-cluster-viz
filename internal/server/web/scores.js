@@ -8,7 +8,14 @@ const pct = v => (v * 100).toFixed(1) + '%';
 const clock = t => new Date(t).toISOString().slice(11, 16);
 const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
 
-export function showScores(box, rows) {
+const FAULTS = [
+  ['error', 'Furthest from the truth', metres],
+  ['switch', 'Changed tracks most often', v => v + (v === 1 ? ' switch' : ' switches')],
+  ['missed', 'Objects longest without a track', v => v + (v === 1 ? ' check' : ' checks')],
+  ['false', 'Tracks longest without an object', v => v + (v === 1 ? ' check' : ' checks')]];
+
+// show(kind, id, time) opens the map at one of the entries.
+export function showScores(box, rows, worst, show) {
   if (!rows.length) { box.textContent = 'This dataset has not been scored yet. Scoring runs after a recording with truth has loaded.'; return; }
   const now = rows.filter(r => r.lead === 0), of = (k, l = 0) => rows.filter(r => r.kind === k && r.lead === l).map(r => ({ ...r, x: Date.parse(r.t) }));
   const truth = sum(now, r => r.truth), matched = sum(now, r => r.matched);
@@ -40,7 +47,13 @@ export function showScores(box, rows) {
   const all = el('details', {}, el('summary', { textContent: 'Every scored moment as a table' }), el('div', { className: 'scroll' }, el('table', {},
     el('thead', {}, el('tr', {}, ...['Time (UTC)', 'Type', 'Objects', 'Tracks', 'Missed', 'False', 'Switches', 'Median error', '95% of errors under', 'Inside 95%'].map(t => el('th', { textContent: t })))),
     el('tbody', {}, ...now.sort((a, b) => a.t < b.t ? -1 : 1).map(r => el('tr', {}, ...[r.t.slice(0, 16).replace('T', ' '), r.kind, r.truth, r.tracks, r.missed, r.false, r.switches, metres(r.median), metres(r.p95), pct(r.inside95)].map(v => el('td', { textContent: v }))))))));
-  box.replaceChildren(tiles, legend, charts, el('h3', { textContent: 'How projections hold up' }), table, all);
+  const bad = el('div', { className: 'faults' }, ...FAULTS.map(([fault, title, fmt]) => {
+    const of = worst.filter(w => w.fault === fault), kind = fault === 'error' || fault === 'false' ? 'track' : 'truth';
+    return el('div', {}, el('h4', { textContent: title }), ...of.map(w => el('button', { type: 'button', title: 'Show it on the map', onclick: () => show(kind, w.id, Date.parse(w.t)) },
+      el('b', { textContent: w.id }), el('span', { textContent: fmt(w.value) }), el('span', { textContent: (rows.length && hours > 24 ? w.t.slice(8, 10) + ' ' : '') + w.t.slice(11, 16) }))),
+      ...of.length ? [] : [el('p', { textContent: 'None' })]);
+  }));
+  box.replaceChildren(tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: 'The tracker is checked every 10 minutes. Pick a line to see that moment on the map, with the truth.' }), bad, el('h3', { textContent: 'How projections hold up' }), table, all);
 }
 
 function chart(title, note, series, fmt, opt = {}) {

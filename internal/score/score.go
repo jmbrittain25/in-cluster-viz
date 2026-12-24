@@ -80,16 +80,20 @@ func Run(ctx context.Context, st *store.Store, set store.Dataset) error {
 		}
 		pairs := match(tracks, truth)
 		var rows []store.Match
+		var faults []store.Fault
+		tracked, followed := make([]bool, len(truth)), make([]bool, len(tracks))
 		for i := range tracks {
 			get(tracks[i].Kind, 0).tracks++
 		}
 		for _, m := range pairs {
 			t, o := &tracks[m.track], &truth[m.truth]
+			tracked[m.truth], followed[m.track] = true, true
 			c := get(o.Kind, 0)
 			c.matched++
 			c.add(m.dist, t.FullState, o)
 			if prev := last[o.Object]; prev != "" && prev != t.ID {
 				c.switches++
+				faults = append(faults, store.Fault{Fault: store.Switched, ID: o.Object})
 			}
 			last[o.Object] = t.ID
 			rows = append(rows, store.Match{Track: t.ID, Object: o.Object, Err: float32(m.dist)})
@@ -98,6 +102,16 @@ func Run(ctx context.Context, st *store.Store, set store.Dataset) error {
 				if slices.Contains(Leads, lead) && lead > 0 {
 					due[p.T.UnixMilli()] = append(due[p.T.UnixMilli()], guess{o.Object, lead, p, o.Kind})
 				}
+			}
+		}
+		for i, ok := range tracked {
+			if !ok {
+				faults = append(faults, store.Fault{Fault: store.Missed, ID: truth[i].Object})
+			}
+		}
+		for i, ok := range followed {
+			if !ok {
+				faults = append(faults, store.Fault{Fault: store.FalseTrack, ID: tracks[i].ID})
 			}
 		}
 		// Check the projections that were made for this moment, and for the
@@ -148,7 +162,7 @@ func Run(ctx context.Context, st *store.Store, set store.Dataset) error {
 			}
 			out = append(out, s)
 		}
-		if err := st.SaveScores(ctx, set.Name, at, out, rows); err != nil {
+		if err := st.SaveScores(ctx, set.Name, at, out, rows, faults); err != nil {
 			return err
 		}
 		n++

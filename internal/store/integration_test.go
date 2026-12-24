@@ -134,3 +134,29 @@ func TestMappedRecording(t *testing.T) {
 		t.Errorf("units or axes: %+v", m)
 	}
 }
+
+func TestWorst(t *testing.T) {
+	ctx, st, _ := services(t)
+	const name = "test-worst"
+	from := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	t.Cleanup(func() { st.Clear(context.Background(), name) })
+	st.Clear(ctx, name)
+	for i := range 2 {
+		at := from.Add(time.Duration(i) * 10 * time.Minute)
+		err := st.SaveScores(ctx, name, at, nil, []Match{{"T1", "O1", 5}, {"T2", "O2", float32(100 - i)}},
+			[]Fault{{Fault: Missed, ID: "O3"}, {Fault: FalseTrack, ID: "T" + num(float64(3+i))}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := st.Worst(ctx, name, 1)
+	want := []Fault{{FarOff, "T2", from, 100}, {FalseTrack, "T3", from, 1}, {Missed, "O3", from, 2}}
+	if err != nil || len(got) != len(want) {
+		t.Fatal(got, err)
+	}
+	for i, w := range want {
+		if g := got[i]; !g.T.Equal(w.T) || g.ID != w.ID || g.Fault != w.Fault || g.Value != w.Value {
+			t.Errorf("%+v, want %+v", g, w)
+		}
+	}
+}
