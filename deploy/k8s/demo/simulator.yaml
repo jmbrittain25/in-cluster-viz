@@ -120,7 +120,7 @@ spec:
             - configMapRef: {name: viz}
             - secretRef: {name: viz}
           resources:
-            requests: {cpu: 500m, memory: 512Mi}
+            requests: {cpu: 100m, memory: 512Mi}
             limits: {memory: 2Gi}
           securityContext:
             allowPrivilegeEscalation: false

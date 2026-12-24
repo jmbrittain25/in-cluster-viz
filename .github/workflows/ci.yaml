@@ -36,3 +36,34 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with: {name: screenshots, path: "e2e-*.png", if-no-files-found: ignore}
+  # The same in a real, small Kubernetes cluster.
+  cluster:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t in-cluster-viz:dev .
+      - run: kind create cluster --wait 2m && kind load docker-image in-cluster-viz:dev
+      - run: kubectl apply -k deploy/k8s/demo
+      - name: Wait for every pod
+        run: |
+          for what in statefulset/{clickhouse,kafka,s3} deployment/{tasker,world,tracker,ingest,archive,receive,viz}; do
+            kubectl -n viz rollout status $what --timeout 5m
+          done
+          kubectl -n viz wait --for condition=complete job/scenario --timeout 5m
+      - run: npm install --no-save playwright-core@1
+      - name: Try the page
+        run: |
+          kubectl -n viz port-forward svc/viz 8080:80 > /dev/null &
+          sleep 3
+          node e2e/page.cjs
+      - if: always()
+        run: |
+          kubectl -n viz get pods -o wide
+          kubectl describe nodes | grep -A8 "Allocated resources"
+      - if: failure()
+        run: |
+          kubectl -n viz get events --sort-by .lastTimestamp | tail -30
+          for p in $(kubectl -n viz get pods -o name); do echo "== $p"; kubectl -n viz logs --tail 15 $p; done
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: {name: cluster-screenshots, path: "e2e-*.png", if-no-files-found: ignore}
