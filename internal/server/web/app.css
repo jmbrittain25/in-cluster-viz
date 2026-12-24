@@ -57,11 +57,16 @@ button.on { border-color: var(--ink); }
 #help-dialog svg { display: block; width: 64px; height: 24px; }
 kbd { padding: 1px 6px; font: inherit; font-size: 12px; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; }
 
-#layers { position: absolute; z-index: 900; top: 56px; left: 12px; width: 216px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; max-height: calc(100% - 230px); overflow: auto; }
+#layers { position: absolute; z-index: 900; top: 56px; left: 12px; width: 216px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; max-height: calc(100% - 186px); overflow: auto; }
 #layers-toggle { width: 100%; padding: 8px 12px; border: 0; background: none; text-align: left; font-weight: 600; }
 #layers-toggle::after { content: "–"; float: right; color: var(--soft); }
 #layers-toggle[aria-expanded=false]::after { content: "+"; }
 #layers section { padding: 8px 12px; border-top: 1px solid var(--line); }
+/* A shade at the lower edge while there is more to scroll to. */
+#layers::after { content: ""; display: block; position: sticky; bottom: 0; height: 22px; margin-top: -22px; pointer-events: none; background: linear-gradient(transparent, var(--bg)); animation: at-end linear both; animation-timeline: scroll(nearest block); }
+@keyframes at-end { 0%, 90% { opacity: 1; } 100% { opacity: 0; } }
+@supports not (animation-timeline: scroll()) { #layers::after { display: none; } #layers { scrollbar-width: thin; } }
+@media (max-height: 900px) { #layers section { padding: 5px 12px; } }
 .row { display: flex; align-items: center; gap: 8px; min-height: 24px; cursor: pointer; }
 .row svg, .sw { flex: none; width: 12px; height: 12px; }
 .sw { border-radius: 3px; background: var(--c); }

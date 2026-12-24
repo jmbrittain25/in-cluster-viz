@@ -153,9 +153,9 @@ func stamp(t time.Time) string { return t.UTC().Format("2 Jan 15:04:05") + " UTC
 func position(lon, lat float64) string {
 	h := func(v float64, p, n string) string {
 		if v < 0 {
-			return strconv.FormatFloat(-v, 'f', 4, 64) + "° " + n
+			return strconv.FormatFloat(-v, 'f', 4, 64) + "°\u00a0" + n
 		}
-		return strconv.FormatFloat(v, 'f', 4, 64) + "° " + p
+		return strconv.FormatFloat(v, 'f', 4, 64) + "°\u00a0" + p
 	}
 	return h(lat, "N", "S") + ", " + h(lon, "E", "W")
 }
