@@ -174,7 +174,14 @@ func Run(ctx context.Context, cfg Config, st *store.Store) (err error) {
 	}
 	go tasks(ctx, cfg.TaskingURL, func(ts []wire.Task) error { return st.SaveTasks(ctx, store.Live, ts) })
 	go func() {
+		var expired time.Time
 		for ctx.Err() == nil {
+			if time.Since(expired) > time.Hour {
+				if err := st.Expire(ctx); err != nil && ctx.Err() == nil {
+					slog.Error("removing old live data", "err", err)
+				}
+				expired = time.Now()
+			}
 			select {
 			case <-time.After(15 * time.Second):
 				if err := st.LiveExtent(ctx); err != nil && ctx.Err() == nil {

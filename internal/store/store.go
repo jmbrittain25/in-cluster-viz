@@ -47,6 +47,7 @@ func FromEnv() Config {
 type Store struct {
 	Conn driver.Conn
 	fast *chpool.Pool
+	keep time.Duration // how far back live data goes
 }
 
 // Open connects, waiting for the database to come up, and creates the tables.
@@ -76,7 +77,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 			return nil, ctx.Err()
 		}
 	}
-	for _, q := range schema(cfg.RetentionDays) {
+	for _, q := range schema() {
 		if err := conn.Exec(ctx, q); err != nil {
 			return nil, fmt.Errorf("schema: %w\n%s", err, q)
 		}
@@ -90,7 +91,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{conn, fast}, nil
+	return &Store{conn, fast, time.Duration(cfg.RetentionDays) * 24 * time.Hour}, nil
 }
 
 func (s *Store) Close() { s.fast.Close(); s.Conn.Close() }
@@ -180,28 +181,57 @@ func (s *Store) Extent(ctx context.Context, d *Dataset) error {
 
 var dataTables = []string{"measurements", "cells_minute", "cells_hour", "cells_six_hours", "cells_hour_coarse", "cells_six_hours_coarse", "cells_hour_fine", "tracks", "truth"}
 
-// Clear removes a dataset's data, so that it can be loaded afresh.
-func (s *Store) Clear(ctx context.Context, name string) error {
+// drop removes the days of a dataset that come before a time.
+func (s *Store) drop(ctx context.Context, name string, before time.Time) (dropped int, err error) {
 	for _, t := range dataTables {
 		rows, err := s.Conn.Query(ctx, `SELECT DISTINCT partition_id FROM system.parts
-			WHERE database = currentDatabase() AND table = ? AND active AND startsWith(partition, ?)`, t, "('"+name+"',")
+			WHERE database = currentDatabase() AND table = ? AND active AND startsWith(partition, ?)
+				AND toDate(extract(partition, '\\d{4}-\\d\\d-\\d\\d')) < toDate(?)`, t, "('"+name+"',", before.UTC().Format(time.DateOnly))
 		if err != nil {
-			return err
+			return dropped, err
 		}
 		var ids []string
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				return err
+				return dropped, err
 			}
 			ids = append(ids, id)
 		}
 		rows.Close()
 		for _, id := range ids {
 			if err := s.Conn.Exec(ctx, "ALTER TABLE "+t+" DROP PARTITION ID "+quote(id)); err != nil {
-				return err
+				return dropped, err
 			}
+			dropped++
 		}
+	}
+	return dropped, nil
+}
+
+// Expire removes live data that is too old to keep, a whole day at a time.
+func (s *Store) Expire(ctx context.Context) error {
+	cut := time.Now().Add(-s.keep)
+	n, err := s.drop(ctx, Live, cut)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		slog.Info("dropped live data past its time", "before", cut.UTC().Format(time.DateOnly), "parts", n)
+	}
+	// The last orbit from before then still says where a satellite was after.
+	q, at := quote(Live), ts(cut)
+	return errors.Join(
+		s.Conn.Exec(ctx, "DELETE FROM orbits WHERE dataset = "+q+" AND epoch < "+at+
+			" AND (sat, epoch) NOT IN (SELECT sat, max(epoch) FROM orbits WHERE dataset = "+q+" AND epoch < "+at+" GROUP BY sat)"),
+		s.Conn.Exec(ctx, "DELETE FROM tasks WHERE dataset = "+q+
+			" AND id IN (SELECT id FROM tasks WHERE dataset = "+q+" GROUP BY id HAVING max(t_end) < "+at+")"))
+}
+
+// Clear removes a dataset's data, so that it can be loaded afresh.
+func (s *Store) Clear(ctx context.Context, name string) error {
+	if _, err := s.drop(ctx, name, time.Date(2149, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		return err
 	}
 	for _, t := range []string{"orbits", "sensors", "tasks", "loaded_files", "scores", "matches", "faults"} {
 		if err := s.Conn.Exec(ctx, "DELETE FROM "+t+" WHERE dataset = "+quote(name)); err != nil {

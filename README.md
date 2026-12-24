@@ -22,8 +22,8 @@ second. Tracks follow about two minutes later, once objects have been seen often
 enough.
 
 Live data and its archive take about 3 GB of disk an hour, and Kafka up to 3 GB
-more. ClickHouse drops live data after three days; the archive only grows, so
-stop the demo when you are done with it.
+more. Live data older than three days is dropped, a whole day at a time; the archive only
+grows, so stop the demo when you are done with it.
 
 To make a recording to look at offline, with its hidden truth:
 
@@ -123,7 +123,7 @@ Set these in `compose.yaml`, or in `deploy/k8s/viz/config.env` and its secret:
 | `S3_TLS`, `S3_REGION` | `true` for https; the region if it matters (default `us-east-1`). |
 | `VIZ_HALF_FOV_DEG` | Half-angle of the sensors, for satellites that no sensor list names. |
 | `VIZ_TRACK_STALE_SECONDS` | How long a track stays on the map after its last report. |
-| `VIZ_RETENTION_DAYS` | Days of live data to keep. |
+| `VIZ_RETENTION_DAYS` | Days of live data to keep (default 3). `viz ingest` removes older days every hour. |
 
 Messages are JSON. Times are Unix milliseconds, positions WGS84 degrees and
 metres, and velocities and covariances use Earth-fixed (ECEF) axes in metres and

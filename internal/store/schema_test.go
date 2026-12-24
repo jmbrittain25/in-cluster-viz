@@ -11,7 +11,7 @@ import (
 func TestClearKnowsEveryTotal(t *testing.T) {
 	table := regexp.MustCompile(`CREATE TABLE IF NOT EXISTS (cells_\w+)`)
 	n := 0
-	for _, q := range schema(3) {
+	for _, q := range schema() {
 		for _, m := range table.FindAllStringSubmatch(q, -1) {
 			n++
 			if !slices.Contains(dataTables, m[1]) {

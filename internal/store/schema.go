@@ -77,7 +77,7 @@ func kindSQL(col string) string {
 	return fmt.Sprintf("CAST(if(lower(%[1]s) IN ('ground','maritime','air'), lower(%[1]s), 'unknown') AS %[2]s)", col, kindEnum)
 }
 
-func schema(retentionDays int) []string {
+func schema() []string {
 	covIn := [6]string{"xx", "xy", "xz", "yy", "yz", "zz"}
 	names := [6]string{"cee", "cen", "ceu", "cnn", "cnu", "cuu"}
 	measCov := make([]string, 6)
@@ -110,7 +110,6 @@ func schema(retentionDays int) []string {
 		trackCols = append(trackCols, fmt.Sprintf("arrayMap(i -> %s, arrayEnumerate(proj_t)) AS p%s", r, names[i][1:]))
 	}
 
-	ttl := fmt.Sprintf("TTL toDateTime(t) + INTERVAL %d DAY DELETE WHERE dataset = '%s'", retentionDays, Live)
 	totals := func(name string) string {
 		return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 			dataset LowCardinality(String), t DateTime('UTC') CODEC(Delta, ZSTD), cell UInt32 CODEC(Delta, ZSTD),
@@ -118,7 +117,7 @@ func schema(retentionDays int) []string {
 			n SimpleAggregateFunction(sum, UInt64), last SimpleAggregateFunction(max, DateTime64(3, 'UTC')),
 			sigma SimpleAggregateFunction(sum, Float64), value SimpleAggregateFunction(sum, Float64)
 		) ENGINE = AggregatingMergeTree PARTITION BY (dataset, toDate(t)) ORDER BY (dataset, t, cell, kind)
-		%s SETTINGS index_granularity = 4096, old_parts_lifetime = 30`, name, kindEnum, ttl)
+		SETTINGS index_granularity = 4096, old_parts_lifetime = 30`, name, kindEnum)
 	}
 	total := func(name, step string, level int) []string {
 		sh := 16 - level
@@ -133,7 +132,7 @@ func schema(retentionDays int) []string {
 	// Six-hour totals add up hourly ones as those are written, which costs far
 	// less than going through the measurements again.
 	sixHours := func(name, hours string) []string {
-		return []string{strings.Replace(totals(name), "TTL toDateTime(t)", "TTL toDateTime(t) + INTERVAL 6 HOUR", 1),
+		return []string{totals(name),
 			fmt.Sprintf(`CREATE MATERIALIZED VIEW IF NOT EXISTS %[1]s_mv TO %[1]s AS
 			SELECT dataset, toStartOfInterval(h.t, INTERVAL 6 HOUR, 'UTC') AS t, cell, kind, any(h.cx) AS cx, any(h.cy) AS cy,
 				sum(h.n) AS n, max(h.last) AS last, sum(h.sigma) AS sigma, sum(h.value) AS value
@@ -157,7 +156,7 @@ func schema(retentionDays int) []string {
 			sensor LowCardinality(String), track LowCardinality(String)
 		) ENGINE = MergeTree PARTITION BY (dataset, toDate(t))
 		ORDER BY (dataset, toStartOfTenMinutes(t), cell, t)
-		` + ttl + ` SETTINGS old_parts_lifetime = 30`,
+		SETTINGS old_parts_lifetime = 30`,
 		`CREATE MATERIALIZED VIEW IF NOT EXISTS measurements_mv TO measurements AS
 			SELECT dataset, t, t_recv, ` + sqlMX + ` AS mx, ` + sqlMY + ` AS my,
 				mortonEncode(bitShiftRight(mx, 16)::UInt16, bitShiftRight(my, 16)::UInt16)::UInt32 AS cell,
@@ -181,7 +180,7 @@ func schema(retentionDays int) []string {
 			INDEX by_track track TYPE bloom_filter GRANULARITY 1
 		) ENGINE = MergeTree PARTITION BY (dataset, toDate(t))
 		ORDER BY (dataset, toStartOfTenMinutes(t), track, t)
-		` + ttl + ` SETTINGS index_granularity = 1024, old_parts_lifetime = 30`,
+		SETTINGS index_granularity = 1024, old_parts_lifetime = 30`,
 		`CREATE MATERIALIZED VIEW IF NOT EXISTS tracks_mv TO tracks AS
 			SELECT dataset, track, t, issued, ` + kindSQL("tracks_in.kind") + ` AS kind, lon, lat, alt,
 				` + strings.Join(trackCols, ",\n") + `,

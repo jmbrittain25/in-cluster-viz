@@ -77,6 +77,10 @@ func (s *Store) LiveExtent(ctx context.Context) error {
 	if err := s.Extent(ctx, &d); err != nil {
 		return err
 	}
+	// Days go as a whole, so part of the oldest one is still there.
+	if from := time.Now().Add(-s.keep).UTC(); d.From.Before(from) && d.To.After(from) {
+		d.From = from
+	}
 	if d.Measurements == 0 && d.Tracks == 0 {
 		d.From, d.To = time.Now().Truncate(time.Minute), time.Now()
 	}
