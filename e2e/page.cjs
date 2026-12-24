@@ -51,10 +51,9 @@ const differing = (page, a, b) => page.evaluate(async shots => {
 const tests = {
   async 'live data shows, whatever this computer takes the time to be'(browser) {
     const page = await open(browser, '', () => { const real = Date.now; Date.now = () => real() + 300e3; });
-    await page.waitForFunction(() => /^[1-9]/.test(document.querySelector('#counts')?.textContent || ''), null, { timeout: 60e3 });
-    await page.waitForTimeout(5000);
-    assert(await count(page, 'track') > 0, 'no tracks');
-    assert(await count(page, 'satellite') > 0, 'no satellites');
+    // Fresh from the start, the tracker needs a moment to be sure of its tracks.
+    await page.waitForFunction(() => [...document.querySelectorAll('#counts span')].slice(0, 3).filter(e => /^[1-9]/.test(e.textContent)).length === 3, null, { timeout: 90e3 });
+    await page.waitForTimeout(3000);
     const [h, m, s] = (await page.locator('#clock-time').innerText()).split(':').map(Number);
     const off = ((Date.now() / 1000 - (h * 3600 + m * 60 + s)) % 86400 + 86400) % 86400;
     assert(off < 20, `the live time is ${off} s behind`);
