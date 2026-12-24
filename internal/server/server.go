@@ -591,8 +591,11 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 		})
 	}
 	if q.layers["tracks"] && q.layers["trails"] && back > 0 {
+		// Nor closer together than an aircraft covers four pixels.
+		pixel := 40e6 / float64(v.World())
+		step := max(trailStep(back), time.Duration(4*pixel/300*float64(time.Second)))
 		g.Go(func() (err error) {
-			sc.Trails, err = s.d.trails(ctx, q.set, store.Window{From: q.at.Add(-back), To: q.at}, q.filter.Kinds, trailStep(back), v.Box().Grow(trailMargin))
+			sc.Trails, err = s.d.trails(ctx, q.set, store.Window{From: q.at.Add(-back), To: q.at}, q.filter.Kinds, step, v.Box().Grow(trailMargin))
 			return
 		})
 	}

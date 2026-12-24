@@ -270,7 +270,7 @@ const trailMargin = 3
 // cached reports.
 func (d *data) trails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind, step time.Duration, near geo.Box) ([]store.Trail, error) {
 	if w.To.Sub(w.From) > cachedTrail {
-		return d.longTrails(ctx, set, w, kinds, near)
+		return d.longTrails(ctx, set, w, kinds, step, near)
 	}
 	if many, err := d.crowded(ctx, set, w.From, w.To); err != nil {
 		return nil, err
@@ -337,8 +337,9 @@ func (d *data) trails(ctx context.Context, set *store.Dataset, w store.Window, k
 	return out, nil
 }
 
-// longTrails joins paths kept by the hour, with a point every few minutes.
-func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind, near geo.Box) ([]store.Trail, error) {
+// longTrails joins paths kept by the hour, with a point every few minutes, or
+// every step if that is longer.
+func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind, step time.Duration, near geo.Box) ([]store.Trail, error) {
 	first := w.From.Truncate(time.Hour)
 	hours := make([][]store.Trail, int(w.To.Sub(first)/time.Hour)+1)
 	g, gctx := errgroup.WithContext(ctx)
@@ -352,7 +353,7 @@ func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Windo
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
-	from, to := w.From.UnixMilli(), w.To.UnixMilli()
+	from, to, gap := w.From.UnixMilli(), w.To.UnixMilli(), max(1, step.Milliseconds())
 	seen := boxes{}
 	for _, h := range hours {
 		for i := range h {
@@ -382,7 +383,13 @@ func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Windo
 				out = append(out, store.Trail{ID: t.ID, Kind: t.Kind, T: make([]int64, 0, n), Lon: make([]float64, 0, n), Lat: make([]float64, 0, n)})
 			}
 			o := &out[k]
-			o.T, o.Lon, o.Lat = append(o.T, t.T[a:b]...), append(o.Lon, t.Lon[a:b]...), append(o.Lat, t.Lat[a:b]...)
+			for i := a; i < b; i++ {
+				// Steps of the clock, so that a path keeps its points as time moves.
+				if n := len(o.T); n > 0 && o.T[n-1]/gap == t.T[i]/gap {
+					continue
+				}
+				o.T, o.Lon, o.Lat = append(o.T, t.T[i]), append(o.Lon, t.Lon[i]), append(o.Lat, t.Lat[i])
+			}
 		}
 	}
 	return out, nil
