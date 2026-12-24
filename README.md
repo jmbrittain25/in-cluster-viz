@@ -110,14 +110,17 @@ little was in memory.
 | Opening the page, 10 to 60 minutes of look-back | 0.7 to 0.8 s, at worst 1.2 s |
 | Opening the page, 1 to 3 days of look-back | 1 to 1.4 s, at worst 3.2 s |
 | 1,380 tasks, 100 footprints, 9,000 tracks and 15 million measurements in one view | 0.5 s |
-| Dragging the time slider | 9 pictures a second within an hour; 4 to 5 across days (measured with a quarter of the measurements) |
-| Full detail after letting go | 0.4 s; 1.8 s with 3 days of look-back |
+| Dragging the time slider | 9 pictures a second within an hour; about 6 across days ¹; 4 to 5 through 6 hours of live data as it comes in |
+| Full detail after letting go | 0.2 to 0.3 s within an hour; 0.4 to 0.6 s with 1 to 3 days of look-back ¹; up to 1 s in live data |
 | Details after a click | under 50 ms |
 | The page itself at 1920 × 1080, with the processor slowed to a sixth | 30 to 59 frames a second, 4 MB of script memory |
 | Network while playing | up to 21 Mbit/s; on a 3 Mbit/s link it plays at the same speed with fewer pictures |
 | 24 people exploring without pause | a new view in 1 s, 95% within 2.2 s |
 | Live data on the map | 2 to 4 s after it was measured |
 | 100,000 measurements a second for 50 s, with 6 people exploring | all stored, at most 2 s behind; a new view in 0.6 s, 95% within 1.7 s |
+
+¹ Measured later, on 1.57 billion measurements over 3 days made by repeating six hours
+of live data, without tracks.
 
 With the one-hour recording, 100 people who each change their view every 10 seconds
 get a new one in 0.1 s (95% within 0.7 s) on that machine, and 200 in 1 to 2 s
