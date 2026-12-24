@@ -525,13 +525,17 @@ func (f *frame) tracks(s *Scene) {
 	case f.zoom >= 3:
 		size = 2.4
 	}
-	labelled := 0
+	inView := 0
 	W, H := float64(f.c.W), float64(f.c.H)
-	if s.Labels {
-		for i := range s.Tracks {
-			f.at(s.Tracks[i].Lon, s.Tracks[i].Lat, 0, func(x, y float64) { labelled++ })
-		}
+	for i := range s.Tracks {
+		f.at(s.Tracks[i].Lon, s.Tracks[i].Lat, 0, func(x, y float64) {
+			if x < W {
+				inView++
+			}
+		})
 	}
+	labels := s.Labels && inView <= 60
+	crowded := inView > 200
 	until := s.At.Add(s.Ahead)
 	for i := range s.Tracks {
 		t := &s.Tracks[i]
@@ -545,7 +549,7 @@ func (f *frame) tracks(s *Scene) {
 			f.ellipse(t.Lon, t.Lat, float64(t.EE), float64(t.EN), float64(t.NN), s.Scale, st, 2)
 		}
 		if (s.Projections || sel) && s.Ahead > 0 && len(t.Projected) > 0 {
-			f.projection(t, s, until, col, sel)
+			f.projection(t, s, until, col, sel, crowded)
 		}
 	}
 	f.actual(s)
@@ -563,7 +567,7 @@ func (f *frame) tracks(s *Scene) {
 				f.c.Line(raster.EllipsePoints(x, y, z+6, z+6, 0, 36), raster.Stroke{Width: 1.6, Color: Selected, Alpha: 1})
 			}
 			icon(f.c, x, y, z, t.Kind, math.Atan2(float64(t.VE), float64(t.VN)), col)
-			if (labelled > 0 && labelled <= 60 && x > 0 && x < W && y > 0 && y < H) || sel {
+			if (labels && x > 0 && x < W && y > 0 && y < H) || sel {
 				f.label(label{text: t.ID, x: x + z + 5, y: y + 4, size: 11, col: Ink, rank: first(sel, byTrack)})
 			}
 		})
@@ -597,7 +601,9 @@ func (f *frame) actual(s *Scene) {
 	}
 }
 
-func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster.RGB, sel bool) {
+// projection draws where a track is expected to go. In a crowded view only the
+// last state gets a mark, and the lines are lighter.
+func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster.RGB, sel, crowded bool) {
 	if !sel && !s.TrackEllipses {
 		box := geo.NoBox()
 		box.Add(t.Lon, t.Lat)
@@ -639,12 +645,14 @@ func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster
 	st := raster.Stroke{Width: 1.1, Color: col, Alpha: 0.85, Dash: []float64{4, 3}}
 	if sel {
 		st.Width, st.Alpha = 1.7, 1
+	} else if crowded {
+		st.Alpha = 0.6
 	}
 	f.line(pts, st)
 	lx, ly := f.xy(t.Lon, t.Lat)
 	for i, p := range marks {
 		// Mark states only where there is room to tell them apart.
-		if x, y := f.xy(p.Lon, p.Lat); (f.zoom >= 5 || sel) && math.Hypot(x-lx, y-ly) > 14 {
+		if x, y := f.xy(p.Lon, p.Lat); (f.zoom >= 5 || sel) && (!crowded || sel || i == len(marks)-1) && math.Hypot(x-lx, y-ly) > 14 {
 			lx, ly = x, y
 			if len(s.Actual) > 0 {
 				if f.marked == nil {
