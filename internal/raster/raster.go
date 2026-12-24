@@ -164,6 +164,20 @@ func (c *Canvas) Line(pts []Point, s Stroke) {
 	}
 }
 
+// Ring draws a small circle's outline.
+func (c *Canvas) Ring(x, y, r, width float64, col RGB, alpha float64) {
+	x, y, r, hw := x*c.k, y*c.k, r*c.k, width*c.k/2
+	al, far := alpha*255, r+hw+0.5
+	for j := max(0, int(y-far)); j <= min(c.PH-1, int(y+far)); j++ {
+		for i := max(0, int(x-far)); i <= min(c.PW-1, int(x+far)); i++ {
+			dx, dy := float64(i)+0.5-x, float64(j)+0.5-y
+			if q := hw + 0.5 - math.Abs(math.Sqrt(dx*dx+dy*dy)-r); q > 0 {
+				c.blend(j*c.PW+i, col, uint32(min(1, q)*min(1, 2*hw)*al+0.5))
+			}
+		}
+	}
+}
+
 func (c *Canvas) segment(a, b Point, hw float64) {
 	pad := hw + 1
 	a, b, ok := clip(a, b, -pad, -pad, float64(c.PW)+pad, float64(c.PH)+pad)
@@ -172,6 +186,7 @@ func (c *Canvas) segment(a, b Point, hw float64) {
 	}
 	dx, dy := b.X-a.X, b.Y-a.Y
 	l2 := dx*dx + dy*dy
+	inv := 1 / math.Sqrt(l2) // only used if there is a length
 	steep := math.Abs(dy) > math.Abs(dx)
 	// Walk the long axis and touch only the pixels near the line.
 	lo, hi, lim := min(a.X, b.X), max(a.X, b.X), c.PW
@@ -202,12 +217,16 @@ func (c *Canvas) segment(a, b Point, hw float64) {
 			if steep {
 				px, py, i = float64(v)+0.5, cu, u*c.PW+v
 			}
-			t := 0.0
-			if l2 > 0 {
-				t = max(0, min(1, ((px-a.X)*dx+(py-a.Y)*dy)/l2))
+			ex, ey := px-a.X, py-a.Y
+			var q float64
+			if along := ex*dx + ey*dy; along > 0 && along < l2 {
+				q = hw + 0.5 - math.Abs(ex*dy-ey*dx)*inv // beside the line
+			} else { // past one of its ends
+				if along > 0 {
+					ex, ey = px-b.X, py-b.Y
+				}
+				q = hw + 0.5 - math.Sqrt(ex*ex+ey*ey)
 			}
-			ex, ey := px-a.X-t*dx, py-a.Y-t*dy
-			q := hw + 0.5 - math.Sqrt(ex*ex+ey*ey)
 			if q <= 0 {
 				continue
 			}

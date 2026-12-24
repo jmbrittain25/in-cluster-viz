@@ -653,7 +653,7 @@ func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster
 				f.marked[t.ID] = append(f.marked[t.ID], p.T)
 			}
 			f.at(p.Lon, p.Lat, 5, func(x, y float64) {
-				f.c.Line(raster.EllipsePoints(x, y, 2.4, 2.4, 0, 12), raster.Stroke{Width: 1.1, Color: col, Alpha: 0.95})
+				f.c.Ring(x, y, 2.4, 1.1, col, 0.95)
 			})
 		}
 		// One ellipse, where the look-ahead ends, says how sure the projection

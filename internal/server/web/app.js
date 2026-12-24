@@ -197,6 +197,7 @@ async function play() {
     ask = Math.min(slider.hi, ask + S.speed * interval);
     const t = Math.round(ask), began = performance.now(), q = query({ t });
     if (S.layers.has('measurements') && S.kinds.size) q.set('layers', q.get('layers') + ',meas');
+    if (S.speed >= 60) q.set('fast', 1);
     queue.push({ t, zoom: map.getZoom(), p: picture('frame', area(0), q).then(l => (cost = cost * .7 + (performance.now() - began) * .3, l)).catch(e => e) });
   };
   let cost = 200;

@@ -231,6 +231,7 @@ type request struct {
 	conf        float64
 	selKind     string
 	selID       string
+	fast        bool // time runs so fast that measurements up to a minute late will do
 }
 
 // window is the look-back span. It starts on a whole minute unless it is short:
@@ -283,6 +284,7 @@ func (s *Server) parse(r *http.Request) (*request, error) {
 	for _, l := range strings.Split(v.Get("layers"), ",") {
 		q.layers[l] = true
 	}
+	q.fast = v.Get("fast") == "1"
 	q.selKind, q.selID, _ = strings.Cut(v.Get("sel"), ":")
 	return q, err
 }
@@ -429,7 +431,7 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 // single measurements, and let moves of half a percent share one answer.
 func (s *Server) roughPixels(ctx context.Context, q *request, v store.View) (*store.Pixels, error) {
 	w := q.window()
-	if q.back < time.Hour {
+	if q.back < time.Hour && !(q.fast && q.back >= 10*time.Minute) {
 		return s.st.Pixels(ctx, q.set.Name, v, w, q.filter, q.mode)
 	}
 	w.To = w.To.Truncate(max(time.Minute, (q.back / 200).Truncate(time.Minute)))
