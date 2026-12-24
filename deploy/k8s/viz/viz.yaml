@@ -34,6 +34,10 @@ spec:
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
+          startupProbe: # it listens once ClickHouse answers, which may take a while
+            tcpSocket: {port: http}
+            periodSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             tcpSocket: {port: http}
             periodSeconds: 20

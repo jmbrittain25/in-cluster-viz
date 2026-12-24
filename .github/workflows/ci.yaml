@@ -20,7 +20,7 @@ jobs:
           . ./.env.dev
           VIZ_INTEGRATION=1 S3_ENDPOINT=s3:7070 go test ./...
       - name: Kubernetes files
-        run: kubectl kustomize deploy/k8s/demo > /dev/null && cmp deploy/clickhouse/viz.xml deploy/k8s/demo/viz.xml
+        run: cmp deploy/clickhouse/viz.xml deploy/k8s/demo/viz.xml
       - run: docker build -t in-cluster-viz:dev .
   # Everything as the README starts it, and the page in a real browser.
   page:

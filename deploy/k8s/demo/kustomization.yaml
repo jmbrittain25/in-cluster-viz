@@ -21,6 +21,9 @@ secretGenerator:
       - CLICKHOUSE_PASSWORD=viz
       - AWS_ACCESS_KEY_ID=vizlocal
       - AWS_SECRET_ACCESS_KEY=vizlocal-secret
+images:
+  - name: in-cluster-viz
+    newTag: dev
 # Reserve little, so that it all fits a cluster with 4 cores. Pods may use more.
 patches:
   - target: {kind: Deployment, name: viz}
