@@ -97,15 +97,18 @@ export class Slider {
     g.fillStyle = 'rgb(255 255 255 / .04)'; g.fillRect(now, top - 4, ahead - now, base - top + 4);
     g.strokeStyle = 'rgb(255 255 255 / .35)'; g.setLineDash([3, 3]); g.beginPath();
     g.moveTo(ahead + .5, top - 4); g.lineTo(ahead + .5, base); if (this.ahead) g.stroke(); g.setLineDash([]);
-    let max = 1;
-    for (const b of this.bins) max = Math.max(max, b.n);
+    // A burst can be twenty times the usual rate. Bars that would flatten all the
+    // others stop at the top, with a gap that says they go on.
+    const sizes = this.bins.map(b => b.n).filter(n => n > 0).sort((a, b) => a - b);
+    const max = Math.max(1, Math.min(sizes.at(-1) || 1, 3 * (sizes[sizes.length >> 1] || 1)));
     const bw = Math.max(1, this.x(this.a0 + this.step) - this.x(this.a0) - (this.a1 - this.a0 < this.step * 300 ? 1 : 0));
     for (const b of this.bins) {
       const x = this.x(b.t);
       if (x + bw < PAD || x > w - PAD) continue;
-      const h = b.n / max * (base - top - 2);
+      const cut = b.n > max, h = Math.min(1, b.n / max) * (base - top - 2);
       g.fillStyle = b.t < this.t && b.t + this.step > this.t - this.back ? '#8fa0b0' : '#4b5966';
       g.fillRect(x, base - h, bw, h);
+      if (cut) g.clearRect(x, base - h + 4, bw, 3);
     }
     g.fillStyle = line; g.fillRect(PAD, base, w - 2 * PAD, 1);
     if (this.end && this.end < this.a1 - 1) { // where the data stops

@@ -134,9 +134,10 @@ async function refreshSummary() {
   try {
     const s = await (await api(`api/summary/${S.ds}?${new URLSearchParams({ ...Object.fromEntries(query()), ...area(0) })}`, { signal: ctl.signal })).json();
     const c = $('counts'); c.replaceChildren();
+    const one = (n, word) => n === 1 ? word : word + 's';
     const add = (n, text, less) => { const e = el('span', { className: less ? 'less' : '' }, el('b', { textContent: num(n) }), ' ' + text); c.append(e); };
-    add(s.measurements, 'measurements in view'); add(s.tracks, 'tracks'); add(s.satellites, 'satellites', true);
-    add(s.tasks, 'active tasks', true); if (S.ahead) add(s.upcoming, 'upcoming tasks', true);
+    add(s.measurements, one(s.measurements, 'measurement') + ' in view'); add(s.tracks, one(s.tracks, 'track')); add(s.satellites, one(s.satellites, 'satellite'), true);
+    add(s.tasks, one(s.tasks, 'active task'), true); if (S.ahead) add(s.upcoming, one(s.upcoming, 'upcoming task'), true);
     const many = s.measurements > s.maxEllipses, note = $('ellipse-note');
     note.hidden = !(S.layers.has('ellipses') && S.layers.has('measurements') && many);
     note.textContent = `Measurement ellipses show when ${num(s.maxEllipses)} or fewer are in view. Zoom in or look back less.`;

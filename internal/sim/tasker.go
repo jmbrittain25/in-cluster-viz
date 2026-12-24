@@ -88,13 +88,17 @@ func (k *Tasker) create(start, now time.Time) wire.Task {
 	r := k.rng
 	places := basemap.Get().Places
 	var lon, lat float64
-	name := ""
 	for {
 		p := places[int(math.Pow(r.Float64(), 1.5)*float64(min(1500, len(places))))]
 		lon, lat, _ = geo.GreatCircle(p.Lon, p.Lat, r.Float64()*2*math.Pi, r.Float64()*600e3)
-		name = p.Name
 		if math.Abs(lat) < 68 {
 			break
+		}
+	}
+	name, best := "", math.Inf(1)
+	for _, p := range places[:min(1500, len(places))] {
+		if d := geo.Distance(lon, lat, p.Lon, p.Lat); d < best {
+			name, best = p.Name, d
 		}
 	}
 	size := 80e3 + 420e3*r.Float64()*r.Float64()
