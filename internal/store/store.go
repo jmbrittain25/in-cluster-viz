@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"regexp"
 	"strconv"
@@ -14,10 +15,13 @@ import (
 
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/chpool"
+	"github.com/ClickHouse/ch-go/proto"
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"go.uber.org/zap"
 )
+
+const maxConns = 24 // to ClickHouse, for each of its two clients
 
 // Live is the name of the dataset fed by Kafka.
 const Live = "live"
@@ -52,9 +56,11 @@ type Store struct {
 
 // Open connects, waiting for the database to come up, and creates the tables.
 func Open(ctx context.Context, cfg Config) (*Store, error) {
+	dialer := &patient{}
 	conn, err := clickhouse.Open(&clickhouse.Options{
 		Addr: strings.Split(cfg.Addr, ","), Auth: clickhouse.Auth{Database: cfg.Database, Username: cfg.User, Password: cfg.Password},
-		MaxOpenConns: 24, MaxIdleConns: 8, DialTimeout: 5 * time.Second,
+		MaxOpenConns: maxConns, MaxIdleConns: 8, DialTimeout: patience + time.Second,
+		DialContext: func(ctx context.Context, addr string) (net.Conn, error) { return dialer.DialContext(ctx, "tcp", addr) },
 		Settings: clickhouse.Settings{"max_execution_time": 0,
 			// Ask the disk for all columns at once. On a slow or networked disk
 			// that makes the first look at a moment several times faster.
@@ -84,14 +90,60 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	}
 	fast, err := chpool.New(ctx, chpool.Options{
 		ClientOptions: ch.Options{Address: strings.Split(cfg.Addr, ",")[0], Database: cfg.Database, User: cfg.User, Password: cfg.Password,
-			Logger: zap.NewNop(), Compression: ch.CompressionDisabled,
+			Logger: zap.NewNop(), Compression: ch.CompressionDisabled, Dialer: dialer, DialTimeout: patience + time.Second,
 			Settings: []ch.Setting{{Key: "local_filesystem_read_prefetch", Value: "1"}}},
-		MaxConns: 24, MinConns: 1,
+		MaxConns: maxConns, MinConns: 1,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &Store{conn, fast, time.Duration(cfg.RetentionDays) * 24 * time.Hour}, nil
+}
+
+// ask runs a query for data. After ClickHouse restarts, each connection still
+// in the pool fails once, which nobody should notice: ask again while the
+// answer has not begun.
+func (s *Store) ask(ctx context.Context, q ch.Query) error {
+	begun := false
+	take := q.OnResult
+	q.OnResult = func(ctx context.Context, b proto.Block) error {
+		begun = begun || b.Rows > 0
+		return take(ctx, b)
+	}
+	for try := 0; ; try++ {
+		err := s.fast.Do(ctx, q)
+		if err == nil || begun || try > maxConns || ctx.Err() != nil {
+			return err
+		}
+		if ch.IsException(err) && !ch.IsErr(err, proto.ErrQueryWasCancelled) { // which is what it says when it shuts down
+			return err
+		}
+		if op := (*net.OpError)(nil); errors.As(err, &op) && op.Op == "dial" {
+			return err // it stayed away
+		}
+	}
+}
+
+// patient connects like net.Dialer, but gives a database that is restarting a
+// few seconds to come back, so that people see a pause and not an error.
+type patient struct{ net.Dialer }
+
+const patience = 8 * time.Second
+
+func (p *patient) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	for {
+		c, err := p.Dialer.DialContext(ctx, network, addr)
+		if err == nil {
+			return c, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 func (s *Store) Close() { s.fast.Close(); s.Conn.Close() }

@@ -10,7 +10,8 @@ ground truth, satellites that measure it, a tasking service and a tracker.
 
 ## Start it
 
-You need Docker with Compose, and about 8 GB of memory for it.
+You need Docker with Compose, and 8 GB of memory for it. A copy held to 4 GB in all
+still ran the live simulation, a 54 million measurement recording and 15 people at once.
 
 ```sh
 docker compose up -d --build
@@ -22,8 +23,8 @@ second. Tracks follow about two minutes later, once objects have been seen often
 enough.
 
 Live data and its archive take about 3 GB of disk an hour, and Kafka up to 3 GB
-more. Live data older than three days is dropped, a whole day at a time; the archive only
-grows, so stop the demo when you are done with it.
+more. Live data older than three days is dropped, a whole day at a time. The archive
+only grows, so stop the demo when you are done with it.
 
 To make a recording to look at offline, with its hidden truth:
 
@@ -51,8 +52,8 @@ the data too.
 - **Truth** and **Tracker scores** appear for recordings that hold truth: position
   error, missed and false tracks, identity switches, projection error by lead
   time, velocity error, and how often the truth lies inside the stated 95%
-  regions of position and velocity. **Where it went
-  wrong** lists the worst tracks and objects; pick one to see that moment.
+  regions of position and velocity. **Where it went wrong** lists the worst tracks
+  and objects; pick one to see that moment.
 - The address bar holds the whole view, so a link shows someone else the same.
 
 ## How it works

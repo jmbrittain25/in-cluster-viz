@@ -85,7 +85,7 @@ func (s *Store) reports(ctx context.Context, where string) ([]Track, error) {
 		res[i] = proto.ResultColumn{Name: name, Data: data[i]}
 	}
 	var out []Track
-	err := s.fast.Do(ctx, ch.Query{
+	err := s.ask(ctx, ch.Query{
 		Body:   "SELECT " + strings.Join(cols, ", ") + " FROM tracks WHERE " + where,
 		Result: res,
 		OnResult: func(context.Context, proto.Block) error {
@@ -159,7 +159,7 @@ func (s *Store) Trails(ctx context.Context, table, id string, dataset string, w 
 		lon, lat list[float64, proto.ColFloat64, *proto.ColFloat64]
 	)
 	var out []Trail
-	err := s.fast.Do(ctx, ch.Query{
+	err := s.ask(ctx, ch.Query{
 		Body: fmt.Sprintf(`SELECT id, any(k) AS kind, groupArray(ms) AS t, groupArray(x) AS lon, groupArray(y) AS lat FROM (
 			SELECT %s AS id, toUInt8(kind) AS k, toUnixTimestamp64Milli(t) AS ms, lon AS x, lat AS y FROM %s
 			WHERE dataset = %s AND %s AND t >= %s AND t <= %s%s
