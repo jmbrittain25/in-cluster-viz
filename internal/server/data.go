@@ -156,8 +156,9 @@ func (p *plan) tasksAt(at time.Time, back, ahead time.Duration, actual bool) []r
 func order(p render.Phase) int { return [3]int{0, 2, 1}[p] }
 
 // tracksAt returns the tracks as known at a moment, moved along the tracker's
-// own projection from the last report to that moment.
-func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time) ([]store.Track, error) {
+// own projection from the last report to that moment. With once set, the moment
+// is only passed by, and what it needs from the database is not kept.
+func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time, once bool) ([]store.Track, error) {
 	// Past the end of the data, show what the last reports predicted.
 	known := at
 	if set.Status != "live" && at.After(set.To) {
@@ -167,7 +168,7 @@ func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time) (
 	}
 	key := fmt.Sprintf("tracks|%s|%d|%d|%d", set.Name, set.Tracks, at.UnixMilli(), known.UnixMilli())
 	return fetch(ctx, d.cache, key, func() ([]store.Track, int, time.Duration, error) {
-		ts, err := d.newest(ctx, set, known)
+		ts, err := d.newest(ctx, set, known, once)
 		if err != nil {
 			return nil, 0, 0, err
 		}
@@ -193,15 +194,22 @@ func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time) (
 
 // newest picks each track's latest report known at a moment. Reports come from
 // the cache in blocks, so that scrubbing does not ask the database each time.
-func (d *data) newest(ctx context.Context, set *store.Dataset, at time.Time) ([]store.Track, error) {
+func (d *data) newest(ctx context.Context, set *store.Dataset, at time.Time, once bool) ([]store.Track, error) {
 	from := at.Add(-d.stale)
 	best := map[string]int{}
 	var out []store.Track
-	for b := from.Truncate(store.Block); !b.After(at); b = b.Add(store.Block) {
-		rs, err := d.reports(ctx, set, b)
-		if err != nil {
-			return nil, err
-		}
+	var blocks [][]store.Track
+	var err error
+	if once && !d.holds(set, from, at) {
+		blocks = make([][]store.Track, 1)
+		blocks[0], err = d.st.ReportsBetween(ctx, set.Name, from, at)
+	} else {
+		blocks, err = d.blocks(ctx, set, from, at)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, rs := range blocks {
 		if out == nil {
 			out = make([]store.Track, 0, len(rs)/3+16)
 		}
@@ -211,7 +219,9 @@ func (d *data) newest(ctx context.Context, set *store.Dataset, at time.Time) ([]
 				continue
 			}
 			if k, ok := best[r.ID]; ok {
-				out[k] = *r
+				if !r.T.Before(out[k].T) {
+					out[k] = *r
+				}
 			} else {
 				best[r.ID] = len(out)
 				out = append(out, *r)
@@ -233,13 +243,9 @@ func (d *data) trails(ctx context.Context, set *store.Dataset, w store.Window, k
 	}
 	want := func(k wire.Kind) bool { return len(kinds) == 0 || slices.Contains(kinds, k) }
 	from, to, gap := w.From.UnixMilli(), w.To.UnixMilli(), max(1, step.Milliseconds())
-	var blocks [][]store.Track
-	for b := w.From.Truncate(store.Block); !b.After(w.To); b = b.Add(store.Block) {
-		rs, err := d.reports(ctx, set, b)
-		if err != nil {
-			return nil, err
-		}
-		blocks = append(blocks, rs)
+	blocks, err := d.blocks(ctx, set, w.From, w.To)
+	if err != nil {
+		return nil, err
 	}
 	seen := boxes{}
 	for _, rs := range blocks {
@@ -337,6 +343,38 @@ func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Windo
 	return out, nil
 }
 
+func blockKey(set *store.Dataset, block time.Time) string {
+	key := fmt.Sprintf("reports|%s|%d|%d", set.Name, set.Created.UnixMilli(), block.Unix())
+	if set.Status != "live" {
+		key += fmt.Sprint("|", set.Tracks)
+	}
+	return key
+}
+
+// holds says whether all the reports of a window are in memory.
+func (d *data) holds(set *store.Dataset, from, to time.Time) bool {
+	for b := from.Truncate(store.Block); !b.After(to); b = b.Add(store.Block) {
+		if _, ok := d.cache.get(blockKey(set, b)); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// blocks reads all the reports of a window, in blocks from old to new.
+func (d *data) blocks(ctx context.Context, set *store.Dataset, from, to time.Time) ([][]store.Track, error) {
+	first := from.Truncate(store.Block)
+	out := make([][]store.Track, int(to.Sub(first)/store.Block)+1)
+	g, ctx := errgroup.WithContext(ctx)
+	for i := range out {
+		g.Go(func() (err error) {
+			out[i], err = d.reports(ctx, set, first.Add(time.Duration(i)*store.Block))
+			return
+		})
+	}
+	return out, g.Wait()
+}
+
 // boxes holds the area that each track passed through.
 type boxes map[string]*geo.Box
 
@@ -384,11 +422,7 @@ func (d *data) trailHour(ctx context.Context, set *store.Dataset, hour time.Time
 }
 
 func (d *data) reports(ctx context.Context, set *store.Dataset, block time.Time) ([]store.Track, error) {
-	key := fmt.Sprintf("reports|%s|%d|%d", set.Name, set.Created.UnixMilli(), block.Unix())
-	if set.Status != "live" {
-		key += fmt.Sprint("|", set.Tracks)
-	}
-	return fetch(ctx, d.cache, key, func() ([]store.Track, int, time.Duration, error) {
+	return fetch(ctx, d.cache, blockKey(set, block), func() ([]store.Track, int, time.Duration, error) {
 		rs, err := d.st.Reports(ctx, set.Name, block)
 		if err != nil {
 			return nil, 0, 0, err

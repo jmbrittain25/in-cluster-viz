@@ -161,11 +161,13 @@ const busy = () => S.playing || moving;
 /* ---- while time is moving: one rough picture for the whole screen ---- */
 
 let moving = false, idle, frames = 0;
-let asked = 0, shownAsk = 0, waiting = 0, behind = false;
+let roughAt = 0, asked = 0, shownAsk = 0, waiting = 0, behind = false;
 async function rough() {
   const n = ++asked, q = query(), zoom = map.getZoom();
   if (S.layers.has('measurements') && S.kinds.size) q.set('layers', q.get('layers') + ',meas');
-  waiting++;
+  // Leaps through time leave out where tracks came from, which takes longest.
+  if (Math.abs(S.t - roughAt) > 600e3) q.set('layers', q.get('layers').split(',').filter(l => l !== 'trails').join());
+  roughAt = S.t; waiting++;
   try {
     const next = await picture('frame', area(0), q);
     // Two are on the way at once and may arrive in either order.

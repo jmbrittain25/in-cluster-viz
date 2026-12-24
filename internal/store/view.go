@@ -217,15 +217,16 @@ func pieces(dataset string, v View, w Window, f Filter) string {
 		raw(w.From, m0)
 		if h0.Before(h1) {
 			totals("cells_minute", MinuteLevel, m0, h0)
-			switch {
-			case v.Level <= CoarseLevel:
-				totals("cells_hour_coarse", CoarseLevel, h0, h1)
-			case s0.Before(s1):
-				totals("cells_hour", MinuteLevel, h0, s0)
-				totals("cells_six_hours", MinuteLevel, s0, s1)
-				totals("cells_hour", MinuteLevel, s1, h1)
-			default:
-				totals("cells_hour", MinuteLevel, h0, h1)
+			hours, six, level := "cells_hour", "cells_six_hours", uint(MinuteLevel)
+			if v.Level <= CoarseLevel {
+				hours, six, level = "cells_hour_coarse", "cells_six_hours_coarse", CoarseLevel
+			}
+			if s0.Before(s1) {
+				totals(hours, level, h0, s0)
+				totals(six, level, s0, s1)
+				totals(hours, level, s1, h1)
+			} else {
+				totals(hours, level, h0, h1)
 			}
 			totals("cells_minute", MinuteLevel, h1, m1)
 		} else {

@@ -394,7 +394,7 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 	if q.layers["meas"] {
 		half := store.View{Level: v.Level - 1, X0: v.X0 >> 1, Y0: v.Y0 >> 1, W: v.W/2 + 1, H: v.H/2 + 1}
 		g.Go(func() (err error) {
-			pix, err = s.st.Pixels(ctx, q.set.Name, half, q.window(), q.filter, q.mode)
+			pix, err = s.roughPixels(ctx, q, half)
 			return
 		})
 	}
@@ -424,6 +424,27 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 		s.tiles.put(key, b, len(b), 0)
 	}
 	return sendPNG(w, b, "no-cache")
+}
+
+// roughPixels gives the measurements for a picture that is up for a moment
+// while time is dragged. With a long look-back, a small move in time changes
+// next to nothing: end on a whole minute, which the totals answer without the
+// single measurements, and let moves of half a percent share one answer.
+func (s *Server) roughPixels(ctx context.Context, q *request, v store.View) (*store.Pixels, error) {
+	w := q.window()
+	if q.back < time.Hour {
+		return s.st.Pixels(ctx, q.set.Name, v, w, q.filter, q.mode)
+	}
+	w.To = w.To.Truncate(max(time.Minute, (q.back / 200).Truncate(time.Minute)))
+	w.From = w.To.Add(-q.back)
+	key := fmt.Sprint("rough", q.set.Name, q.set.Measurements, v, w.To.Unix(), q.back, q.filter, q.mode)
+	return fetch(ctx, s.d.cache, key, func() (*store.Pixels, int, time.Duration, error) {
+		p, err := s.st.Pixels(ctx, q.set.Name, v, w, q.filter, q.mode)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		return p, 5 * cap(p.P), time.Minute, nil
+	})
 }
 
 // fill gathers what a scene needs, asking for its parts at the same time.
@@ -468,7 +489,7 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	}
 	if q.layers["tracks"] || q.selKind == "track" {
 		g.Go(func() error {
-			all, err := s.d.tracksAt(ctx, q.set, q.at)
+			all, err := s.d.tracksAt(ctx, q.set, q.at, q.layers["meas"])
 			if err != nil {
 				return err
 			}
@@ -594,7 +615,7 @@ func (s *Server) link(ctx context.Context, q *request) (*render.Link, error) {
 	if m == nil || err != nil {
 		return nil, err
 	}
-	ts, err := s.d.tracksAt(ctx, q.set, q.at)
+	ts, err := s.d.tracksAt(ctx, q.set, q.at, false)
 	if err != nil {
 		return nil, err
 	}
@@ -639,7 +660,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) error {
 		return
 	})
 	g.Go(func() error {
-		ts, err := s.d.tracksAt(ctx, q.set, q.at)
+		ts, err := s.d.tracksAt(ctx, q.set, q.at, false)
 		for i := range ts {
 			if inView(v, ts[i].Lon, ts[i].Lat) && kindWanted(q.filter.Kinds, ts[i].Kind) {
 				out.Tracks++

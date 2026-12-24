@@ -50,15 +50,25 @@ const Block = 10 * time.Minute
 // Reports returns every track report whose state time is in one block, sorted
 // by track and then time.
 func (s *Store) Reports(ctx context.Context, dataset string, block time.Time) ([]Track, error) {
+	return s.reports(ctx, fmt.Sprintf("dataset = %s AND toStartOfTenMinutes(t) = %s ORDER BY track, t", quote(dataset), ts(block)))
+}
+
+// ReportsBetween returns the reports after one moment and up to another, in any
+// order. That is quicker than whole blocks to look at a moment once.
+func (s *Store) ReportsBetween(ctx context.Context, dataset string, from, to time.Time) ([]Track, error) {
+	return s.reports(ctx, fmt.Sprintf("dataset = %s AND %s AND t > %s AND t <= %s", quote(dataset), buckets(from, to), ts(from), ts(to)))
+}
+
+func (s *Store) reports(ctx context.Context, where string) ([]Track, error) {
 	var (
 		id                  proto.ColStr
 		kind                proto.ColUInt8
 		t, issued           proto.ColInt64
 		lon, lat            proto.ColFloat64
 		f                   [11]proto.ColFloat32
-		pt                  = proto.NewArray[int64](new(proto.ColInt64))
-		plon, plat          = proto.NewArray[float64](new(proto.ColFloat64)), proto.NewArray[float64](new(proto.ColFloat64))
-		palt, pee, pen, pnn = proto.NewArray[float32](new(proto.ColFloat32)), proto.NewArray[float32](new(proto.ColFloat32)), proto.NewArray[float32](new(proto.ColFloat32)), proto.NewArray[float32](new(proto.ColFloat32))
+		pt                  list[int64, proto.ColInt64, *proto.ColInt64]
+		plon, plat          list[float64, proto.ColFloat64, *proto.ColFloat64]
+		palt, pee, pen, pnn list[float32, proto.ColFloat32, *proto.ColFloat32]
 	)
 	cols := []string{"track", "toUInt8(kind)", "toUnixTimestamp64Milli(t)", "toUnixTimestamp64Milli(issued)", "lon", "lat"}
 	data := []proto.ColResult{&id, &kind, &t, &issued, &lon, &lat}
@@ -66,7 +76,7 @@ func (s *Store) Reports(ctx context.Context, dataset string, block time.Time) ([
 		cols, data = append(cols, c), append(data, &f[i])
 	}
 	cols = append(cols, "arrayMap(x -> toUnixTimestamp64Milli(x), proj_t)", "proj_lon", "proj_lat", "proj_alt", "pee", "pen", "pnn")
-	data = append(data, pt, plon, plat, palt, pee, pen, pnn)
+	data = append(data, pt.col(), plon.col(), plat.col(), palt.col(), pee.col(), pen.col(), pnn.col())
 	res := make(proto.Results, len(cols))
 	for i := range cols {
 		name := fmt.Sprintf("c%d", i)
@@ -75,28 +85,50 @@ func (s *Store) Reports(ctx context.Context, dataset string, block time.Time) ([
 	}
 	var out []Track
 	err := s.fast.Do(ctx, ch.Query{
-		Body: fmt.Sprintf("SELECT %s FROM tracks WHERE dataset = %s AND toStartOfTenMinutes(t) = %s ORDER BY track, t",
-			strings.Join(cols, ", "), quote(dataset), ts(block)),
+		Body:   "SELECT " + strings.Join(cols, ", ") + " FROM tracks WHERE " + where,
 		Result: res,
 		OnResult: func(context.Context, proto.Block) error {
+			all := make([]Projection, 0, len(pt.data)) // one piece of memory for the whole block
 			for i := 0; i < id.Rows(); i++ {
 				r := Track{ID: id.Row(i), Kind: wire.Kind(kind[i]), T: time.UnixMilli(t[i]).UTC(), Issued: time.UnixMilli(issued[i]).UTC(), Lon: lon[i], Lat: lat[i],
 					Alt: f[0][i], VE: f[1][i], VN: f[2][i], VU: f[3][i], EE: f[4][i], EN: f[5][i], NN: f[6][i], UU: f[7][i], VEE: f[8][i], VEN: f[9][i], VNN: f[10][i]}
 				if n := len(out); n > 0 && out[n-1].ID == r.ID {
 					r.ID = out[n-1].ID // one string for a track, not one for each report
 				}
-				pts, x, y, z, a, b, c := pt.Row(i), plon.Row(i), plat.Row(i), palt.Row(i), pee.Row(i), pen.Row(i), pnn.Row(i)
-				n := min(len(pts), len(x), len(y), len(z), len(a), len(b), len(c))
-				r.Projected = make([]Projection, n)
-				for k := range r.Projected {
-					r.Projected[k] = Projection{time.UnixMilli(pts[k]).UTC(), x[k], y[k], z[k], a[k], b[k], c[k]}
+				pts, x, y, z, a, b, c := pt.row(i), plon.row(i), plat.row(i), palt.row(i), pee.row(i), pen.row(i), pnn.row(i)
+				from := len(all)
+				for k := range min(len(pts), len(x), len(y), len(z), len(a), len(b), len(c)) {
+					all = append(all, Projection{time.UnixMilli(pts[k]).UTC(), x[k], y[k], z[k], a[k], b[k], c[k]})
 				}
+				r.Projected = all[from:len(all):len(all)]
 				out = append(out, r)
 			}
 			return nil
 		},
 	})
 	return out, err
+}
+
+// list is a column of lists that gives its rows without copying them.
+type list[T any, C ~[]T, P interface {
+	*C
+	proto.ColumnOf[T]
+}] struct {
+	arr  *proto.ColArr[T]
+	data C
+}
+
+func (l *list[T, C, P]) col() *proto.ColArr[T] {
+	l.arr = proto.NewArray[T](P(&l.data))
+	return l.arr
+}
+
+func (l *list[T, C, P]) row(i int) []T {
+	from, to := uint64(0), l.arr.Offsets[i]
+	if i > 0 {
+		from = l.arr.Offsets[i-1]
+	}
+	return l.data[from:to:to]
 }
 
 // Trail is the path of one track or true object.
@@ -119,26 +151,30 @@ func (s *Store) Trails(ctx context.Context, table, id string, dataset string, w 
 		where += " AND " + col + " = " + quote(id)
 	}
 	sec := max(1, int(step.Seconds()))
-	rows, err := s.Conn.Query(ctx, fmt.Sprintf(`SELECT id, any(k), groupArray(ms), groupArray(lon), groupArray(lat) FROM (
-			SELECT %s AS id, toUInt8(kind) AS k, toUnixTimestamp64Milli(t) AS ms, lon, lat FROM %s
+	var (
+		ids      proto.ColStr
+		kind     proto.ColUInt8
+		ms       list[int64, proto.ColInt64, *proto.ColInt64]
+		lon, lat list[float64, proto.ColFloat64, *proto.ColFloat64]
+	)
+	var out []Trail
+	err := s.fast.Do(ctx, ch.Query{
+		Body: fmt.Sprintf(`SELECT id, any(k) AS kind, groupArray(ms) AS t, groupArray(x) AS lon, groupArray(y) AS lat FROM (
+			SELECT %s AS id, toUInt8(kind) AS k, toUnixTimestamp64Milli(t) AS ms, lon AS x, lat AS y FROM %s
 			WHERE dataset = %s AND %s AND t >= %s AND t <= %s%s
 			ORDER BY id, ms LIMIT 1 BY id, intDiv(ms, %d)
-		) GROUP BY id`, col, table, quote(dataset), buckets(w.From, w.To), ts(w.From), ts(w.To), where, sec*1000))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Trail
-	for rows.Next() {
-		var t Trail
-		var k uint8
-		if err := rows.Scan(&t.ID, &k, &t.T, &t.Lon, &t.Lat); err != nil {
-			return nil, err
-		}
-		t.Kind = wire.Kind(k)
-		out = append(out, t)
-	}
-	return out, rows.Err()
+		) GROUP BY id`, col, table, quote(dataset), buckets(w.From, w.To), ts(w.From), ts(w.To), where, sec*1000),
+		Result: proto.Results{{Name: "id", Data: &ids}, {Name: "kind", Data: &kind}, {Name: "t", Data: ms.col()}, {Name: "lon", Data: lon.col()}, {Name: "lat", Data: lat.col()}},
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range ids.Rows() {
+				out = append(out, Trail{ID: ids.Row(i), Kind: wire.Kind(kind[i]), T: ms.row(i), Lon: lon.row(i), Lat: lat.row(i)})
+			}
+			// The trails keep this memory; the next block needs its own.
+			ms.data, lon.data, lat.data = nil, nil, nil
+			return nil
+		},
+	})
+	return out, err
 }
 
 // Satellites returns the orbit history and field of view of each satellite.

@@ -53,7 +53,7 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 	out := []hit{}
 	const reach = 10
 	if q.layers["tracks"] {
-		ts, err := s.d.tracksAt(r.Context(), q.set, q.at)
+		ts, err := s.d.tracksAt(r.Context(), q.set, q.at, false)
 		if err != nil {
 			return err
 		}
@@ -205,7 +205,7 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 	switch q.selKind {
 	case "track":
 		out.Note = "No report of this track at the selected time"
-		ts, err := s.d.tracksAt(r.Context(), q.set, q.at)
+		ts, err := s.d.tracksAt(r.Context(), q.set, q.at, false)
 		if err != nil {
 			return err
 		}

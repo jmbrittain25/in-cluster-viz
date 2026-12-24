@@ -132,11 +132,13 @@ func schema(retentionDays int) []string {
 	}
 	// Six-hour totals add up hourly ones as those are written, which costs far
 	// less than going through the measurements again.
-	sixHours := []string{strings.Replace(totals("cells_six_hours"), "TTL toDateTime(t)", "TTL toDateTime(t) + INTERVAL 6 HOUR", 1),
-		`CREATE MATERIALIZED VIEW IF NOT EXISTS cells_six_hours_mv TO cells_six_hours AS
+	sixHours := func(name, hours string) []string {
+		return []string{strings.Replace(totals(name), "TTL toDateTime(t)", "TTL toDateTime(t) + INTERVAL 6 HOUR", 1),
+			fmt.Sprintf(`CREATE MATERIALIZED VIEW IF NOT EXISTS %[1]s_mv TO %[1]s AS
 			SELECT dataset, toStartOfInterval(h.t, INTERVAL 6 HOUR, 'UTC') AS t, cell, kind, any(h.cx) AS cx, any(h.cy) AS cy,
 				sum(h.n) AS n, max(h.last) AS last, sum(h.sigma) AS sigma, sum(h.value) AS value
-			FROM cells_hour AS h GROUP BY dataset, t, cell, kind`}
+			FROM %[2]s AS h GROUP BY dataset, t, cell, kind`, name, hours)}
+	}
 
 	out := []string{
 		`CREATE TABLE IF NOT EXISTS measurements_in (
@@ -232,8 +234,9 @@ func schema(retentionDays int) []string {
 	}
 	out = append(out, total("cells_minute", "toStartOfMinute", MinuteLevel)...)
 	out = append(out, total("cells_hour", "toStartOfHour", MinuteLevel)...)
-	out = append(out, sixHours...)
+	out = append(out, sixHours("cells_six_hours", "cells_hour")...)
 	out = append(out, total("cells_hour_coarse", "toStartOfHour", CoarseLevel)...)
+	out = append(out, sixHours("cells_six_hours_coarse", "cells_hour_coarse")...)
 	out = append(out, total("cells_hour_fine", "toStartOfHour", FineLevel)...)
 	return out
 }
