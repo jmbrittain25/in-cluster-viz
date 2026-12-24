@@ -95,6 +95,8 @@ little was in memory.
 | Dragging the time slider | 9 pictures a second within an hour; 4 to 5 across days (measured with a quarter of the measurements) |
 | Full detail after letting go | 0.4 s; 1.8 s with 3 days of look-back |
 | Details after a click | under 50 ms |
+| The page itself at 1920 × 1080, with the processor slowed to a sixth | 30 to 59 frames a second, 4 MB of script memory |
+| Network while playing | up to 21 Mbit/s; on a 3 Mbit/s link it plays at the same speed with fewer pictures |
 | 24 people exploring without pause | a new view in 1 s, 95% within 2.2 s |
 | Live data on the map | 2 to 4 s after it was measured |
 | 100,000 measurements a second for 50 s, with 6 people exploring | all stored, at most 2 s behind; a new view in 0.6 s, 95% within 1.7 s |
