@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/memory"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 	"github.com/jmbrittain25/in-cluster-viz/internal/sim"
 )
@@ -27,6 +28,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: sim scenario|world|tasker|tracker|load [flags]")
 		os.Exit(2)
 	}
+	memory.Respect()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

@@ -41,7 +41,10 @@ func Offline(ctx context.Context, cfg Config, store *objstore.Store, prefix stri
 	if err := put("sensors/sensors.json", w.Sensors()); err != nil {
 		return err
 	}
-	meas := objstore.NewParquet[wire.MeasurementRow](ctx, store, prefix+"/measurements", 2_000_000, 3)
+	// Up to four files of measurements are in memory at once: one that fills
+	// and three on their way. The size keeps that well within the 2 GB that the
+	// Kubernetes job may use, also when a busy machine makes uploads slow.
+	meas := objstore.NewParquet[wire.MeasurementRow](ctx, store, prefix+"/measurements", 1_000_000, 3)
 	tracks := objstore.NewParquet[wire.TrackRow](ctx, store, prefix+"/tracks", 100_000, 2)
 	truth := objstore.NewParquet[wire.TruthRow](ctx, store, prefix+"/truth", 1_000_000, 2)
 
