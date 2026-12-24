@@ -215,3 +215,49 @@ func TestRecordingWithBase(t *testing.T) {
 	put(run+"/tracks/b.jsonl", rows(9, `,"track":"better"`))
 	check(9, "better") // the same file, written again
 }
+
+// The newest reports picked by the database are those found by going through
+// all of them, which is what the map does when there are few.
+func TestNewest(t *testing.T) {
+	ctx, st, _ := services(t)
+	const name = "integration-newest"
+	clear := func() { st.Conn.Exec(context.WithoutCancel(ctx), "DELETE FROM tracks WHERE dataset = ?", name) }
+	clear()
+	t.Cleanup(clear)
+	from := time.Date(2026, 3, 1, 5, 58, 0, 0, time.UTC) // the window crosses into another block
+	// Some reports are issued late, and some tracks stop.
+	if err := st.Conn.Exec(ctx, `INSERT INTO tracks (dataset, track, t, issued, kind, lon, lat)
+		SELECT ?, 'T' || toString(number % 50), ? + INTERVAL intDiv(number, 50) * 7 SECOND AS at, at + INTERVAL number % 11 SECOND, 'air', number % 90, 10
+		FROM numbers(2500) WHERE number % 50 < 40 OR number < 1000`, name, from); err != nil {
+		t.Fatal(err)
+	}
+	for _, after := range []time.Duration{0, 100 * time.Second, 5 * time.Minute, 9 * time.Minute} {
+		to := from.Add(after)
+		since := to.Add(-3 * time.Minute)
+		all, err := st.ReportsBetween(ctx, name, since, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]time.Time{}
+		for _, r := range all {
+			if !r.Issued.After(to) && r.T.After(want[r.ID]) {
+				want[r.ID] = r.T
+			}
+		}
+		got, err := st.Newest(ctx, name, since, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(want) {
+			t.Errorf("after %v: %d tracks, want %d", after, len(got), len(want))
+		}
+		for _, r := range got {
+			if !r.T.Equal(want[r.ID]) {
+				t.Errorf("after %v: %s from %v, want %v", after, r.ID, r.T, want[r.ID])
+			}
+		}
+		if after == 5*time.Minute && len(got) < 40 {
+			t.Errorf("only %d tracks to compare", len(got))
+		}
+	}
+}

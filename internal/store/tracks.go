@@ -95,6 +95,20 @@ func (s *Store) ReportsBetween(ctx context.Context, dataset string, from, to tim
 	return s.reports(ctx, fmt.Sprintf("dataset = %s AND %s AND t > %s AND t <= %s", quote(dataset), buckets(from, to), ts(from), ts(to)))
 }
 
+// Newest returns each track's latest report in a window, of those issued by its
+// end. The database picks them, which beats reading every report when tracks
+// report often.
+func (s *Store) Newest(ctx context.Context, dataset string, from, to time.Time) ([]Track, error) {
+	where := fmt.Sprintf("dataset = %s AND %s AND t > %s AND t <= %s AND issued <= %[4]s", quote(dataset), buckets(from, to), ts(from), ts(to))
+	return s.reports(ctx, fmt.Sprintf("%s AND (track, t) IN (SELECT track, max(t) FROM tracks WHERE %[1]s GROUP BY track)", where))
+}
+
+// CountReports tells how many reports one block holds.
+func (s *Store) CountReports(ctx context.Context, dataset string, block time.Time) (n uint64, err error) {
+	err = s.Conn.QueryRow(ctx, fmt.Sprintf("SELECT count() FROM tracks WHERE dataset = %s AND toStartOfTenMinutes(t) = %s", quote(dataset), ts(block))).Scan(&n)
+	return n, err
+}
+
 func (s *Store) reports(ctx context.Context, where string) ([]Track, error) {
 	var (
 		id                  proto.ColStr

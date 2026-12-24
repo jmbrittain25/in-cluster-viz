@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -217,6 +218,15 @@ func own(ts []store.Track, at time.Time) int {
 // the cache in blocks, so that scrubbing does not ask the database each time.
 func (d *data) newest(ctx context.Context, set *store.Dataset, at time.Time, once bool) ([]store.Track, error) {
 	from := at.Add(-d.stale)
+	if many, err := d.crowded(ctx, set, from, at); err != nil {
+		return nil, err
+	} else if many {
+		ts, err := d.st.Newest(ctx, set.Name, from, at)
+		// Always in the same order, so that those on top stay on top, and
+		// without any that were sent twice.
+		slices.SortFunc(ts, func(a, b store.Track) int { return strings.Compare(a.ID, b.ID) })
+		return slices.CompactFunc(ts, func(a, b store.Track) bool { return a.ID == b.ID }), err
+	}
 	best := map[string]int{}
 	var out []store.Track
 	var blocks [][]store.Track
@@ -261,6 +271,20 @@ const trailMargin = 3
 func (d *data) trails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind, step time.Duration, near geo.Box) ([]store.Trail, error) {
 	if w.To.Sub(w.From) > cachedTrail {
 		return d.longTrails(ctx, set, w, kinds, near)
+	}
+	if many, err := d.crowded(ctx, set, w.From, w.To); err != nil {
+		return nil, err
+	} else if many {
+		// A point every twentieth of the way is smooth enough, and quicker.
+		all, err := d.st.Trails(ctx, "tracks", "", set.Name, w, kinds, max(step, w.To.Sub(w.From)/20))
+		slices.SortFunc(all, func(a, b store.Trail) int { return strings.Compare(a.ID, b.ID) })
+		return slices.DeleteFunc(all, func(t store.Trail) bool {
+			b := geo.NoBox()
+			for i := range t.T {
+				b.Add(t.Lon[i], t.Lat[i])
+			}
+			return !near.MayShow(b)
+		}), err
 	}
 	want := func(k wire.Kind) bool { return len(kinds) == 0 || slices.Contains(kinds, k) }
 	from, to, gap := w.From.UnixMilli(), w.To.UnixMilli(), max(1, step.Milliseconds())
@@ -376,6 +400,31 @@ func (d *data) holds(set *store.Dataset, from, to time.Time) bool {
 		}
 	}
 	return true
+}
+
+// fullBlock is more reports than are worth keeping in memory as they are, about
+// 100 MB. Where tracks report that often, the database picks what is needed.
+const fullBlock = 120_000
+
+// crowded reports whether a block in a window holds that many reports.
+func (d *data) crowded(ctx context.Context, set *store.Dataset, from, to time.Time) (bool, error) {
+	for b := from.Truncate(store.Block); !b.After(to); b = b.Add(store.Block) {
+		if _, ok := d.cache.get(blockKey(set, b)); ok {
+			continue
+		}
+		n, err := fetch(ctx, d.cache, "count"+blockKey(set, b), func() (uint64, int, time.Duration, error) {
+			n, err := d.st.CountReports(ctx, set.Name, b)
+			ttl := lasting(set)
+			if set.Status != "ready" {
+				ttl = 20 * time.Second
+			}
+			return n, 100, ttl, err
+		})
+		if err != nil || n > fullBlock {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // blocks reads all the reports of a window, in blocks from old to new.
