@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	step = 10 * time.Minute // time between scored moments
 	// A track further than this from every true object matches nothing.
 	gate = 20e3
 	// chi-square at 95%, for 3 and 2 degrees of freedom
@@ -27,6 +26,28 @@ const (
 
 // Leads are the look-ahead times scored, in minutes. Zero is the current state.
 var Leads = []int{0, 5, 15, 30, 60}
+
+// moments returns the times to score: at least every ten minutes, and closer
+// together in a short recording. They leave the tracker some time to get going.
+func moments(from, to time.Time) []time.Time {
+	long := to.Sub(from)
+	step := 10 * time.Minute
+	for _, s := range []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute} {
+		if long <= 40*s {
+			step = s
+			break
+		}
+	}
+	at := from.Add(min(10*time.Minute, long/5))
+	if t := at.Truncate(step); t.Before(at) {
+		at = t.Add(step)
+	}
+	var out []time.Time
+	for ; !at.After(to); at = at.Add(step) {
+		out = append(out, at)
+	}
+	return out
+}
 
 type tally struct {
 	truth, tracks, matched, switches int
@@ -42,6 +63,9 @@ func Run(ctx context.Context, st *store.Store, set store.Dataset) error {
 		return nil
 	}
 	begun := time.Now()
+	if err := st.ClearScores(ctx, set.Name); err != nil {
+		return err
+	}
 	last := map[string]string{} // object to the track that last followed it
 	// Projections made earlier, waiting for the truth at the time they predict.
 	type guess struct {
@@ -52,7 +76,7 @@ func Run(ctx context.Context, st *store.Store, set store.Dataset) error {
 	}
 	due := map[int64][]guess{}
 	n := 0
-	for at := set.From.Truncate(step).Add(step); !at.After(set.To); at = at.Add(step) {
+	for _, at := range moments(set.From, set.To) {
 		tracks, err := st.TrackStates(ctx, set.Name, at)
 		if err != nil {
 			return err

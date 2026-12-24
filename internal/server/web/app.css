@@ -135,8 +135,12 @@ dialog h3 { margin: 20px 0 8px; font-size: 14px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin-bottom: 8px; }
 .tile b { display: block; font-size: 24px; font-weight: 600; line-height: 1.2; }
 .tile span { color: var(--soft); }
+.tile em, #scores-body td em { display: block; color: var(--soft); font-style: normal; }
+.tile em { color: var(--ink); opacity: .75; }
+.against { display: inline-flex; gap: 8px; align-items: center; margin: 0 0 14px; color: var(--soft); }
 .legend { display: flex; gap: 16px; margin: 12px 0 0; }
 .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: 3px; border-radius: 2px; }
+.legend i.dashed { background: repeating-linear-gradient(90deg, var(--soft) 0 5px, transparent 5px 9px); width: 23px; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px 28px; }
 .faults { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px 24px; margin: 8px 0 20px; }
 .faults button { display: grid; grid-template-columns: 1fr auto 3.2em; gap: 10px; width: 100%; padding: 5px 6px; margin: 0 -6px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: right; cursor: pointer; }

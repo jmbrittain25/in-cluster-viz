@@ -15,24 +15,44 @@ const FAULTS = [
   ['missed', 'Objects longest without a track', v => v + (v === 1 ? ' check' : ' checks')],
   ['false', 'Tracks longest without an object', v => v + (v === 1 ? ' check' : ' checks')]];
 
-// show(kind, id, time) opens the map at one of the entries.
-export function showScores(box, rows, worst, show) {
+// The figures at the top, for one dataset.
+function totals(rows) {
+  const now = rows.filter(r => r.lead === 0), truth = sum(now, r => r.truth), matched = sum(now, r => r.matched) || 1;
+  const at = now.map(r => Date.parse(r.t)), hours = (Math.max(...at) - Math.min(...at)) / 3600e3 || 1 / 6;
+  return {
+    error: sum(now, r => r.median * r.matched) / matched, inside: sum(now, r => r.inside95 * r.matched) / matched,
+    speed: sum(now, r => r.velMedian * r.matched) / matched, missed: sum(now, r => r.missed) / (truth || 1),
+    false: sum(now, r => r.false) / (sum(now, r => r.tracks) || 1), hours,
+    switches: sum(now, r => r.switches) / hours / (truth / (now.length / KINDS.length) || 1),
+  };
+}
+
+// show(kind, id, time) opens the map at one of the entries. others are datasets
+// to compare with, and compare(name) asks for one. than is its name and scores.
+export function showScores(box, rows, worst, show, others = [], compare, than) {
   if (!rows.length) { box.textContent = 'This dataset has not been scored yet. Scoring runs after a recording with truth has loaded.'; return; }
-  const now = rows.filter(r => r.lead === 0), of = (k, l = 0) => rows.filter(r => r.kind === k && r.lead === l).map(r => ({ ...r, x: Date.parse(r.t) }));
-  const truth = sum(now, r => r.truth), matched = sum(now, r => r.matched);
-  const hours = (Math.max(...now.map(r => Date.parse(r.t))) - Math.min(...now.map(r => Date.parse(r.t)))) / 3600e3 || 1 / 6;
-  const tile = (v, label) => el('div', { className: 'tile' }, el('b', { textContent: v }), el('span', { textContent: label }));
+  const from = rows => (k, l = 0) => rows.filter(r => r.kind === k && r.lead === l).map(r => ({ ...r, x: Date.parse(r.t) }));
+  const now = rows.filter(r => r.lead === 0), of = from(rows), theirs = than && from(than.rows);
+  const mine = totals(rows), other = than && totals(than.rows), hours = mine.hours;
+  const tile = (key, fmt, label) => el('div', { className: 'tile' }, el('b', { textContent: fmt(mine[key]) }),
+    ...other ? [el('em', { textContent: `${fmt(other[key])} in ${than.name}` })] : [], el('span', { textContent: label }));
   const moves = now.some(r => r.velMedian); // scores made before velocity was checked have none
   const tiles = el('div', { className: 'tiles' },
-    tile(metres(sum(now, r => r.median * r.matched) / matched), 'typical position error'),
-    tile(pct(sum(now, r => r.inside95 * r.matched) / matched), 'true positions inside the 95% ellipsoid'),
-    ...moves ? [tile(speed(sum(now, r => r.velMedian * r.matched) / matched), 'typical velocity error')] : [],
-    tile(pct(sum(now, r => r.missed) / truth), 'objects with no track'),
-    tile(pct(sum(now, r => r.false) / sum(now, r => r.tracks)), 'tracks with no object'),
-    tile((sum(now, r => r.switches) / hours / (truth / (now.length / KINDS.length || 1) || 1) * 1).toFixed(2), 'identity switches per object each hour'));
+    tile('error', metres, 'typical position error'),
+    tile('inside', pct, 'true positions inside the 95% ellipsoid'),
+    ...moves ? [tile('speed', speed, 'typical velocity error')] : [],
+    tile('missed', pct, 'objects with no track'),
+    tile('false', pct, 'tracks with no object'),
+    tile('switches', v => v.toFixed(2), 'identity switches per object each hour'));
+  const times = [...new Set(now.map(r => Date.parse(r.t)))].sort((a, b) => a - b), gap = times.length > 1 ? (times[1] - times[0]) / 60e3 : 10;
+  const pick = el('select', { className: 'field', onchange: e => compare(e.target.value) },
+    el('option', { value: '', textContent: 'nothing' }), ...others.map(n => el('option', { value: n, textContent: n, selected: n === than?.name })));
+  const against = others.length ? [el('label', { className: 'against' }, 'Compare with ', pick)] : [];
 
-  const legend = el('div', { className: 'legend' }, ...KINDS.map(([, n, c]) => { const i = el('i'); i.style.background = c; return el('span', {}, i, n); }));
-  const lines = f => KINDS.map(([k, name, color]) => ({ name, color, pts: of(k).map(r => ({ x: r.x, y: f(r) })) })).filter(s => s.pts.length);
+  const legend = el('div', { className: 'legend' }, ...KINDS.map(([, n, c]) => { const i = el('i'); i.style.background = c; return el('span', {}, i, n); }),
+    ...than ? [el('span', {}, el('i', { className: 'dashed' }), than.name)] : []);
+  const lines = f => KINDS.flatMap(([k, name, color]) => [{ name, color, pts: of(k).map(r => ({ x: r.x, y: f(r) })) },
+    ...than ? [{ name: `${name} in ${than.name}`, color, dashed: true, pts: theirs(k).map(r => ({ x: r.x, y: f(r) })) }] : []]).filter(s => s.pts.length);
   const charts = el('div', { className: 'charts' },
     chart('Position error', 'Median distance from the true position', lines(r => r.median), metres),
     chart('Honest uncertainty', 'Share of true positions inside the 95% ellipsoid. Well under 95% means overconfident', lines(r => r.inside95), pct, { min: 'fit', ref: .95 }),
@@ -44,8 +64,9 @@ export function showScores(box, rows, worst, show) {
   const leads = [...new Set(rows.map(r => r.lead))].sort((a, b) => a - b);
   const head = el('tr', {}, el('th', { textContent: 'Looking ahead' }), ...KINDS.flatMap(([, n]) => [el('th', { textContent: n + ' error' }), el('th', { textContent: 'inside 95%' })]));
   const body = leads.map(l => el('tr', {}, el('td', { textContent: l ? l + ' min' : 'At the time' }), ...KINDS.flatMap(([k]) => {
-    const r = of(k, l), n = sum(r, x => x.matched);
-    return n ? [el('td', { textContent: metres(sum(r, x => x.median * x.matched) / n) }), el('td', { textContent: pct(sum(r, x => x.inside95 * x.matched) / n) })] : [el('td', { textContent: '–' }), el('td', { textContent: '–' })];
+    const mean = (of, f, fmt) => { const r = of(k, l), n = sum(r, x => x.matched); return n ? fmt(sum(r, x => f(x) * x.matched) / n) : '–'; };
+    return [[x => x.median, metres], [x => x.inside95, pct]].map(([f, fmt]) =>
+      el('td', { textContent: mean(of, f, fmt) }, ...than ? [el('em', { textContent: mean(theirs, f, fmt) })] : []));
   })));
   const table = el('table', {}, el('thead', {}, head), el('tbody', {}, ...body));
 
@@ -58,7 +79,7 @@ export function showScores(box, rows, worst, show) {
       el('b', { textContent: w.id }), el('span', { textContent: fmt(w.value) }), el('span', { textContent: (rows.length && hours > 24 ? w.t.slice(8, 10) + ' ' : '') + w.t.slice(11, 16) }))),
       ...of.length ? [] : [el('p', { textContent: 'None' })]);
   }));
-  box.replaceChildren(tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: 'The tracker is checked every 10 minutes. Pick a line to see that moment on the map, with the truth.' }), bad, el('h3', { textContent: 'How projections hold up' }), table, all);
+  box.replaceChildren(...against, tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: `The tracker is checked every ${gap === 1 ? 'minute' : gap + ' minutes'}. Pick a line to see that moment on the map, with the truth.` }), bad, el('h3', { textContent: 'How projections hold up' }), table, all);
 }
 
 function chart(title, note, series, fmt, opt = {}) {
@@ -81,8 +102,8 @@ function chart(title, note, series, fmt, opt = {}) {
   }
   if (opt.ref != null) g.append(svg('line', { x1: m.l, x2: W - m.r, y1: Y(opt.ref), y2: Y(opt.ref), stroke: 'var(--soft)', 'stroke-dasharray': '4 4' }));
   for (const s of series) {
-    g.append(svg('polyline', { points: s.pts.map(p => X(p.x).toFixed(1) + ',' + Y(p.y).toFixed(1)).join(' '), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', style: `stroke:${s.color}` }));
-    if (s.pts.length < 12) for (const p of s.pts) g.append(svg('circle', { cx: X(p.x), cy: Y(p.y), r: 3, style: `fill:${s.color}` }));
+    g.append(svg('polyline', { points: s.pts.map(p => X(p.x).toFixed(1) + ',' + Y(p.y).toFixed(1)).join(' '), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', ...s.dashed ? { 'stroke-dasharray': '5 4', 'stroke-width': 1.5 } : {}, style: `stroke:${s.color}` }));
+    if (s.pts.length < 12 && !s.dashed) for (const p of s.pts) g.append(svg('circle', { cx: X(p.x), cy: Y(p.y), r: 3, style: `fill:${s.color}` }));
   }
   const cross = svg('line', { y1: m.t, y2: H - m.b, stroke: 'var(--soft)', visibility: 'hidden' }), read = el('p', { textContent: note });
   g.append(cross);

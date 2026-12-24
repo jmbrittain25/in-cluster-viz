@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"testing"
+	"time"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/store"
@@ -64,5 +65,23 @@ func TestInside95WithoutHeight(t *testing.T) {
 	}
 	if inside95(geo.Vec3{1, 1, 1}, geo.Cov3{}) {
 		t.Error("no covariance at all counts as inside")
+	}
+}
+
+func TestMoments(t *testing.T) {
+	from := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	for _, x := range []struct {
+		long  time.Duration
+		n     int
+		first time.Duration
+	}{
+		{10*time.Minute - time.Second, 8, 2 * time.Minute},
+		{time.Hour - time.Second, 25, 10 * time.Minute},
+		{72*time.Hour - time.Second, 431, 10 * time.Minute},
+	} {
+		got := moments(from, from.Add(x.long))
+		if len(got) != x.n || got[0].Sub(from) != x.first {
+			t.Errorf("%v: %d moments, the first after %v; want %d and %v", x.long, len(got), got[0].Sub(from), x.n, x.first)
+		}
 	}
 }

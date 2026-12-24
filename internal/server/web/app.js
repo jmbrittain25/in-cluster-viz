@@ -377,13 +377,17 @@ $('help-open').onclick = () => $('help-dialog').showModal();
 $('scores-open').onclick = async () => {
   $('scores-dialog').showModal(); $('scores-body').textContent = 'Loading…';
   try {
-    const [rows, worst] = await Promise.all(['scores', 'worst'].map(async p => (await api(`api/${p}/${S.ds}`)).json()));
-    showScores($('scores-body'), rows, worst, (kind, id, t) => {
+    const get = async (p, ds) => (await api(`api/${p}/${ds}`)).json(), ds = S.ds;
+    const [rows, worst] = await Promise.all([get('scores', ds), get('worst', ds)]);
+    // Another tracker's run over the same time can stand beside this one.
+    const others = S.sets.filter(d => d.name !== ds && d.truth && d.tracks && d.status === 'ready' && d.from < S.set.to && d.to > S.set.from).map(d => d.name);
+    const show = than => showScores($('scores-body'), rows, worst, (kind, id, t) => {
       $('scores-dialog').close();
       S.layers.add('truth'); S.layers.add('tracks'); showLayers();
       if (S.playing) togglePlay(false);
       setTime(t, true); select(kind, id, 9);
-    });
+    }, others, async name => { try { show(name && { name, rows: await get('scores', name) }); } catch (e) { trouble(e); } }, than);
+    show();
   } catch (e) { $('scores-body').textContent = e.message; }
 };
 for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', e => { if (e.target === d) d.close(); });

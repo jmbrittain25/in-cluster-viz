@@ -159,6 +159,30 @@ curl localhost:8070/measurements --data-binary @measurements.jsonl   # or /track
 It answers once Kafka has the data. A 503 means that some of it was not stored:
 send it again.
 
+### Evaluate your tracker on simulated data
+
+Against a recording, as often as you like:
+
+1. Make one: `docker compose run --rm scenario -duration 6h -prefix scenarios/six-hours`.
+2. Run your tracker on its `measurements/`, which are Parquet files with one row a
+   measurement. Do not let it read `truth/`.
+3. Write its output as Parquet under `runs/my-tracker-1/tracks/`, one row a report,
+   with the columns `track`, `t`, `type`, `lon`, `lat`, `alt`, `vel` (3 numbers),
+   `cov` (21), and `proj_t` (milliseconds), `proj_lon`, `proj_lat` and
+   `proj_alt` as lists with one entry a projected state, and `proj_cov` as one list
+   with 21 numbers a state. `scenarios/six-hours/tracks/` holds an example.
+4. Add `runs/my-tracker-1/mapping.yaml` with the line `base: scenarios/six-hours`. The
+   run then takes the measurements, truth and everything else it lacks from there.
+5. Load `runs/my-tracker-1` from the page and open **Tracker scores**. *Compare with*
+   puts another run over the same time beside it.
+
+Against the live simulation: stop the stand-in with `docker compose stop tracker`, and
+let yours read the topic `measurements` and write to `tracks` at `localhost:19092`.
+Truth stays out of Kafka, but goes to the archive. To score a day, load
+`archive/live/<date>`.
+
+The bucket is at http://localhost:7070, with the keys in `.env.dev`.
+
 ### Recordings in your own format
 
 A recording is an S3 prefix with folders `measurements`, `tracks`, `truth`,

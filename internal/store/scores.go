@@ -98,6 +98,16 @@ type Score struct {
 	VelInside95 float32 `json:"velInside95"`
 }
 
+// ClearScores makes way for a dataset to be scored again, perhaps at other moments.
+func (s *Store) ClearScores(ctx context.Context, dataset string) error {
+	for _, t := range []string{"scores", "matches", "faults"} {
+		if err := s.Conn.Exec(ctx, "DELETE FROM "+t+" WHERE dataset = "+quote(dataset)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) SaveScores(ctx context.Context, dataset string, at time.Time, scores []Score, matches []Match, faults []Fault) error {
 	b, err := s.Conn.PrepareBatch(ctx, "INSERT INTO scores")
 	if err != nil {
