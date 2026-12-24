@@ -44,9 +44,23 @@ const differing = (page, a, b) => page.evaluate(async shots => {
     return c.getImageData(0, 0, img.width, img.height).data;
   }));
   let n = 0;
-  for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 40) n++;
-  return n;
+  let left = 1e9, top = 1e9, right = 0, bottom = 0;
+  for (let i = 0; i < x.length; i += 4) {
+    if (Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) <= 40) continue;
+    const at = [i / 4 % innerWidth, Math.floor(i / 4 / innerWidth)];
+    n++; left = Math.min(left, at[0]); right = Math.max(right, at[0]); top = Math.min(top, at[1]); bottom = Math.max(bottom, at[1]);
+  }
+  return { n, where: `${left},${top} to ${right},${bottom}` };
 }, [a.toString('base64'), b.toString('base64')]);
+
+// state tells what a page shows, for when something is wrong with it.
+const state = page => page.evaluate(() => ({
+  url: location.hash, clock: document.getElementById('clock-time').textContent, counts: document.getElementById('counts').innerText,
+  hidden: document.hidden, toast: document.getElementById('toast').textContent, size: [innerWidth, innerHeight, devicePixelRatio],
+  layers: [...document.querySelectorAll('.leaflet-meas-pane .leaflet-layer')].map(l => `${l.style.opacity}: ${[...l.querySelectorAll('img')].filter(i => i.complete && i.naturalWidth).length} of ${l.querySelectorAll('img').length}`),
+  base: [...document.querySelectorAll('.leaflet-tile-pane img')].map(i => i.naturalWidth).join(), overlays: document.querySelectorAll('.leaflet-over-pane img').length,
+  frames: document.querySelectorAll('.leaflet-frame-pane img').length,
+}));
 
 const tests = {
   async 'live data shows, whatever this computer takes the time to be'(browser) {
@@ -86,9 +100,9 @@ const tests = {
       const other = await open(browser, new URL(page.url()).hash);
       await settled(other);
       await other.mouse.move(120, 250);
-      const shots = [await page.screenshot(), await other.screenshot()], n = await differing(page, ...shots);
+      const shots = [await page.screenshot(), await other.screenshot()], { n, where } = await differing(page, ...shots);
       if (n >= 50) shots.forEach((s, i) => fs.writeFileSync(`e2e-differs-${i + 1}.png`, s));
-      assert(n < 50, `${n} pixels differ after "${move}"`);
+      assert(n < 50, `${n} pixels differ after "${move}", within ${where}`);
       await other.close();
     }
   },
@@ -152,6 +166,7 @@ const tests = {
 
 (async () => {
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+  console.log('browser', browser.version());
   let failed = 0;
   for (const [name, test] of Object.entries(tests)) {
     if (!name.includes(process.argv[2] || '')) continue;
@@ -162,8 +177,10 @@ const tests = {
     if (!why && trouble.length) why = trouble.join('\n');
     if (why) {
       failed++;
-      const page = browser.contexts().at(-1)?.pages()[0];
-      await page?.screenshot({ path: `e2e-failure-${failed}.png` }).catch(() => {});
+      for (const c of browser.contexts()) for (const page of c.pages()) {
+        await page.screenshot({ path: `e2e-failure-${failed}.png` }).catch(() => {});
+        why += '\n' + JSON.stringify(await state(page).catch(e => e.message));
+      }
     }
     for (const c of browser.contexts()) await c.close();
     console.log(`${why ? 'FAIL' : 'ok  '} ${name} (${((Date.now() - began) / 1000).toFixed(1)} s)${why && '\n' + why}`);
