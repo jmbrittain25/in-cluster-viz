@@ -373,6 +373,13 @@ async function histogram() {
     slider.step = h.step * 1000; slider.bins = (h.bins || []).map(b => ({ t: Date.parse(b.t), n: b.n })); slider.draw();
   } catch (e) { console.error(e); }
 }
+// minutely shows what arrived late, for those who look at the past of live data.
+function minutely() {
+  histogram();
+  if (S.set.status !== 'live' || S.live || busy() || document.hidden) return;
+  if (tiles) tiles.holes = true;
+  settle();
+}
 async function datasets() {
   const asked = Date.now(), r = await api('api/datasets');
   setClock(r, asked);
@@ -390,7 +397,7 @@ async function useDataset(name, keepTime) {
   $('live').hidden = set.status !== 'live'; $('truth-section').hidden = $('scores-open').hidden = !(set.truth > 0);
   if (!(set.truth > 0)) S.layers.delete('truth');
   if (changed && !keepTime) { S.sel = S.sensor = ''; S.live = false; slider.lo = 0; showLayers(); }
-  bounds(); histogram(); clearInterval(histTimer); histTimer = setInterval(histogram, 60e3);
+  bounds(); histogram(); clearInterval(histTimer); histTimer = setInterval(minutely, 60e3);
   if (!keepTime || !S.t) {
     if (set.status === 'live') return goLive(true), true;
     goLive(false);

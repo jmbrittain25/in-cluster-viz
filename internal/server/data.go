@@ -423,7 +423,7 @@ func (d *data) trailHour(ctx context.Context, set *store.Dataset, hour time.Time
 		if err != nil {
 			return nil, 0, 0, err
 		}
-		ttl := time.Duration(0)
+		ttl := lasting(set)
 		if set.Status == "loading" || (set.Status == "live" && time.Since(hour) < 62*time.Minute) {
 			ttl = 20 * time.Second // the last few minutes come from where the track is now
 		}
@@ -441,7 +441,7 @@ func (d *data) reports(ctx context.Context, set *store.Dataset, block time.Time)
 		if err != nil {
 			return nil, 0, 0, err
 		}
-		ttl := time.Duration(0)
+		ttl := lasting(set)
 		if set.Status == "loading" || (set.Status == "live" && time.Since(block) < store.Block+2*time.Minute) {
 			ttl = 3 * time.Second // more may be on the way
 		}
@@ -451,6 +451,16 @@ func (d *data) reports(ctx context.Context, set *store.Dataset, block time.Time)
 		}
 		return rs, size, ttl, nil
 	})
+}
+
+// lasting is how long an answer about the past of a dataset may be kept, where 0
+// is for good. Live data can arrive late, such as when a satellite passes a
+// ground station, and must then show in moments that were looked at before.
+func lasting(set *store.Dataset) time.Duration {
+	if set.Status == "ready" {
+		return 0
+	}
+	return time.Minute
 }
 
 func moveTo(t *store.Track, at time.Time) {

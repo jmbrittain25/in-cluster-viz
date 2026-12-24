@@ -308,6 +308,14 @@ func (q *request) fresh() bool {
 	return q.set.Status == "loading" || (q.set.Status == "live" && time.Since(q.at) < 2*time.Minute)
 }
 
+// browsers says for how many seconds a browser may show a picture again.
+func (q *request) browsers(seconds int) string {
+	if lasting(q.set) > 0 {
+		return "no-store"
+	}
+	return fmt.Sprintf("private, max-age=%d", seconds)
+}
+
 func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 	z, x, y, err := tileAt(r)
 	if err != nil {
@@ -321,11 +329,7 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	control := "private, max-age=300"
-	if q.fresh() {
-		control = "no-store"
-	}
-	return sendPNG(w, b, control)
+	return sendPNG(w, b, q.browsers(300))
 }
 
 // measTiles sends all the tiles of a view in one answer, each as soon as it is
@@ -394,7 +398,7 @@ func (s *Server) measTiles(w http.ResponseWriter, r *http.Request) error {
 // tile is the picture of the measurements in one map tile.
 func (s *Server) tile(ctx context.Context, q *request, z, x, y int) ([]byte, error) {
 	key := fmt.Sprintf("meas/%s/%d/%d/%d/%d/%d/%s/%v/%s", q.set.Key(), z, x, y, q.at.UnixMilli(), q.back, q.mode, q.filter.Kinds, q.filter.Sensor)
-	ttl := time.Duration(0)
+	ttl := lasting(q.set)
 	if q.fresh() {
 		// Pages snap the live time to the same steps, so a short-lived copy
 		// serves everyone who is watching.
@@ -463,7 +467,7 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 	key := "overlay" + r.URL.RequestURI() + q.set.Key()
 	if !q.fresh() {
 		if b, ok := s.tiles.get(key); ok {
-			return sendPNG(w, b.([]byte), "private, max-age=60")
+			return sendPNG(w, b.([]byte), q.browsers(60))
 		}
 	}
 	if err := s.gather.enter(r.Context()); err != nil {
@@ -506,7 +510,7 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if !q.fresh() {
-		s.tiles.put(key, b, len(b), 0)
+		s.tiles.put(key, b, len(b), lasting(q.set))
 	}
 	return sendPNG(w, b, "no-cache")
 }
