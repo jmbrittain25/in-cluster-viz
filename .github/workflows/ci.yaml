@@ -24,18 +24,26 @@ jobs:
       - run: docker build -t in-cluster-viz:dev .
   # Everything as the README starts it, and the page in a real browser.
   page:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: {machine: [ubuntu-latest, ubuntu-24.04-arm]} # ARM is what Docker runs on a recent Mac
+    runs-on: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@v5
       - run: docker compose up -d --build
       - run: docker compose run --rm scenario -duration 10m
       - run: npm install --no-save playwright-core@1
+      - name: Get a browser, as the ARM machine has none
+        if: runner.arch == 'ARM64'
+        run: |
+          npx playwright-core install --with-deps chromium
+          echo "CHROME=$(node -p "require('playwright-core').chromium.executablePath()")" >> "$GITHUB_ENV"
       - run: node e2e/page.cjs
       - if: failure()
         run: docker compose ps -a && docker compose logs --tail 40
       - if: failure()
         uses: actions/upload-artifact@v4
-        with: {name: screenshots, path: "e2e-*.png", if-no-files-found: ignore}
+        with: {name: "screenshots-${{ matrix.machine }}", path: "e2e-*.png", if-no-files-found: ignore}
   # The same in a real, small Kubernetes cluster.
   cluster:
     runs-on: ubuntu-latest
