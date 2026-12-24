@@ -1,0 +1,102 @@
+name: checks
+on: [push, pull_request]
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: {go-version-file: go.mod}
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - name: Start ClickHouse and S3
+        run: |
+          echo "127.0.0.1 s3" | sudo tee -a /etc/hosts
+          docker compose up -d --wait clickhouse
+          docker compose up -d s3
+      - name: Test
+        run: |
+          . ./.env.dev
+          VIZ_INTEGRATION=1 S3_ENDPOINT=s3:7070 go test ./...
+      - name: Kubernetes files
+        run: cmp deploy/clickhouse/viz.xml deploy/k8s/demo/viz.xml
+      - run: docker build -t in-cluster-viz:dev .
+  # Everything as the README starts it, and the page in a real browser.
+  page:
+    strategy:
+      fail-fast: false
+      matrix: {machine: [ubuntu-latest, ubuntu-24.04-arm]} # ARM is what Docker runs on a recent Mac
+    runs-on: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose up -d --build
+      - run: docker compose run --rm scenario -duration 10m
+      - run: npm install --no-save playwright-core@1
+      - name: Get a browser, as the ARM machine has none
+        if: runner.arch == 'ARM64'
+        run: |
+          npx playwright-core install --with-deps chromium
+          echo "CHROME=$(node -p "require('playwright-core').chromium.executablePath()")" >> "$GITHUB_ENV"
+      - run: node e2e/page.cjs
+      - if: failure()
+        run: docker compose ps -a && docker compose logs --tail 40
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: {name: "screenshots-${{ matrix.machine }}", path: "e2e-*.png", if-no-files-found: ignore}
+  # The same in a real, small Kubernetes cluster.
+  cluster:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t in-cluster-viz:dev .
+      - name: Make a cluster of three nodes and a control node
+        run: |
+          printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes: [{role: control-plane}, {role: worker}, {role: worker}, {role: worker}]\n' > /tmp/kind.yaml
+          kind create cluster --wait 3m --config /tmp/kind.yaml
+          kubectl wait --for condition=Ready nodes --all --timeout 3m
+          kind load docker-image in-cluster-viz:dev
+      - run: kubectl apply -k deploy/k8s/demo
+      - name: Wait for every pod
+        run: |
+          for what in statefulset/{clickhouse,kafka,s3} deployment/{tasker,world,tracker,ingest,archive,receive,viz}; do
+            kubectl -n viz rollout status $what --timeout 5m
+          done
+          kubectl -n viz wait --for condition=complete job/scenario --timeout 5m
+          # The two copies of the page's service run on different nodes.
+          test "$(kubectl -n viz get pods -l app=viz -o jsonpath='{.items[*].spec.nodeName}' | tr ' ' '\n' | sort -u | wc -l)" = 2
+      - run: npm install --no-save playwright-core@1
+      - name: Try the page
+        run: |
+          kubectl -n viz port-forward svc/viz 8080:80 > /dev/null & tunnel=$!
+          sleep 3
+          node e2e/page.cjs
+          kill $tunnel
+      - name: Kill pods while live data runs, and look again
+        run: |
+          for app in ingest clickhouse kafka viz; do
+            kubectl -n viz delete pod -l app=$app --grace-period 0 --force
+            sleep 10
+          done
+          for what in statefulset/{clickhouse,kafka} deployment/{ingest,viz}; do
+            kubectl -n viz rollout status $what --timeout 5m
+          done
+          sleep 40
+          kubectl -n viz port-forward svc/viz 8080:80 > /dev/null &
+          sleep 3
+          node e2e/page.cjs live
+          count="SELECT count(), count() - uniqExact(t, sensor, lon, lat, alt), dateDiff('second', max(t), now())"
+          kubectl -n viz exec clickhouse-0 -- clickhouse-client -u viz --password viz -d viz -q "$count FROM measurements WHERE dataset = 'live'" | tee counts
+          # None twice, and nothing older than 30 seconds missing at the end.
+          awk '{ exit !($1 > 100000 && $2 == 0 && $3 < 30) }' counts
+      - if: always()
+        run: |
+          kubectl -n viz get pods -o wide
+          kubectl describe nodes | grep -A8 "Allocated resources"
+      - if: failure()
+        run: |
+          kubectl -n viz get events --sort-by .lastTimestamp | tail -30
+          for p in $(kubectl -n viz get pods -o name); do echo "== $p"; kubectl -n viz logs --tail 15 $p; done
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: {name: cluster-screenshots, path: "e2e-*.png", if-no-files-found: ignore}
