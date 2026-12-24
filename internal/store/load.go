@@ -735,7 +735,15 @@ func (s *Store) loadTasks(ctx context.Context, os *objstore.Store, dataset, key 
 	if err := json.Unmarshal(data, &in); err != nil {
 		return err
 	}
-	return s.SaveTasks(ctx, dataset, in)
+	good := in[:0]
+	for _, t := range in {
+		if err := t.Check(); err != nil {
+			slog.Warn("left out a task", "file", key, "id", t.ID, "why", err)
+			continue
+		}
+		good = append(good, t)
+	}
+	return s.SaveTasks(ctx, dataset, good)
 }
 
 // SaveTasks stores task versions; every version is kept.

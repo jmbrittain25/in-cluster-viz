@@ -202,8 +202,20 @@ func FetchTasks(ctx context.Context, url string, since time.Time) ([]wire.Task, 
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("%s: %s", u, res.Status)
 	}
+	var each []json.RawMessage
+	if err := json.NewDecoder(http.MaxBytesReader(nil, res.Body, 64<<20)).Decode(&each); err != nil {
+		return nil, fmt.Errorf("%s: %w", u, err)
+	}
 	var out []wire.Task
-	return out, json.NewDecoder(res.Body).Decode(&out)
+	for _, b := range each { // one that cannot be read must not hold up the others
+		var t wire.Task
+		if err := json.Unmarshal(b, &t); err != nil {
+			slog.Warn("cannot read a task", "err", err)
+			continue
+		}
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 // ServeTasker runs the tasking API: GET /tasks[?updated_since=RFC3339].

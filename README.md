@@ -160,7 +160,8 @@ seconds.
 
 `type` is `ground`, `maritime` or `air`. The orbits topic takes OMM as JSON, or
 TLE text. A task is one version of a plan; send it again with a later `updated`
-when it changes, or with `"status":"cancelled"`:
+when it changes, or with `"status":"cancelled"`. A service that always returns
+everything works too, as does one that never sends `updated`:
 
 ```json
 {"id":"T-12","name":"Hamburg area","polygon":[[9,53],[11,53],[11,54]],"start":"2026-01-02T03:00:00Z","end":"2026-01-02T04:00:00Z","satellite":"SIM-001","priority":2,"status":"planned","version":1,"updated":"2026-01-01T03:00:00Z"}

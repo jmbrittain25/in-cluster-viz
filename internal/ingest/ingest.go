@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"reflect"
 	"sync"
 	"time"
 
@@ -255,26 +256,68 @@ func tasks(ctx context.Context, url string, save func([]wire.Task) error) {
 	if url == "" {
 		return
 	}
-	var since time.Time
+	seen := plan{}
 	for ctx.Err() == nil {
 		wait := 15 * time.Second
-		ts, err := sim.FetchTasks(ctx, url, since)
-		if err == nil && len(ts) > 0 {
-			err = save(ts)
+		ts, err := sim.FetchTasks(ctx, url, seen.since)
+		if err == nil {
+			changed := seen.changed(ts, time.Now())
+			if len(changed) > 0 {
+				err = save(changed)
+			}
+			if err == nil {
+				seen.keep(ts, time.Now())
+			}
 		}
 		if err != nil {
 			slog.Warn("tasking service", "err", err)
 			wait = 5 * time.Second
-		} else {
-			for _, t := range ts {
-				if t.Updated.After(since) {
-					since = t.Updated
-				}
-			}
 		}
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
+		}
+	}
+}
+
+// ahead is how far the tasking service's clock may run ahead of ours.
+const ahead = 5 * time.Minute
+
+// plan remembers what the tasking service said, so that one that always sends
+// everything, or does not say when a task changed, works as well.
+type plan struct {
+	since time.Time
+	tasks map[string]wire.Task
+}
+
+// changed returns the tasks that are new or different, leaving out those with
+// mistakes. One bad task must not hold up the others.
+func (p *plan) changed(ts []wire.Task, now time.Time) (out []wire.Task) {
+	for _, t := range ts {
+		if old, ok := p.tasks[t.ID]; ok && reflect.DeepEqual(old, t) {
+			continue
+		}
+		if t.Updated.IsZero() || t.Updated.After(now.Add(ahead)) {
+			t.Updated = now
+		}
+		if err := t.Check(); err != nil {
+			slog.Warn("left out a task", "id", t.ID, "why", err)
+			continue
+		}
+		out = append(out, t)
+	}
+	return
+}
+
+func (p *plan) keep(ts []wire.Task, now time.Time) {
+	if len(p.tasks) > 100_000 || p.tasks == nil {
+		p.tasks = map[string]wire.Task{}
+	}
+	for _, t := range ts {
+		p.tasks[t.ID] = t
+		// A time far ahead is a mistake that would hide every later change.
+		if t.Updated.After(p.since) && !t.Updated.After(now.Add(ahead)) {
+			p.since = t.Updated
 		}
 	}
 }
