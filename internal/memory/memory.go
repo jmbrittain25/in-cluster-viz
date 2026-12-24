@@ -34,7 +34,7 @@ func parse(s string) int64 {
 // if it is set.
 func Respect() {
 	if n := Limit(); n > 0 && debug.SetMemoryLimit(-1) == math.MaxInt64 {
-		debug.SetMemoryLimit(n / 10 * 9)
+		debug.SetMemoryLimit(n / 100 * 85)
 	}
 }
 

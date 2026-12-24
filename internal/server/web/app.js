@@ -46,7 +46,8 @@ for (const [name, z] of [['meas', 420], ['over', 440], ['frame', 460]]) {
 }
 const sharp = () => devicePixelRatio >= 1.5 ? 2 : 1; // pixels the server draws for each of ours
 const tileOpts = { tileSize: 512, zoomOffset: -1, minZoom: 2, maxZoom: 14 };
-L.tileLayer('tiles/base/{z}/{x}/{y}.png?sharp=' + sharp(), { ...tileOpts, keepBuffer: 4 }).addTo(map);
+L.tileLayer('tiles/base/{z}/{x}/{y}.png?sharp=' + sharp(), { ...tileOpts, keepBuffer: 4 })
+  .on('tileerror', e => setTimeout(() => { if (e.tile.isConnected) e.tile.src = e.tile.src; }, 3000)).addTo(map);
 
 const query = (extra = {}) => {
   const q = new URLSearchParams({ t: S.t, back: S.back, ahead: S.ahead, conf: S.conf, layers: [...S.layers].join(), ...extra });
@@ -74,12 +75,15 @@ async function api(path, opts) {
   return r;
 }
 
-let failing = 0;
+// trouble tells what went wrong and, once time stands still, tries again: soon at
+// first, then less often.
+let failing = 0, again;
 function trouble(err) {
   if (err.name === 'AbortError') return;
   console.error(err);
   toast(err.message === 'Failed to fetch' ? 'Cannot reach the server. Retrying.' : err.message);
-  failing++;
+  if (again || S.live) return; // live views ask again anyway
+  again = setTimeout(() => { again = 0; busy() || settle(); }, Math.min(30e3, 1000 * 2 ** ++failing));
 }
 let toastTimer;
 function toast(text) {
@@ -108,8 +112,9 @@ function refreshTiles() {
   if (S.kinds.size < 3) q.set('kinds', [...S.kinds].join());
   if (S.sensor) q.set('sensor', S.sensor);
   const url = `tiles/meas/${S.ds}/{z}/{x}/{y}.png?${q}`;
-  if (tiles && tiles._url === url) return Promise.resolve();
+  if (tiles && tiles._url === url && !tiles.holes) return Promise.resolve();
   const next = pendingTiles = L.tileLayer(url, { ...tileOpts, pane: 'meas', opacity: 0, updateWhenZooming: false });
+  next.on('tileerror', () => { next.holes = true; trouble(new Error('Failed to fetch')); });
   return new Promise(done => {
     next.on('load', () => {
       if (next !== pendingTiles) return done();
@@ -201,14 +206,21 @@ async function play() {
     if (S.speed >= 60) q.set('fast', 1);
     queue.push({ t, zoom: map.getZoom(), p: picture('frame', area(0), q).then(l => (cost = cost * .7 + (performance.now() - began) * .3, l)).catch(e => e) });
   };
-  let cost = 200;
+  let cost = 200, lost = 0;
   const token = play.token = {};
   while (S.playing && play.token === token) {
     while (queue.length < 3 && ask < slider.hi) push();
     if (!queue.length) { togglePlay(false); break; }
     const f = queue.shift(), layer = await f.p;
     if (!S.playing || play.token !== token) break;
-    if (layer instanceof Error) { trouble(layer); togglePlay(false); break; }
+    if (layer instanceof Error) { // wait a little for the server, then go on from here
+      lost ||= performance.now();
+      if (performance.now() - lost > 15e3) { trouble(layer); togglePlay(false); break; }
+      queue.length = 0; ask = S.t;
+      await new Promise(r => setTimeout(r, 700));
+      continue;
+    }
+    lost = 0;
     await new Promise(r => setTimeout(r, Math.max(0, due - performance.now())));
     if (!S.playing || play.token !== token) break;
     interval = Math.max(100, Math.min(1000, cost / 2.5));
