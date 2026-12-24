@@ -190,9 +190,9 @@ func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time, o
 	})
 }
 
-// own gives tracks their own copy of the projections still ahead, or at
-// least the last one, and returns its size. A slice of the reports they came from would keep all of
-// those in memory, many times what the cache counts.
+// own gives tracks their own copy of the projections still ahead, or at least of
+// the last one, and returns its size. A slice of the reports they came from
+// would keep all of those in memory, many times what the cache counts.
 func own(ts []store.Track, at time.Time) int {
 	n := 0
 	for i := range ts {
