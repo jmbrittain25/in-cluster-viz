@@ -31,6 +31,7 @@ type Canvas struct {
 	touched []int32
 	vec     *vector.Rasterizer
 	mask    *image.Alpha
+	shade   []uint8 // fills waiting for Tint
 }
 
 func New(w, h int) *Canvas {
@@ -247,6 +248,35 @@ func clip(a, b Point, x0, y0, x1, y1 float64) (Point, Point, bool) {
 
 // Polygon fills rings together; holes must wind the other way.
 func (c *Canvas) Polygon(rings [][]Point, col RGB, alpha float64) {
+	c.polygon(rings, func(i int, v uint32) { c.blend(i, col, v*uint32(alpha*256+0.5)>>8) })
+}
+
+// Shade fills rings into a layer that Tint puts on the canvas. However many
+// overlap, together they never get stronger than Tint's limit, where part is
+// the share of it that one fill has.
+func (c *Canvas) Shade(rings [][]Point, part float64) {
+	if c.shade == nil {
+		c.shade = make([]uint8, c.PW*c.PH)
+	}
+	al := uint32(part*256 + 0.5)
+	c.polygon(rings, func(i int, v uint32) {
+		s := uint32(c.shade[i])
+		c.shade[i] = uint8(s + ((255-s)*(v*al>>8)+127)/255)
+	})
+}
+
+// Tint paints the shaded areas in one colour and starts a new layer.
+func (c *Canvas) Tint(col RGB, limit float64) {
+	al := uint32(limit*256 + 0.5)
+	for i, v := range c.shade {
+		if v != 0 {
+			c.blend(i, col, uint32(v)*al>>8)
+			c.shade[i] = 0
+		}
+	}
+}
+
+func (c *Canvas) polygon(rings [][]Point, put func(i int, v uint32)) {
 	if c.k != 1 {
 		out := make([][]Point, len(rings))
 		for i, r := range rings {
@@ -291,13 +321,12 @@ func (c *Canvas) Polygon(rings [][]Point, col RGB, alpha float64) {
 	m := &image.Alpha{Pix: c.mask.Pix[:w*h], Stride: w, Rect: image.Rect(0, 0, w, h)}
 	clear(m.Pix)
 	c.vec.Draw(m, m.Rect, image.Opaque, image.Point{})
-	al := uint32(alpha*256 + 0.5)
 	for j := 0; j < h; j++ {
 		row := m.Pix[j*w : j*w+w]
 		base := (j+int(y0))*c.PW + int(x0)
 		for i, v := range row {
 			if v != 0 {
-				c.blend(base+i, col, uint32(v)*al>>8)
+				put(base+i, uint32(v))
 			}
 		}
 	}

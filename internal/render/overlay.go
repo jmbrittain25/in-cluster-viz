@@ -2,6 +2,7 @@ package render
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
@@ -73,6 +74,8 @@ type frame struct {
 	world float64
 	zoom  float64
 	near  geo.Box // the view and a little around it
+
+	labels []label // to write at the end
 }
 
 // around is the view with room for the width of a line or a small mark.
@@ -172,9 +175,9 @@ func (f *frame) ellipse(lon, lat float64, ee, en, nn, scale float64, s raster.St
 	f.line(pts, s)
 }
 
-// area fills and outlines a ground polygon. A ring that winds round a pole is
-// closed along the edge of the map.
-func (f *frame) area(ring [][2]float64, fill raster.RGB, fillAlpha float64, s raster.Stroke) (centre raster.Point, w float64) {
+// area shades and outlines a ground polygon, each unless its strength is zero.
+// A ring that winds round a pole is closed along the edge of the map.
+func (f *frame) area(ring [][2]float64, shade float64, s raster.Stroke) (centre raster.Point, w float64) {
 	n := len(ring)
 	pts := f.path(n+1, func(i int) (float64, float64) { return ring[i%n][0], ring[i%n][1] })
 	poly := pts
@@ -195,10 +198,12 @@ func (f *frame) area(ring [][2]float64, fill raster.RGB, fillAlpha float64, s ra
 			}
 		}
 		poly = append(row, raster.Point{X: row[len(row)-1].X, Y: edge}, raster.Point{X: row[0].X, Y: edge})
-		if fillAlpha > 0 {
-			f.c.Polygon([][]raster.Point{poly}, fill, fillAlpha)
+		if shade > 0 {
+			f.c.Shade([][]raster.Point{poly}, shade)
 		}
-		f.line(pts, s)
+		if s.Alpha > 0 {
+			f.line(pts, s)
+		}
 		return raster.Point{}, 0
 	}
 	x0, x1, y0, y1 := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
@@ -207,10 +212,12 @@ func (f *frame) area(ring [][2]float64, fill raster.RGB, fillAlpha float64, s ra
 		y0, y1 = math.Min(y0, p.Y), math.Max(y1, p.Y)
 	}
 	f.copies(poly, func(p []raster.Point) {
-		if fillAlpha > 0 {
-			f.c.Polygon([][]raster.Point{p}, fill, fillAlpha)
+		if shade > 0 {
+			f.c.Shade([][]raster.Point{p}, shade)
 		}
-		f.c.Line(p, s)
+		if s.Alpha > 0 {
+			f.c.Line(p, s)
+		}
 	})
 	return raster.Point{X: (x0 + x1) / 2, Y: (y0 + y1) / 2}, x1 - x0
 }
@@ -243,42 +250,116 @@ func Overlay(c *raster.Canvas, v store.View, s *Scene) {
 	if s.Icons {
 		f.satelliteIcons(s)
 	}
+	f.write()
 }
 
+// The strongest that overlapping areas get, so that the map shows through.
+const (
+	taskLimit      = 0.32
+	footprintLimit = 0.16
+)
+
 func (f *frame) tasks(s *Scene) {
-	type label struct {
-		x, y float64
-		text string
+	inView := 0
+	for _, t := range s.Tasks {
+		if len(t.Polygon) < 3 {
+			continue
+		}
+		switch t.Phase {
+		case Past:
+			f.area(t.Polygon, 0.05/taskLimit, raster.Stroke{})
+		case Active:
+			f.area(t.Polygon, 0.16/taskLimit, raster.Stroke{})
+		}
+		box := geo.NoBox()
+		for _, p := range t.Polygon {
+			box.Add(p[0], p[1])
+		}
+		if f.near.MayShow(box) {
+			inView++
+		}
 	}
-	var labels []label
+	f.c.Tint(TaskColor, taskLimit)
+	// Outlines get lighter as they get crowded: from 100 tasks to 500.
+	crowd := max(0, min(1, float64(inView-100)/400))
 	for _, t := range s.Tasks {
 		if len(t.Polygon) < 3 {
 			continue
 		}
 		sel := s.SelKind == "task" && s.SelID == t.ID
-		st := raster.Stroke{Width: 1.3, Color: TaskColor, Alpha: 0.9}
-		fill := 0.16
+		st := raster.Stroke{Width: 1.3 - 0.3*crowd, Color: TaskColor, Alpha: 0.9 - 0.35*crowd}
+		rank := byActive
 		switch t.Phase {
 		case Past:
-			fill, st.Alpha, st.Width = 0.05, 0.3, 1
+			st.Alpha, st.Width = 0.3, 1
 		case Upcoming:
-			fill, st.Alpha, st.Dash = 0, 0.7, []float64{5, 4}
+			st.Alpha, st.Dash = 0.7-0.25*crowd, []float64{5, 4}
+			rank = byUpcoming
 		}
 		if sel {
-			st.Color, st.Alpha, st.Width = Selected, 1, 2
+			st.Color, st.Alpha, st.Width, rank = Selected, 1, 2, bySelected
 		}
-		p, w := f.area(t.Polygon, TaskColor, fill, st)
+		p, w := f.area(t.Polygon, 0, st)
 		if (s.Labels && t.Phase != Past && w > 8*float64(len(t.Name))) || sel {
-			labels = append(labels, label{p.X, p.Y, t.Name})
-		}
-	}
-	for _, l := range labels {
-		for x := l.x - f.world; x < float64(f.c.W)+100; x += f.world {
-			if x > -100 && l.y > -10 && l.y < float64(f.c.H)+10 {
-				f.c.Text(l.text, x, l.y+4, 12, TaskColor, Halo, 0.95, true)
+			for x := p.X - f.world; x < float64(f.c.W)+100; x += f.world {
+				f.label(label{text: t.Name, x: x, y: p.Y + 4, size: 12, col: TaskColor, centre: true, rank: rank})
 			}
 		}
 	}
+}
+
+// label is a name to write where there is room. Lower ranks go first.
+type label struct {
+	text   string
+	x, y   float64
+	size   float64
+	col    raster.RGB
+	centre bool
+	rank   int
+}
+
+const (
+	bySelected = iota
+	byTrack
+	bySatellite
+	byActive
+	byUpcoming
+)
+
+func first(selected bool, otherwise int) int {
+	if selected {
+		return bySelected
+	}
+	return otherwise
+}
+
+func (f *frame) label(l label) {
+	if l.x > -100 && l.x < float64(f.c.W)+100 && l.y > -10 && l.y < float64(f.c.H)+10 {
+		f.labels = append(f.labels, l)
+	}
+}
+
+// write draws the labels over everything else and leaves out those that would
+// cover one already written. It returns how many it wrote.
+func (f *frame) write() int {
+	slices.SortStableFunc(f.labels, func(a, b label) int { return a.rank - b.rank })
+	type rect struct{ x0, y0, x1, y1 float64 }
+	var taken []rect
+	for _, l := range f.labels {
+		w := raster.Measure(l.text, l.size)
+		r := rect{l.x - 2, l.y - l.size, l.x + w + 2, l.y + 3}
+		if l.centre {
+			r.x0, r.x1 = r.x0-w/2, r.x1-w/2
+		}
+		if l.rank != bySelected && slices.ContainsFunc(taken, func(o rect) bool {
+			return r.x0 < o.x1 && o.x0 < r.x1 && r.y0 < o.y1 && o.y0 < r.y1
+		}) {
+			continue
+		}
+		taken = append(taken, r)
+		f.c.Text(l.text, l.x, l.y, l.size, l.col, Halo, 0.95, l.centre)
+	}
+	return len(taken)
 }
 
 func (f *frame) groundTrack(e *orbit.Elements, from, to time.Time) []raster.Point {
@@ -307,6 +388,7 @@ func (f *frame) groundTrack(e *orbit.Elements, from, to time.Time) []raster.Poin
 }
 
 func (f *frame) satellites(s *Scene) {
+	defer f.c.Tint(Satellite, footprintLimit)
 	for _, h := range s.Satellites {
 		e := h.KnownAt(s.At)
 		if e == nil {
@@ -345,12 +427,12 @@ func (f *frame) satellites(s *Scene) {
 			if sel {
 				st.Color, st.Alpha, st.Width, fill = Selected, 0.95, 1.6, 0.12
 			}
-			f.area(ring[:72], Satellite, fill, st)
+			f.area(ring[:72], fill/footprintLimit, st)
 			if ahead := min(s.Ahead, e.Period()); sel && ahead > 0 {
 				for i := 1; i <= 4; i++ { // where the sensor will be looking
 					t := s.At.Add(ahead * time.Duration(i) / 4)
 					if lo, la, al, err := e.Geodetic(t); err == nil {
-						f.area(orbit.Circle(lo, la, geo.FootprintAngle(al, h.HalfFOV), 72)[:72], Satellite, 0,
+						f.area(orbit.Circle(lo, la, geo.FootprintAngle(al, h.HalfFOV), 72)[:72], 0,
 							raster.Stroke{Width: 1, Color: Satellite, Alpha: 0.6, Dash: []float64{4, 5}})
 					}
 				}
@@ -384,7 +466,7 @@ func (f *frame) satelliteIcons(s *Scene) {
 				f.c.Polygon(box(x+b[0], y+b[1], x+b[2], y+b[3]), col, 1)
 			}
 			if (s.Labels && f.zoom >= 3.5) || sel {
-				f.c.Text(h.Sat, x+9, y+4, 11, col, Halo, 0.9, false)
+				f.label(label{text: h.Sat, x: x + 9, y: y + 4, size: 11, col: col, rank: first(sel, bySatellite)})
 			}
 		})
 	}
@@ -485,7 +567,7 @@ func (f *frame) tracks(s *Scene) {
 			}
 			icon(f.c, x, y, z, t.Kind, math.Atan2(float64(t.VE), float64(t.VN)), col)
 			if (labelled > 0 && labelled <= 60 && x > 0 && x < W && y > 0 && y < H) || sel {
-				f.c.Text(t.ID, x+z+5, y+4, 11, Ink, Halo, 0.95, false)
+				f.label(label{text: t.ID, x: x + z + 5, y: y + 4, size: 11, col: Ink, rank: first(sel, byTrack)})
 			}
 		})
 	}
@@ -608,7 +690,7 @@ func (f *frame) truth(s *Scene) {
 			st := raster.Stroke{Width: 1.4, Color: Truth, Alpha: 1}
 			if sel {
 				st.Color = Selected
-				f.c.Text(o.ID, x+9, y+4, 11, Ink, Halo, 0.95, false)
+				f.label(label{text: o.ID, x: x + 9, y: y + 4, size: 11, col: Ink, rank: bySelected})
 			}
 			f.c.Line([]raster.Point{{X: x - r, Y: y - r}, {X: x + r, Y: y + r}}, st)
 			f.c.Line([]raster.Point{{X: x - r, Y: y + r}, {X: x + r, Y: y - r}}, st)

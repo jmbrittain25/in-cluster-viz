@@ -97,7 +97,8 @@ func TestFootprintOverPole(t *testing.T) {
 	c := raster.New(1024, 1024)
 	f := &frame{c: c, v: at3(store.View{W: 1024, H: 1024}), world: 1024}
 	ring := orbit.Circle(30, 86, 0.2, 72)[:72]
-	f.area(ring, Satellite, 1, raster.Stroke{Width: 1, Color: Satellite, Alpha: 1})
+	f.area(ring, 1, raster.Stroke{Width: 1, Color: Satellite, Alpha: 1})
+	f.c.Tint(Satellite, 1)
 	for x := 5; x < 1024; x += 50 {
 		if px(c, x, 2) == empty {
 			t.Errorf("not filled at the top, x=%d", x)
