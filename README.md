@@ -22,7 +22,8 @@ ground, maritime and air objects, 200 satellites and about 5,000 measurements a
 second. Tracks follow within seconds, as soon as an object has been seen often enough.
 
 Live data and its archive take about 3 GB of disk an hour, and Kafka up to 3 GB
-more. Live data older than three days is dropped, a whole day at a time. The archive
+more. Live data older than three days is dropped, a whole day at a time. Loading a
+recording stops while 3 GB are still free, so that live data goes on. The archive
 only grows, so stop the demo when you are done with it.
 
 To make a recording to look at offline, with its hidden truth:

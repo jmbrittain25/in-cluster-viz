@@ -624,7 +624,12 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 		before = 0
 	}
 	var done atomic.Int64
-	g, gctx := errgroup.WithContext(ctx)
+	if err = s.room(ctx); err != nil {
+		return err
+	}
+	loading, halt := context.WithCancelCause(ctx)
+	defer halt(nil)
+	g, gctx := errgroup.WithContext(loading)
 	g.SetLimit(3)
 	stop := make(chan struct{})
 	ticked := make(chan struct{})
@@ -635,6 +640,10 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 			case <-stop:
 				return
 			case <-time.After(3 * time.Second):
+			}
+			if err := s.room(ctx); errors.Is(err, errFull) {
+				halt(err)
+				return
 			}
 			d.Message = fmt.Sprintf("Loaded %d%% of %s", 100*done.Load()/max(total, 1), size(total))
 			if s.Extent(ctx, &d) == nil {
@@ -669,6 +678,16 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 	err = g.Wait()
 	close(stop)
 	<-ticked
+	if cause := context.Cause(loading); errors.Is(cause, errFull) {
+		err = cause
+	}
+	if errors.Is(err, errFull) {
+		// Live data needs the room more than half a recording does.
+		if e := s.Clear(context.WithoutCancel(ctx), name); e != nil {
+			slog.Error("clearing a dataset", "dataset", name, "err", e)
+		}
+		d.Measurements, d.Tracks, d.Truth = 0, 0, 0
+	}
 	if err != nil {
 		return err
 	}
@@ -683,6 +702,23 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 	}
 	save()
 	slog.Info("dataset loaded", "name", name, "files", count, "measurements", d.Measurements, "took", time.Since(begun).Round(100*time.Millisecond))
+	return nil
+}
+
+// spare is how much disk loading a recording leaves for live data.
+const spare = 3 << 30
+
+var errFull = errors.New("the database has too little disk space left for this recording; remove others, or give it more disk")
+
+// room returns errFull if the database is about to run out of disk.
+func (s *Store) room(ctx context.Context) error {
+	var free uint64
+	if err := s.Conn.QueryRow(ctx, "SELECT min(unreserved_space) FROM system.disks").Scan(&free); err != nil {
+		return err
+	}
+	if free < spare {
+		return errFull
+	}
 	return nil
 }
 
@@ -830,6 +866,8 @@ func plain(err error) error {
 		return err
 	}
 	switch e.Code {
+	case 243: // NOT_ENOUGH_SPACE
+		return errFull
 	case 252: // TOO_MANY_PARTS
 		return errors.New("its times are spread over more than 100 days; check time in mapping.yaml")
 	case 636, 117: // CANNOT_EXTRACT_TABLE_STRUCTURE, INCORRECT_DATA
