@@ -19,8 +19,7 @@ docker compose up -d --build
 
 Open http://localhost:8080. Live simulated data appears within a minute: 10,000
 ground, maritime and air objects, 200 satellites and about 5,000 measurements a
-second. Tracks follow about two minutes later, once objects have been seen often
-enough.
+second. Tracks follow within seconds, as soon as an object has been seen often enough.
 
 Live data and its archive take about 3 GB of disk an hour, and Kafka up to 3 GB
 more. Live data older than three days is dropped, a whole day at a time. The archive
@@ -118,7 +117,10 @@ little was in memory.
 | Network while playing | up to 21 Mbit/s; on a 3 Mbit/s link it plays at the same speed with fewer pictures |
 | 24 people exploring without pause | a new view in 1 s, 95% within 2.2 s |
 | Live data on the map | 2 to 4 s after it was measured |
-| 100,000 measurements a second for 50 s, with 6 people exploring | all stored, at most 2 s behind; a new view in 0.6 s, 95% within 1.7 s |
+| 100,000 tracks at once, ten times the simulation | 1.3 s for the whole world, 0.4 s for a region |
+| Tracks that each report every 10 seconds | 0.45 s for the whole world |
+| Loading a recording | 17.5 million measurements in 20 s; 5,000 small files in 30 s |
+| 100,000 measurements a second for a minute, with 6 people exploring | all stored, at most 3 s behind; a new view in 0.3 to 0.6 s, 95% within 1.7 s |
 
 ¹ Measured later, on 1.57 billion measurements over 3 days made by repeating six hours
 of live data, without tracks.
