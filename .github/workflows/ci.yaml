@@ -53,9 +53,10 @@ jobs:
       - run: npm install --no-save playwright-core@1
       - name: Try the page
         run: |
-          (while true; do kubectl -n viz port-forward svc/viz 8080:80 > /dev/null 2>&1; sleep 1; done) &
+          kubectl -n viz port-forward svc/viz 8080:80 > /dev/null & tunnel=$!
           sleep 3
           node e2e/page.cjs
+          kill $tunnel
       - name: Kill pods while live data runs, and look again
         run: |
           for app in ingest clickhouse kafka viz; do
@@ -66,6 +67,8 @@ jobs:
             kubectl -n viz rollout status $what --timeout 5m
           done
           sleep 40
+          kubectl -n viz port-forward svc/viz 8080:80 > /dev/null &
+          sleep 3
           node e2e/page.cjs live
           count="SELECT count(), count() - uniqExact(t, sensor, lon, lat, alt), dateDiff('second', max(t), now())"
           kubectl -n viz exec clickhouse-0 -- clickhouse-client -u viz --password viz -d viz -q "$count FROM measurements WHERE dataset = 'live'" | tee counts
