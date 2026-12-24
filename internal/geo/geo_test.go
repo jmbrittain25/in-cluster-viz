@@ -42,6 +42,7 @@ func TestEllipse(t *testing.T) {
 	near(t, "minor", mi, 1, 1e-12)
 	near(t, "angle", an, th, 1e-12)
 	near(t, "95%", Scale2D(0.95), 2.4477, 1e-4)
+	near(t, "95% of a line", Scale1D(0.95), 1.95996, 1e-4)
 }
 
 func TestFootprint(t *testing.T) {

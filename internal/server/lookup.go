@@ -143,7 +143,7 @@ type fact struct {
 func measurementFacts(m *store.Measurement, conf float64) []fact {
 	return []fact{
 		{"Measured", stamp(m.T)}, {"Received", stamp(m.Received)}, {"Position", position(float64(m.Lon), float64(m.Lat))},
-		{"Altitude", metres(float64(m.Alt))}, {"Uncertainty", ellipse(m.EE, m.EN, m.NN, conf)}, {"Value", strconv.FormatFloat(float64(m.Value), 'f', 1, 32)},
+		{"Altitude", height(m.Alt, m.UU, conf)}, {"Uncertainty", ellipse(m.EE, m.EN, m.NN, conf)}, {"Value", strconv.FormatFloat(float64(m.Value), 'f', 1, 32)},
 		{"Sensor", m.Sensor},
 	}
 }
@@ -165,6 +165,15 @@ func metres(v float64) string {
 		return strconv.FormatFloat(v/1000, 'f', 1, 64) + " km"
 	}
 	return strconv.FormatFloat(v, 'f', 0, 64) + " m"
+}
+
+// height gives an altitude with the vertical part of its covariance.
+func height(alt, uu float32, conf float64) string {
+	s := metres(float64(alt))
+	if uu > 0 {
+		s += " ± " + metres(math.Sqrt(float64(uu))*geo.Scale1D(conf))
+	}
+	return s
 }
 
 func ellipse(ee, en, nn float32, conf float64) string {
@@ -218,7 +227,7 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 			hdg := math.Mod(math.Atan2(float64(t.VE), float64(t.VN))/geo.Deg+360, 360)
 			va, _, _ := geo.Ellipse(float64(t.VEE), float64(t.VEN), float64(t.VNN))
 			out.Note, out.Lon, out.Lat = t.Kind.String()+" track", &t.Lon, &t.Lat
-			out.Facts = []fact{{"Position", position(t.Lon, t.Lat)}, {"Altitude", metres(float64(t.Alt))},
+			out.Facts = []fact{{"Position", position(t.Lon, t.Lat)}, {"Altitude", height(t.Alt, t.UU, q.conf)},
 				{"Speed", strconv.FormatFloat(speed, 'f', 1, 64) + " m/s ± " + strconv.FormatFloat(va*geo.Scale2D(q.conf), 'f', 1, 64)},
 				{"Heading", strconv.FormatFloat(hdg, 'f', 0, 64) + "°"},
 				{"Uncertainty", ellipse(t.EE, t.EN, t.NN, q.conf)},

@@ -102,6 +102,9 @@ func Ellipse(ee, en, nn float64) (major, minor, angle float64) {
 // Scale2D is how many sigmas hold probability p in two dimensions.
 func Scale2D(p float64) float64 { return math.Sqrt(-2 * math.Log(1-p)) }
 
+// Scale1D is how many sigmas either side hold probability p in one dimension.
+func Scale1D(p float64) float64 { return math.Sqrt2 * math.Erfinv(p) }
+
 // Step moves a geodetic point by a local displacement in metres. It is meant
 // for short steps; use GreatCircle for long ones.
 func Step(lon, lat, east, north float64) (float64, float64) {

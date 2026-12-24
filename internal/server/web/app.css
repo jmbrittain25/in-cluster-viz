@@ -63,8 +63,8 @@ kbd { padding: 1px 6px; font: inherit; font-size: 12px; background: var(--raised
 #layers-toggle[aria-expanded=false]::after { content: "+"; }
 #layers section { padding: 8px 12px; border-top: 1px solid var(--line); }
 /* A shade at the lower edge while there is more to scroll to. */
-#layers::after { content: ""; display: block; position: sticky; bottom: 0; height: 22px; margin-top: -22px; pointer-events: none; background: linear-gradient(transparent, var(--bg)); animation: at-end linear both; animation-timeline: scroll(nearest block); }
-@keyframes at-end { 0%, 90% { opacity: 1; } 100% { opacity: 0; } }
+#layers::after { content: ""; opacity: 0; display: block; position: sticky; bottom: 0; height: 22px; margin-top: -22px; pointer-events: none; background: linear-gradient(transparent, var(--bg)); animation: at-end linear both; animation-timeline: scroll(nearest block); }
+@keyframes at-end { from, 85% { opacity: 1; } to { opacity: 0; } }
 @supports not (animation-timeline: scroll()) { #layers::after { display: none; } #layers { scrollbar-width: thin; } }
 @media (max-height: 900px) { #layers section { padding: 5px 12px; } }
 .row { display: flex; align-items: center; gap: 8px; min-height: 24px; cursor: pointer; }
