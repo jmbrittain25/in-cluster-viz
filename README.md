@@ -71,25 +71,27 @@ the data too.
 | `sim …` | The stand-ins: `world`, `tasker`, `tracker`, `scenario`, and `load` for load tests. |
 
 Measurements are stored in ten-minute, then map-square order, with running
-totals by minute and hour. A picture of a million points reads totals for the
+totals by minute, hour and six hours. A picture of a million points reads totals for the
 middle of the time span and single measurements only at its ends, so the result is
 exact, not a sample.
 
 ## How fast it is
 
-Measured on one 4-core, 16 GB machine that also ran the browser, Kafka and
-ClickHouse, with a 3-day recording of 641 million measurements and 22 million
-track reports (40 GB in ClickHouse):
+Measured on one 4-core, 16 GB machine that also ran the browser, S3 and
+ClickHouse, with 3 days of data at 5,000 measurements a second: 1.28 billion
+measurements and 22 million track reports, 48 GB in ClickHouse. Half of those
+measurements were made by simulating every look, and half by copying each one with
+a small shift in place and time. The moments looked at were picked at random, so
+little was in memory.
 
 | | |
 |---|---|
-| First view of the page | 0.7 to 0.9 s |
-| New tile, 10 to 60 minutes of look-back | 45 to 310 ms |
-| New view, 3 days of look-back | 1.3 to 2 s |
-| Dragging the time slider | 5 to 7 pictures a second; about 3 with 3 days of look-back |
-| Full detail after letting go | 0.3 to 0.5 s; 2 s with 3 days of look-back |
+| Opening the page, 10 to 60 minutes of look-back | 0.7 to 0.8 s, at worst 1.2 s |
+| Opening the page, 1 to 3 days of look-back | 1 to 1.4 s, at worst 3.2 s |
+| Dragging the time slider | 9 pictures a second; 2.5 with 3 days of look-back |
+| Full detail after letting go | 0.4 s; 1.8 s with 3 days of look-back |
 | Details after a click | under 50 ms |
-| 24 people exploring without pause | a new view in 1.1 s, 95% within 2.1 s |
+| 24 people exploring without pause | a new view in 1 s, 95% within 2.2 s |
 | Live data on the map | 2 to 4 s after it was measured |
 | 100,000 measurements a second for 50 s | all stored, at most 2 s behind |
 
