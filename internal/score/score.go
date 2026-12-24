@@ -32,6 +32,8 @@ var Leads = []int{0, 5, 15, 30, 60}
 // The steps are uneven, in whole minutes, as truth usually is. With even steps
 // every check could fall right on a report of a tracker that reports at round
 // times, and miss how far its tracks drift from the truth until the next one.
+// The steps are odd, so that checks on a tracker that reports every two minutes
+// find a fresh and an old report in turn, which the page's charts even out.
 func moments(from, to time.Time) []time.Time {
 	long := to.Sub(from)
 	steps := []time.Duration{9, 11, 9}
@@ -39,9 +41,9 @@ func moments(from, to time.Time) []time.Time {
 	case long <= 40*time.Minute:
 		steps = []time.Duration{1}
 	case long <= 80*time.Minute:
-		steps = []time.Duration{2, 3, 2}
+		steps = []time.Duration{3, 1, 3}
 	case long <= 200*time.Minute:
-		steps = []time.Duration{4, 5, 4}
+		steps = []time.Duration{5, 3, 5}
 	}
 	at := from.Add(min(10*time.Minute, long/5))
 	if t := at.Truncate(time.Minute); t.Before(at) {
