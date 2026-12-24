@@ -710,17 +710,50 @@ func kindWanted(ks []wire.Kind, k wire.Kind) bool {
 	return len(ks) == 0
 }
 
-// taskInView reports whether a task shows: a corner lies in the view, or the
-// middle of the view lies in the task.
+// taskInView reports whether a task shows: some of its outline crosses the
+// view, or the view lies inside it. Longitudes in poly run on past 180 degrees
+// instead of jumping, as store.Tasks returns them.
 func taskInView(v store.View, poly [][2]float64) bool {
-	for _, p := range poly {
-		if inView(v, p[0], p[1]) {
+	if len(poly) == 0 {
+		return false
+	}
+	world, w, h := float64(v.World()), float64(v.W), float64(v.H)
+	pts := make([][2]float64, len(poly))
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for i, p := range poly {
+		pts[i] = [2]float64{geo.MercX(p[0])*world - float64(v.X0), geo.MercY(p[1])*world - float64(v.Y0)}
+		lo, hi = min(lo, pts[i][0]), max(hi, pts[i][0])
+	}
+	// The map repeats sideways, so try each copy that can reach the view.
+	for k := math.Ceil(-hi / world); lo+k*world < w; k++ {
+		x := k * world
+		for i, b := range pts {
+			a := pts[(i+len(pts)-1)%len(pts)]
+			if crosses(a[0]+x, a[1], b[0]+x, b[1], w, h) {
+				return true
+			}
+		}
+		if inRing(pts, w/2-x, h/2) {
 			return true
 		}
 	}
-	world := float64(v.World())
-	lon := geo.WrapLon(geo.MercLon((float64(v.X0) + float64(v.W)/2) / world))
-	return inside(poly, lon, geo.MercLat((float64(v.Y0)+float64(v.H)/2)/world))
+	return false
+}
+
+// crosses reports whether a line touches the box from 0, 0 to w, h.
+func crosses(x0, y0, x1, y1, w, h float64) bool {
+	from, to := 0.0, 1.0
+	for _, e := range [4][2]float64{{x0 - x1, x0}, {x1 - x0, w - x0}, {y0 - y1, y0}, {y1 - y0, h - y0}} {
+		switch d, room := e[0], e[1]; {
+		case d == 0 && room < 0:
+			return false
+		case d < 0:
+			from = max(from, room/d)
+		case d > 0:
+			to = min(to, room/d)
+		}
+	}
+	return from <= to
 }
 
 func inView(v store.View, lon, lat float64) bool {

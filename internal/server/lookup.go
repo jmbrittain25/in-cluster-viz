@@ -117,21 +117,21 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 }
 
 func inside(poly [][2]float64, lon, lat float64) bool {
-	for _, x := range [3]float64{lon - 360, lon, lon + 360} {
-		in := false
-		j := len(poly) - 1
-		for i := range poly {
-			a, b := poly[i], poly[j]
-			if (a[1] > lat) != (b[1] > lat) && x < (b[0]-a[0])*(lat-a[1])/(b[1]-a[1])+a[0] {
-				in = !in
-			}
-			j = i
+	return inRing(poly, lon-360, lat) || inRing(poly, lon, lat) || inRing(poly, lon+360, lat)
+}
+
+// inRing reports whether x, y lies inside a closed outline.
+func inRing(ring [][2]float64, x, y float64) bool {
+	in := false
+	j := len(ring) - 1
+	for i := range ring {
+		a, b := ring[i], ring[j]
+		if (a[1] > y) != (b[1] > y) && x < (b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0] {
+			in = !in
 		}
-		if in {
-			return true
-		}
+		j = i
 	}
-	return false
+	return in
 }
 
 // fact is one line of the details panel.
