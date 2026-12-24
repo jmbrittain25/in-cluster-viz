@@ -79,7 +79,7 @@ export function showScores(box, rows, worst, show, others = [], compare, than) {
       el('b', { textContent: w.id }), el('span', { textContent: fmt(w.value) }), el('span', { textContent: (rows.length && hours > 24 ? w.t.slice(8, 10) + ' ' : '') + w.t.slice(11, 16) }))),
       ...of.length ? [] : [el('p', { textContent: 'None' })]);
   }));
-  box.replaceChildren(...against, tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: `The tracker is checked every ${gap === 1 ? 'minute' : gap + ' minutes'}. Pick a line to see that moment on the map, with the truth.` }), bad, el('h3', { textContent: 'How projections hold up' }), table, all);
+  box.replaceChildren(...against, tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: `The tracker is checked every ${gap === 1 ? 'minute' : gap + ' minutes'}. Pick a line to see that moment on the map, with the truth.` }), bad, el('h3', { textContent: 'How projections hold up' }), el('div', { className: 'wide' }, table), all);
 }
 
 function chart(title, note, series, fmt, opt = {}) {

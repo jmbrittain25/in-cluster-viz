@@ -125,6 +125,7 @@ dialog h3 { margin: 20px 0 8px; font-size: 14px; }
 #found { max-height: 220px; margin-bottom: 12px; overflow-y: auto; }
 #found .set { grid-template-columns: 1fr auto; }
 .set .do { grid-row: 1 / 3; grid-column: 3; display: flex; gap: 6px; }
+@media (max-width: 760px) { .set:not(#found *) .do { grid-row: auto; grid-column: 2; margin-top: 6px; } }
 #load-form { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
 #load-form label { display: grid; gap: 4px; flex: 1 1 200px; color: var(--soft); }
 #load-form input { height: 34px; padding: 0 10px; background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
@@ -170,3 +171,4 @@ details summary { cursor: pointer; color: var(--soft); margin: 14px 0 6px; }
   .search { flex: 1; } #search { width: 100%; } #dataset { width: 104px; }
 }
 @media (min-resolution: 2dppx) { .leaflet-meas-pane img { image-rendering: pixelated; } }
+.wide { overflow-x: auto; }
