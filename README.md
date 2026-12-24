@@ -95,7 +95,13 @@ little was in memory.
 | Live data on the map | 2 to 4 s after it was measured |
 | 100,000 measurements a second for 50 s, with 6 people exploring | all stored, at most 2 s behind; a new view in 0.6 s, 95% within 1.7 s |
 
-Repeat the last one with `docker compose run --rm load-test`.
+With the one-hour recording, 100 people who each change their view every 10 seconds
+get a new one in 0.1 s (95% within 0.7 s) on that machine, and 200 in 1 to 2 s
+(95% within 6 s). With 400, views take 10 s or more, but none fail and the picture
+service stays inside 2 GB. For more people, run more copies of `viz serve`: they
+share nothing but the database.
+
+Repeat the 100,000 a second with `docker compose run --rm load-test`.
 
 ## Connect your own systems
 

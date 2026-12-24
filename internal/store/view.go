@@ -11,6 +11,7 @@ import (
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
 
@@ -23,6 +24,21 @@ type View struct {
 }
 
 func (v View) World() int64 { return 1 << v.Level }
+
+// Box is the part of the Earth in view.
+func (v View) Box() geo.Box {
+	w := float64(v.World())
+	b := geo.Box{Lon0: geo.MercLon(float64(v.X0) / w), Lon1: geo.MercLon((float64(v.X0) + float64(v.W)) / w),
+		Lat0: geo.MercLat((float64(v.Y0) + float64(v.H)) / w), Lat1: geo.MercLat(float64(v.Y0) / w)}
+	// The map draws what lies beyond its top and bottom on those edges.
+	if b.Lat0 <= -geo.MaxMercLat {
+		b.Lat0 = -90
+	}
+	if b.Lat1 >= geo.MaxMercLat {
+		b.Lat1 = 90
+	}
+	return b
+}
 
 // Window is a span of time, including From but not To.
 type Window struct{ From, To time.Time }

@@ -17,10 +17,11 @@ const batchWait = 6 * time.Millisecond
 // tiles one by one but at the same moment, and much of a small query's cost is
 // in starting it.
 type batcher struct {
-	st   *store.Store
-	base context.Context
-	mu   sync.Mutex
-	open map[string]*batch
+	st     *store.Store
+	base   context.Context
+	gather gate
+	mu     sync.Mutex
+	open   map[string]*batch
 }
 
 type batch struct {
@@ -103,7 +104,11 @@ func (b *batcher) run(ws []want, query func(context.Context, store.View) (*store
 		x0, x1, y0, y1 = min(x0, w.x), max(x1, w.x), min(y0, w.y), max(y1, w.y)
 	}
 	v := store.View{X0: int64(x0*tileSize - pad), Y0: int64(y0*tileSize - pad), W: (x1-x0+1)*tileSize + 2*pad, H: (y1-y0+1)*tileSize + 2*pad}
-	p, err := query(ctx, v)
+	p, err := (*store.Pixels)(nil), b.gather.enter(ctx)
+	if err == nil {
+		defer b.gather.leave()
+		p, err = query(ctx, v)
+	}
 	if err != nil {
 		for _, w := range ws {
 			w.out <- result{nil, err}

@@ -72,6 +72,13 @@ type frame struct {
 	v     store.View
 	world float64
 	zoom  float64
+	near  geo.Box // the view and a little around it
+}
+
+// around is the view with room for the width of a line or a small mark.
+func around(v store.View) geo.Box {
+	const pad = 16
+	return store.View{Level: v.Level, X0: v.X0 - pad, Y0: v.Y0 - pad, W: v.W + 2*pad, H: v.H + 2*pad}.Box()
 }
 
 func (f *frame) xy(lon, lat float64) (x, y float64) {
@@ -210,7 +217,7 @@ func (f *frame) area(ring [][2]float64, fill raster.RGB, fillAlpha float64, s ra
 
 // Overlay draws a scene over a transparent (or already painted) canvas.
 func Overlay(c *raster.Canvas, v store.View, s *Scene) {
-	f := &frame{c: c, v: v, world: float64(v.World()), zoom: float64(v.Level) - 8}
+	f := &frame{c: c, v: v, world: float64(v.World()), zoom: float64(v.Level) - 8, near: around(v)}
 	f.tasks(s)
 	f.satellites(s)
 	for _, t := range s.TruthTrails {
@@ -392,6 +399,13 @@ func (f *frame) trail(t *store.Trail, s *Scene, col raster.RGB, width float64, s
 	if len(t.Lon) < 2 {
 		return
 	}
+	box := geo.NoBox()
+	for i := range t.Lon {
+		box.Add(t.Lon[i], t.Lat[i])
+	}
+	if !f.near.MayShow(box) {
+		return
+	}
 	pts := f.path(len(t.Lon), func(i int) (float64, float64) { return t.Lon[i], t.Lat[i] })
 	al := 0.75
 	if sel {
@@ -478,9 +492,20 @@ func (f *frame) tracks(s *Scene) {
 }
 
 func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster.RGB, sel bool) {
-	lons, lats := []float64{t.Lon}, []float64{t.Lat}
+	if !sel && !s.TrackEllipses {
+		box := geo.NoBox()
+		box.Add(t.Lon, t.Lat)
+		for _, p := range t.Projected {
+			box.Add(p.Lon, p.Lat)
+		}
+		if !f.near.MayShow(box) {
+			return
+		}
+	}
+	n := len(t.Projected) + 1
+	lons, lats := append(make([]float64, 0, n), t.Lon), append(make([]float64, 0, n), t.Lat)
 	prev := store.Projection{T: s.At, Lon: t.Lon, Lat: t.Lat, EE: t.EE, EN: t.EN, NN: t.NN}
-	var marks []store.Projection
+	marks := make([]store.Projection, 0, n)
 	for _, p := range t.Projected {
 		if !p.T.After(s.At) {
 			continue

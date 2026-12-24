@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/ingest"
+	"github.com/jmbrittain25/in-cluster-viz/internal/memory"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 	"github.com/jmbrittain25/in-cluster-viz/internal/score"
 	"github.com/jmbrittain25/in-cluster-viz/internal/server"
@@ -34,6 +35,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: viz serve|ingest|archive|load|score [flags]")
 		os.Exit(2)
 	}
+	memory.Respect()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1], os.Args[2:]); err != nil && ctx.Err() == nil {

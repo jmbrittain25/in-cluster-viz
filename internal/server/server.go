@@ -4,6 +4,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"math"
 	"net/http"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -23,6 +25,7 @@ import (
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/basemap"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/memory"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 	"github.com/jmbrittain25/in-cluster-viz/internal/raster"
 	"github.com/jmbrittain25/in-cluster-viz/internal/render"
@@ -53,17 +56,22 @@ type Server struct {
 	obj     *objstore.Store
 	tiles   *cache
 	batch   *batcher
-	draw    chan struct{} // limits concurrent drawing to the cores there are
+	draw    gate // limits concurrent drawing to the cores there are
+	gather  gate // limits how many pictures hold their data at once
 	loading atomic.Pointer[string]
 	base    context.Context
 	After   func(ctx context.Context, dataset string) error // runs once a dataset has loaded
 }
 
 func New(ctx context.Context, st *store.Store, obj *objstore.Store, stale time.Duration) *Server {
+	// Pictures wait for the database, so more of them than there are cores can
+	// gather data together. Each needs up to 60 MB or so until it is drawn.
+	cores := runtime.GOMAXPROCS(0)
+	gather := gate(make(chan struct{}, max(cores, min(4*cores, memory.Share(4<<30)>>25))))
 	return &Server{
-		d:     &data{st: st, stale: stale, plans: map[string]*plan{}, cache: newCache(512 << 20)},
-		batch: &batcher{st: st, base: ctx, open: map[string]*batch{}},
-		st:    st, obj: obj, tiles: newCache(256 << 20), draw: make(chan struct{}, runtime.GOMAXPROCS(0)), base: ctx,
+		d:     &data{st: st, stale: stale, plans: map[string]*plan{}, cache: newCache(memory.Share(512 << 20))},
+		batch: &batcher{st: st, base: ctx, gather: gather, open: map[string]*batch{}},
+		st:    st, obj: obj, tiles: newCache(memory.Share(256 << 20)), draw: make(gate, cores), gather: gather, base: ctx,
 	}
 }
 
@@ -145,15 +153,28 @@ func sendPNG(w http.ResponseWriter, b []byte, cache string) error {
 
 // drawing waits for a free core, or for the browser to give up.
 func (s *Server) drawing(ctx context.Context, f func()) error {
+	if err := s.draw.enter(ctx); err != nil {
+		return err
+	}
+	defer s.draw.leave()
+	f()
+	return nil
+}
+
+// gate lets a number of callers in at a time. The others wait outside, so that
+// a crowd makes the service slow rather than use up its memory.
+type gate chan struct{}
+
+func (g gate) enter(ctx context.Context) error {
 	select {
-	case s.draw <- struct{}{}:
-		defer func() { <-s.draw }()
-		f()
+	case g <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
+
+func (g gate) leave() { <-g }
 
 func tileAt(r *http.Request) (z, x, y int, err error) {
 	z, e1 := strconv.Atoi(r.PathValue("z"))
@@ -359,6 +380,10 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 			return sendPNG(w, b.([]byte), "private, max-age=60")
 		}
 	}
+	if err := s.gather.enter(r.Context()); err != nil {
+		return err
+	}
+	defer s.gather.leave()
 	scene := &render.Scene{At: q.at, Back: q.back, Ahead: q.ahead, Scale: geo.Scale2D(q.conf), SelKind: q.selKind, SelID: q.selID,
 		Icons: true, Labels: !q.layers["meas"], Footprints: q.layers["footprints"], Paths: q.layers["paths"],
 		TrackEllipses: q.layers["ellipses"], Projections: q.layers["projections"]}
@@ -456,7 +481,7 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	}
 	if q.layers["tracks"] && q.layers["trails"] && back > 0 {
 		g.Go(func() (err error) {
-			sc.Trails, err = s.d.trails(ctx, q.set, store.Window{From: q.at.Add(-back), To: q.at}, q.filter.Kinds, trailStep(back))
+			sc.Trails, err = s.d.trails(ctx, q.set, store.Window{From: q.at.Add(-back), To: q.at}, q.filter.Kinds, trailStep(back), v.Box().Grow(trailMargin))
 			return
 		})
 	}
@@ -529,6 +554,13 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	}
 	join(sc)
 	sc.Actual = actual
+	// The database answers in any order. Always draw in the same one, or lines
+	// that cross would flicker each time a live map is drawn again.
+	for _, ts := range [][]store.Trail{sc.Trails, sc.Actual, sc.TruthTrails} {
+		slices.SortStableFunc(ts, func(a, b store.Trail) int { return cmp.Compare(a.ID, b.ID) })
+	}
+	slices.SortStableFunc(sc.Truth, func(a, b render.Object) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortStableFunc(sc.Tracks, func(a, b store.Track) int { return cmp.Compare(a.ID, b.ID) })
 	return nil
 }
 

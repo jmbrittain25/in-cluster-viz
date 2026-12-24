@@ -76,7 +76,7 @@ func encode(w, h int, kind byte, bpp int, row func(dst []byte, y int), rgb, alph
 		z.Close()
 	})
 	chunk(&out, "IEND", func() {})
-	return out.Bytes()
+	return bytes.Clone(out.Bytes()) // pictures are kept, and the buffer has room to spare
 }
 
 // bins groups colours by the top five bits of each channel.

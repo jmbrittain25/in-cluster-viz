@@ -27,7 +27,7 @@ func TestBatchEqualsSingleTiles(t *testing.T) {
 		}
 		return p, nil
 	}
-	b := &batcher{base: t.Context()}
+	b := &batcher{base: t.Context(), gather: make(gate, 1)}
 	ask := func(at ...[2]int) (out []map[uint32]uint8) {
 		var ws []want
 		for _, a := range at {

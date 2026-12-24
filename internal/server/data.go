@@ -187,7 +187,7 @@ func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time) (
 		if set.Status != "ready" {
 			ttl = 2 * time.Second
 		}
-		return keep, 200 * len(keep), ttl, nil
+		return keep, 176 * cap(keep), ttl, nil
 	})
 }
 
@@ -221,35 +221,60 @@ func (d *data) newest(ctx context.Context, set *store.Dataset, at time.Time) ([]
 	return out, nil
 }
 
-// trails traces every track over a window from the cached reports.
-func (d *data) trails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind, step time.Duration) ([]store.Trail, error) {
+// trailMargin, in degrees, is further than anything moves between the last point
+// of its trail and where it is now, so that the join to that place is drawn.
+const trailMargin = 3
+
+// trails traces the tracks that may show in a view over a window, from the
+// cached reports.
+func (d *data) trails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind, step time.Duration, near geo.Box) ([]store.Trail, error) {
 	if w.To.Sub(w.From) > cachedTrail {
-		return d.longTrails(ctx, set, w, kinds)
+		return d.longTrails(ctx, set, w, kinds, near)
 	}
 	want := func(k wire.Kind) bool { return len(kinds) == 0 || slices.Contains(kinds, k) }
 	from, to, gap := w.From.UnixMilli(), w.To.UnixMilli(), max(1, step.Milliseconds())
-	index := map[string]int{}
-	var out []store.Trail
+	var blocks [][]store.Track
 	for b := w.From.Truncate(store.Block); !b.After(w.To); b = b.Add(store.Block) {
 		rs, err := d.reports(ctx, set, b)
 		if err != nil {
 			return nil, err
 		}
-		cur := -1
-		for i := range rs { // sorted by track, then time
+		blocks = append(blocks, rs)
+	}
+	seen := boxes{}
+	for _, rs := range blocks {
+		for i := 0; i < len(rs); { // sorted by track, then time
+			b, id := seen.of(rs[i].ID), rs[i].ID
+			for ; i < len(rs) && rs[i].ID == id; i++ {
+				if t := rs[i].T.UnixMilli(); t >= from && t <= to {
+					b.Add(rs[i].Lon, rs[i].Lat)
+				}
+			}
+		}
+	}
+	index := seen.show(near)
+	var out []store.Trail
+	for _, rs := range blocks {
+		cur, last := -1, ""
+		for i := range rs {
 			r := &rs[i]
 			t := r.T.UnixMilli()
 			if t < from || t > to || !want(r.Kind) {
 				continue
 			}
-			if cur < 0 || out[cur].ID != r.ID {
-				k, ok := index[r.ID]
-				if !ok {
-					k = len(out)
-					index[r.ID] = k
-					out = append(out, store.Trail{ID: r.ID, Kind: r.Kind})
+			if last != r.ID {
+				last, cur = r.ID, -1
+				if k, ok := index[r.ID]; ok {
+					if k < 0 {
+						k = len(out)
+						index[r.ID] = k
+						out = append(out, store.Trail{ID: r.ID, Kind: r.Kind})
+					}
+					cur = k
 				}
-				cur = k
+			}
+			if cur < 0 {
+				continue
 			}
 			o := &out[cur]
 			if n := len(o.T); n > 0 && o.T[n-1]/gap == t/gap {
@@ -262,7 +287,7 @@ func (d *data) trails(ctx context.Context, set *store.Dataset, w store.Window, k
 }
 
 // longTrails joins paths kept by the hour, with a point every few minutes.
-func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind) ([]store.Trail, error) {
+func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind, near geo.Box) ([]store.Trail, error) {
 	first := w.From.Truncate(time.Hour)
 	hours := make([][]store.Trail, int(w.To.Sub(first)/time.Hour)+1)
 	g, gctx := errgroup.WithContext(ctx)
@@ -277,11 +302,21 @@ func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Windo
 		return nil, err
 	}
 	from, to := w.From.UnixMilli(), w.To.UnixMilli()
-	index := map[string]int{}
+	seen := boxes{}
+	for _, h := range hours {
+		for i := range h {
+			b := seen.of(h[i].ID)
+			for k := range h[i].T {
+				b.Add(h[i].Lon[k], h[i].Lat[k])
+			}
+		}
+	}
+	index := seen.show(near)
 	var out []store.Trail
 	for _, h := range hours {
 		for _, t := range h {
-			if len(kinds) > 0 && !slices.Contains(kinds, t.Kind) {
+			k, ok := index[t.ID]
+			if !ok || len(kinds) > 0 && !slices.Contains(kinds, t.Kind) {
 				continue
 			}
 			a, _ := slices.BinarySearch(t.T, from)
@@ -289,8 +324,7 @@ func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Windo
 			if a == b {
 				continue
 			}
-			k, ok := index[t.ID]
-			if !ok {
+			if k < 0 {
 				k = len(out)
 				index[t.ID] = k
 				n := len(hours) * 31
@@ -301,6 +335,30 @@ func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Windo
 		}
 	}
 	return out, nil
+}
+
+// boxes holds the area that each track passed through.
+type boxes map[string]*geo.Box
+
+func (s boxes) of(id string) *geo.Box {
+	b := s[id]
+	if b == nil {
+		n := geo.NoBox()
+		b = &n
+		s[id] = b
+	}
+	return b
+}
+
+// show gives the tracks that may be seen in a view, each with the place -1.
+func (s boxes) show(near geo.Box) map[string]int {
+	out := map[string]int{}
+	for id, b := range s {
+		if near.MayShow(*b) {
+			out[id] = -1
+		}
+	}
+	return out
 }
 
 func (d *data) trailHour(ctx context.Context, set *store.Dataset, hour time.Time) ([]store.Trail, error) {
