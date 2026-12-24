@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"strconv"
@@ -159,4 +160,56 @@ func TestWorst(t *testing.T) {
 			t.Errorf("%+v, want %+v", g, w)
 		}
 	}
+}
+
+// Two runs of a tracker over one simulated recording: each holds only its own
+// tracks and takes the rest from the base.
+func TestRecordingWithBase(t *testing.T) {
+	ctx, st, obj := services(t)
+	const name, base, run = "integration-run", "tests/base", "tests/run"
+	t.Cleanup(func() { st.Delete(context.WithoutCancel(ctx), name) })
+	put := func(key, text string) {
+		t.Helper()
+		if err := obj.Put(ctx, key, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { obj.Remove(context.WithoutCancel(ctx), key) })
+	}
+	rows := func(n int, extra string) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, `{"t":"2026-03-01 00:00:%02d","lon":%d,"lat":10,"type":"air"%s}`+"\n", i, i, extra)
+		}
+		return b.String()
+	}
+	const js = "measurements: {format: JSONEachRow}\ntracks: {format: JSONEachRow}\ntruth: {format: JSONEachRow}\n"
+	put(base+"/mapping.yaml", js)
+	put(base+"/measurements/a.jsonl", rows(30, ""))
+	put(base+"/truth/a.jsonl", rows(20, `,"object":"O1"`))
+	put(base+"/tracks/a.jsonl", rows(10, `,"track":"old"`))
+	put(run+"/mapping.yaml", js+"base: "+base+"\n")
+	put(run+"/sensors/s.json", `[]`)
+	check := func(tracks uint64, id string) {
+		t.Helper()
+		if err := st.Load(ctx, obj, name, run, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		d, err := st.Datasets(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range d {
+			if x.Name == name && (x.Measurements != 30 || x.Truth != 20 || x.Tracks != tracks) {
+				t.Errorf("%d measurements, %d truth, %d tracks; want 30, 20, %d", x.Measurements, x.Truth, x.Tracks, tracks)
+			}
+		}
+		var got string
+		if err := st.Conn.QueryRow(ctx, "SELECT arrayStringConcat(groupUniqArray(track)) FROM tracks WHERE dataset = ?", name).Scan(&got); err != nil || got != id {
+			t.Errorf("tracks of %q, want %q (%v)", got, id, err)
+		}
+	}
+	check(10, "old") // no tracks of its own yet
+	put(run+"/tracks/b.jsonl", rows(7, `,"track":"new"`))
+	check(7, "new")
+	check(7, "new") // and again, with nothing new
 }

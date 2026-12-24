@@ -76,6 +76,10 @@ func (s *Store) Put(ctx context.Context, key string, data []byte) error {
 	return err
 }
 
+func (s *Store) Remove(ctx context.Context, key string) error {
+	return s.c.RemoveObject(ctx, s.Bucket, key, minio.RemoveObjectOptions{})
+}
+
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 	o, err := s.c.GetObject(ctx, s.Bucket, key, minio.GetObjectOptions{})
 	if err != nil {

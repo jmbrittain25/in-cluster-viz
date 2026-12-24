@@ -35,6 +35,73 @@ type Mapping struct {
 	Tasks        string   `yaml:"tasks"`   // folder of task lists
 	// HalfFOVDeg applies to satellites that no sensor file names.
 	HalfFOVDeg float64 `yaml:"half_fov_deg"`
+	// Base is another recording, whose folders stand in for those that this one
+	// does not have. It lets each run of a tracker hold only its tracks.
+	Base string `yaml:"base"`
+}
+
+// holds names the kind of data that a file of the recording at prefix holds, or
+// is empty for other files.
+func (m *Mapping) holds(prefix, key string) string {
+	for _, f := range [][2]string{{"orbits", m.Orbits}, {"sensors", m.Sensors}, {"tasks", m.Tasks},
+		{"measurements", m.Measurements.Folder}, {"tracks", m.Tracks.Folder}, {"truth", m.Truth.Folder}} {
+		if f[1] != "" && strings.HasPrefix(key, prefix+"/"+f[1]+"/") {
+			return f[0]
+		}
+	}
+	return ""
+}
+
+// part is the files that one recording gives to a dataset, by what they hold.
+type part struct {
+	Mapping
+	files map[string][]objstore.Object
+}
+
+func readPart(ctx context.Context, os *objstore.Store, prefix string) (part, error) {
+	p := part{files: map[string][]objstore.Object{}}
+	var err error
+	if p.Mapping, err = readMapping(ctx, os, prefix); err != nil {
+		return p, err
+	}
+	files, err := os.List(ctx, prefix+"/")
+	if err != nil {
+		return p, err
+	}
+	for _, f := range files {
+		if kind := p.holds(prefix, f.Key); kind != "" {
+			p.files[kind] = append(p.files[kind], f)
+		}
+	}
+	return p, nil
+}
+
+// readParts finds the files of a recording, and those it takes from its base.
+func readParts(ctx context.Context, os *objstore.Store, prefix string) ([]part, error) {
+	own, err := readPart(ctx, os, prefix)
+	if err != nil {
+		return nil, err
+	}
+	if len(own.files) == 0 {
+		return nil, fmt.Errorf("found no recording under %s; it should hold folders such as measurements/ and tracks/", prefix)
+	}
+	from := strings.Trim(own.Base, "/")
+	if from == "" {
+		return []part{own}, nil
+	}
+	base, err := readPart(ctx, os, from)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("base %s: %w", from, err)
+	case len(base.files) == 0:
+		return nil, fmt.Errorf("mapping.yaml: base says %s, but there is no recording there", from)
+	case base.Base != "":
+		return nil, fmt.Errorf("mapping.yaml: base says %s, which has a base itself; name that one: %s", from, base.Base)
+	}
+	for kind := range own.files {
+		delete(base.files, kind)
+	}
+	return []part{own, base}, nil
 }
 
 type TableMap struct {
@@ -350,11 +417,7 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 			return err
 		}
 	}
-	m, err := readMapping(ctx, os, prefix)
-	if err != nil {
-		return err
-	}
-	files, err := os.List(ctx, prefix+"/")
+	parts, err := readParts(ctx, os, prefix)
 	if err != nil {
 		return err
 	}
@@ -371,68 +434,83 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 		loaded[k] = true
 	}
 	rows.Close()
-
-	type table struct {
-		TableMap
-		sql func(t TableMap, dataset, source string) string
+	if len(parts) == 2 && !fresh {
+		// This recording may now have a folder of its own that it took from its
+		// base last time. Start again, or the dataset would hold both.
+		now := map[string]bool{}
+		for _, fs := range parts[1].files {
+			for _, f := range fs {
+				now[f.Key] = true
+			}
+		}
+		for k := range loaded {
+			if strings.HasPrefix(k, strings.Trim(parts[0].Base, "/")+"/") && !now[k] {
+				if err = s.Clear(ctx, name); err != nil {
+					return err
+				}
+				fresh, loaded = true, map[string]bool{}
+				break
+			}
+		}
 	}
-	big := []table{{m.Measurements, TableMap.measurementsSQL}, {m.Tracks, TableMap.tracksSQL}, {m.Truth, TableMap.truthSQL}}
-	var rowsFound atomic.Uint64
-	under := func(key, folder string) bool { return folder != "" && strings.HasPrefix(key, prefix+"/"+folder+"/") }
 
+	var rowsFound atomic.Uint64
+	rowsOf := func(t TableMap, sql func(t TableMap, dataset, source string) string, f objstore.Object) func(context.Context) error {
+		return func(ctx context.Context) error {
+			if f.Size == 0 {
+				return nil
+			}
+			from := s3Source(os.Config, f.Key, t.Format)
+			has, err := s.columns(ctx, from)
+			if err != nil {
+				return err
+			}
+			fit, err := t.fit(has)
+			if err != nil {
+				return err
+			}
+			var n uint64
+			if err := s.Conn.QueryRow(ctx, "SELECT count() FROM "+from).Scan(&n); err != nil {
+				return err
+			}
+			rowsFound.Add(n)
+			return s.Conn.Exec(ctx, sql(fit, name, from))
+		}
+	}
 	type job struct {
 		o   objstore.Object
 		run func(context.Context) error
 	}
 	var jobs []job
-	var total, matched int64
-	for _, f := range files {
-		var run func(context.Context) error
-		switch {
-		case under(f.Key, m.Orbits):
-			run = func(ctx context.Context) error { return s.loadOrbits(ctx, os, name, f.Key, m.HalfFOVDeg) }
-		case under(f.Key, m.Sensors):
-			run = func(ctx context.Context) error { return s.loadSensors(ctx, os, name, f.Key) }
-		case under(f.Key, m.Tasks):
-			run = func(ctx context.Context) error { return s.loadTasks(ctx, os, name, f.Key) }
-		default:
-			for _, t := range big {
-				if under(f.Key, t.Folder) {
-					run = func(ctx context.Context) error {
-						if f.Size == 0 {
-							return nil
-						}
-						from := s3Source(os.Config, f.Key, t.Format)
-						has, err := s.columns(ctx, from)
-						if err != nil {
-							return err
-						}
-						fit, err := t.fit(has)
-						if err != nil {
-							return err
-						}
-						var n uint64
-						if err := s.Conn.QueryRow(ctx, "SELECT count() FROM "+from).Scan(&n); err != nil {
-							return err
-						}
-						rowsFound.Add(n)
-						return s.Conn.Exec(ctx, t.sql(fit, name, from))
-					}
+	var total int64
+	for _, p := range parts {
+		for kind, files := range p.files {
+			for _, f := range files {
+				if loaded[f.Key] {
+					continue
 				}
+				j := job{o: f}
+				switch kind {
+				case "orbits":
+					j.run = func(ctx context.Context) error { return s.loadOrbits(ctx, os, name, f.Key, p.HalfFOVDeg) }
+				case "sensors":
+					j.run = func(ctx context.Context) error { return s.loadSensors(ctx, os, name, f.Key) }
+				case "tasks":
+					j.run = func(ctx context.Context) error { return s.loadTasks(ctx, os, name, f.Key) }
+				case "measurements":
+					j.run = rowsOf(p.Measurements, TableMap.measurementsSQL, f)
+				case "tracks":
+					j.run = rowsOf(p.Tracks, TableMap.tracksSQL, f)
+				case "truth":
+					j.run = rowsOf(p.Truth, TableMap.truthSQL, f)
+				}
+				jobs = append(jobs, j)
+				total += f.Size
 			}
 		}
-		if run == nil {
-			continue
-		}
-		matched++
-		if !loaded[f.Key] {
-			jobs = append(jobs, job{f, run})
-			total += f.Size
-		}
 	}
-	if matched == 0 {
-		return fmt.Errorf("found no recording under %s; it should hold folders such as measurements/ and tracks/", prefix)
-	}
+	// The same order each time, oldest first where names hold the time.
+	slices.SortFunc(jobs, func(a, b job) int { return strings.Compare(a.o.Key, b.o.Key) })
 
 	begun := time.Now()
 	before := d.Measurements + d.Tracks + d.Truth
