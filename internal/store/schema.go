@@ -15,6 +15,10 @@ import (
 // pixel at any zoom is a bit shift. cell interleaves the top 16 bits of each
 // (Morton order), so any map tile is one contiguous range of the sort key.
 
+//
+// old_parts_lifetime is short because merged-away parts otherwise wait eight
+// minutes on disk, which at full rate is tens of gigabytes.
+
 const (
 	MinuteLevel = 12 // cell size of the coarse totals: 1/4096 of the world
 	FineLevel   = 15 // cell size of the fine hourly totals
@@ -115,7 +119,7 @@ func schema(retentionDays int) []string {
 				n SimpleAggregateFunction(sum, UInt64), last SimpleAggregateFunction(max, DateTime64(3, 'UTC')),
 				sigma SimpleAggregateFunction(sum, Float64), value SimpleAggregateFunction(sum, Float64)
 			) ENGINE = AggregatingMergeTree PARTITION BY (dataset, toDate(t)) ORDER BY (dataset, t, cell, kind)
-			%s SETTINGS index_granularity = 4096`, name, kindEnum, ttl),
+			%s SETTINGS index_granularity = 4096, old_parts_lifetime = 30`, name, kindEnum, ttl),
 			fmt.Sprintf(`CREATE MATERIALIZED VIEW IF NOT EXISTS %[1]s_mv TO %[1]s AS
 				SELECT dataset, %[2]s(measurements.t) AS t, bitShiftRight(measurements.cell, %[3]d)::UInt32 AS cell, kind,
 					any(bitShiftRight(mx, %[4]d))::UInt16 AS cx, any(bitShiftRight(my, %[4]d))::UInt16 AS cy,
@@ -141,7 +145,7 @@ func schema(retentionDays int) []string {
 			sensor LowCardinality(String), track LowCardinality(String)
 		) ENGINE = MergeTree PARTITION BY (dataset, toDate(t))
 		ORDER BY (dataset, toStartOfTenMinutes(t), cell, t)
-		` + ttl,
+		` + ttl + ` SETTINGS old_parts_lifetime = 30`,
 		`CREATE MATERIALIZED VIEW IF NOT EXISTS measurements_mv TO measurements AS
 			SELECT dataset, t, t_recv, ` + sqlMX + ` AS mx, ` + sqlMY + ` AS my,
 				mortonEncode(bitShiftRight(mx, 16)::UInt16, bitShiftRight(my, 16)::UInt16)::UInt32 AS cell,
@@ -165,7 +169,7 @@ func schema(retentionDays int) []string {
 			INDEX by_track track TYPE bloom_filter GRANULARITY 1
 		) ENGINE = MergeTree PARTITION BY (dataset, toDate(t))
 		ORDER BY (dataset, toStartOfTenMinutes(t), track, t)
-		` + ttl + ` SETTINGS index_granularity = 1024`,
+		` + ttl + ` SETTINGS index_granularity = 1024, old_parts_lifetime = 30`,
 		`CREATE MATERIALIZED VIEW IF NOT EXISTS tracks_mv TO tracks AS
 			SELECT dataset, track, t, issued, ` + kindSQL("tracks_in.kind") + ` AS kind, lon, lat, alt,
 				` + strings.Join(trackCols, ",\n") + `,
@@ -177,7 +181,7 @@ func schema(retentionDays int) []string {
 			ve Float32, vn Float32, vu Float32,
 			INDEX by_object object TYPE bloom_filter GRANULARITY 1
 		) ENGINE = MergeTree PARTITION BY (dataset, toDate(t))
-		ORDER BY (dataset, toStartOfTenMinutes(t), object, t) SETTINGS index_granularity = 1024`,
+		ORDER BY (dataset, toStartOfTenMinutes(t), object, t) SETTINGS index_granularity = 1024, old_parts_lifetime = 30`,
 		`CREATE TABLE IF NOT EXISTS orbits (
 			dataset LowCardinality(String), sat String, epoch DateTime64(3, 'UTC'), t_recv DateTime64(3, 'UTC'), omm String
 		) ENGINE = ReplacingMergeTree ORDER BY (dataset, sat, epoch, t_recv)`,

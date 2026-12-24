@@ -97,6 +97,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return ingest.Archive(ctx, live, obj, strings.Trim(*prefix, "/"), *every)
 	case "load":
 		name := fs.String("name", "", "dataset name (default: the last part of the prefix)")
+		scored := fs.Bool("score", true, "score the tracker if the recording holds truth")
 		fresh := fs.Bool("fresh", false, "drop what was loaded before instead of adding new files")
 		fs.Parse(args)
 		if fs.NArg() != 1 {
@@ -111,7 +112,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 			return err
 		}
 		defer st.Close()
-		if err := st.Load(ctx, obj, *name, prefix, *fresh); err != nil {
+		if err := st.Load(ctx, obj, *name, prefix, *fresh); err != nil || !*scored {
 			return err
 		}
 		return scoreSet(ctx, st, *name)

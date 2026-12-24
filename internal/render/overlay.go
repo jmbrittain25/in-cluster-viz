@@ -231,8 +231,8 @@ func Overlay(c *raster.Canvas, v store.View, s *Scene) {
 		f.ellipse(float64(m.Lon), float64(m.Lat), float64(m.EE), float64(m.EN), float64(m.NN), s.Scale,
 			raster.Stroke{Width: 1, Color: KindColor[wire.ParseKind(m.Kind)], Alpha: 0.45}, 2)
 	}
-	f.tracks(s)
 	f.truth(s)
+	f.tracks(s)
 	if s.Icons {
 		f.satelliteIcons(s)
 	}
@@ -406,14 +406,14 @@ func (f *frame) trail(t *store.Trail, s *Scene, col raster.RGB, width float64, s
 }
 
 func (f *frame) tracks(s *Scene) {
-	size := 2.6
+	size := 1.9
 	switch {
 	case f.zoom >= 8:
 		size = 6
 	case f.zoom >= 5:
 		size = 4.6
 	case f.zoom >= 3:
-		size = 3.4
+		size = 2.4
 	}
 	labelled := 0
 	W, H := float64(f.c.W), float64(f.c.H)
@@ -492,8 +492,11 @@ func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster
 		st.Width, st.Alpha = 1.7, 1
 	}
 	f.line(pts, st)
+	lx, ly := f.xy(t.Lon, t.Lat)
 	for _, p := range marks {
-		if length > 40 || sel {
+		// Mark states only where there is room to tell them apart.
+		if x, y := f.xy(p.Lon, p.Lat); (f.zoom >= 5 || sel) && math.Hypot(x-lx, y-ly) > 14 {
+			lx, ly = x, y
 			f.at(p.Lon, p.Lat, 5, func(x, y float64) {
 				f.c.Line(raster.EllipsePoints(x, y, 2.4, 2.4, 0, 12), raster.Stroke{Width: 1.1, Color: col, Alpha: 0.95})
 			})
@@ -548,9 +551,11 @@ func (f *frame) truth(s *Scene) {
 			return l.Lon2, l.Lat2
 		}), raster.Stroke{Width: 1.6, Color: Truth, Alpha: 1})
 	}
-	r := 2.6
-	if f.zoom >= 5 {
-		r = 5
+	r := 3.4 // the arms reach out from under the track's icon
+	if f.zoom >= 8 {
+		r = 9
+	} else if f.zoom >= 5 {
+		r = 6.5
 	}
 	for _, o := range s.Truth {
 		sel := s.SelKind == "truth" && s.SelID == o.ID

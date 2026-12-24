@@ -1,1 +1,135 @@
-hi
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cluster map</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='none' stroke='%23b9aefc' stroke-width='2'/><circle cx='8' cy='8' r='2' fill='%23e76624'/></svg>">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="map" aria-label="Map"></div>
+
+<header id="top">
+  <button id="dataset" class="field" aria-haspopup="dialog"><span class="dot"></span><span id="dataset-name">Choose data</span></button>
+  <div class="search">
+    <input id="search" class="field" type="search" placeholder="Find a track, satellite or task" autocomplete="off" aria-label="Find a track, satellite or task">
+    <ul id="results" hidden></ul>
+  </div>
+  <div id="counts" role="status"></div>
+  <button id="scores-open" class="field" hidden>Tracker scores</button>
+</header>
+
+<aside id="layers">
+  <button id="layers-toggle" aria-expanded="true">Layers</button>
+  <div id="layers-body">
+    <section>
+      <label class="row"><input type="checkbox" data-layer="measurements"> <span>Measurements</span></label>
+      <div class="sub" id="meas-options">
+        <label class="pick">Colour by
+          <select id="mode">
+            <option value="type">Type, fading with age</option>
+            <option value="count">How many</option>
+            <option value="age">Age of the newest</option>
+            <option value="sigma">Uncertainty</option>
+            <option value="value">Value</option>
+          </select>
+        </label>
+        <div id="scale" hidden><div class="ramp"></div><div class="ends"><span></span><span></span><span></span></div></div>
+      </div>
+    </section>
+    <section>
+      <label class="row"><input type="checkbox" data-layer="tracks"> <span>Tracks</span></label>
+      <div class="sub">
+        <label class="row"><input type="checkbox" data-layer="trails"> <span>Past path</span></label>
+        <label class="row"><input type="checkbox" data-layer="projections"> <span>Projected path</span></label>
+      </div>
+    </section>
+    <section class="kinds" aria-label="Types shown">
+      <label class="row"><input type="checkbox" data-kind="ground"> <svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="var(--ground)"/></svg><span>Ground</span></label>
+      <label class="row"><input type="checkbox" data-kind="maritime"> <svg viewBox="0 0 12 12"><path d="M6 .5 10.500 6 6 11.500 1.500 6z" fill="var(--maritime)"/></svg><span>Maritime</span></label>
+      <label class="row"><input type="checkbox" data-kind="air"> <svg viewBox="0 0 12 12"><path d="M6 .5 10 11 6 8.700 2 11z" fill="var(--air)"/></svg><span>Air</span></label>
+    </section>
+    <section>
+      <label class="row"><input type="checkbox" data-layer="ellipses"> <span>Uncertainty ellipses</span></label>
+      <div class="sub">
+        <label class="pick">Confidence
+          <select id="conf">
+            <option value="0.3935">1 sigma (39%)</option>
+            <option value="0.5">50%</option>
+            <option value="0.9">90%</option>
+            <option value="0.95">95%</option>
+            <option value="0.99">99%</option>
+          </select>
+        </label>
+        <p id="ellipse-note" class="note" hidden></p>
+      </div>
+    </section>
+    <section>
+      <label class="row"><input type="checkbox" data-layer="satellites"> <i class="sw" style="--c:var(--satellite)"></i><span>Satellites</span></label>
+      <div class="sub">
+        <label class="row"><input type="checkbox" data-layer="footprints"> <span>Sensor footprints</span></label>
+        <label class="row"><input type="checkbox" data-layer="paths"> <span>Ground paths</span></label>
+      </div>
+    </section>
+    <section>
+      <label class="row"><input type="checkbox" data-layer="tasks"> <i class="sw" style="--c:var(--task)"></i><span>Tasking</span></label>
+      <p class="note sub key"><span><i class="k solid"></i>now</span><span><i class="k dash"></i>upcoming</span><span><i class="k faint"></i>past</span></p>
+    </section>
+    <section id="truth-section" hidden>
+      <label class="row"><input type="checkbox" data-layer="truth"> <i class="sw" style="--c:var(--truth)"></i><span>Truth</span></label>
+    </section>
+    <section>
+      <label class="row" title="Add what really came after the selected time, to compare with what was predicted then"><input type="checkbox" data-layer="actual"> <span>Show what really happened</span></label>
+    </section>
+  </div>
+</aside>
+
+<aside id="details" hidden>
+  <button class="close" aria-label="Close">×</button>
+  <div id="details-body"></div>
+</aside>
+
+<footer id="time">
+  <div id="tasks-panel" hidden><canvas id="tasks-canvas" aria-label="Task timeline"></canvas></div>
+  <div class="bar">
+    <button id="play" class="round" aria-label="Play" title="Play or pause (space)"></button>
+    <select id="speed" class="field" aria-label="Playback speed" title="Playback speed">
+      <option value="1">1×</option><option value="10">10×</option><option value="60">60×</option><option value="300">300×</option><option value="1200">1200×</option>
+    </select>
+    <button id="live" class="field" hidden title="Follow live data (L)">Live</button>
+    <div id="clock"><b id="clock-time">--:--:--</b><span id="clock-date"></span></div>
+    <label class="span">Look back <output id="back-out"></output><input id="back" type="range" min="0" step="1"></label>
+    <label class="span">Look ahead <output id="ahead-out"></output><input id="ahead" type="range" min="0" step="1"></label>
+    <span class="grow"></span>
+    <button id="tasks-toggle" class="field" aria-expanded="false">Task timeline</button>
+    <button id="fit" class="field" title="Show the whole time range">Whole range</button>
+  </div>
+  <canvas id="slider" tabindex="0" role="slider" aria-label="Selected time"></canvas>
+</footer>
+
+<dialog id="data-dialog">
+  <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+  <h2>Data</h2>
+  <div id="sets"></div>
+  <h3>Load a recording from S3</h3>
+  <form id="load-form">
+    <label>Folder in the bucket <input id="prefix" list="prefixes" placeholder="scenarios/demo" required autocomplete="off"><datalist id="prefixes"></datalist></label>
+    <label>Name <input id="load-name" placeholder="same as the folder" autocomplete="off"></label>
+    <button class="primary">Load</button>
+  </form>
+  <p id="load-error" class="error" role="alert" hidden></p>
+</dialog>
+
+<dialog id="scores-dialog">
+  <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+  <h2>Tracker scores</h2>
+  <div id="scores-body"></div>
+</dialog>
+
+<div id="toast" role="status" hidden></div>
+<script src="vendor/leaflet.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

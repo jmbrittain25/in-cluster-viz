@@ -1,0 +1,498 @@
+import { Slider, TaskTimeline } from './slider.js';
+import { showScores } from './scores.js';
+
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const num = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' billion' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' million' : n.toLocaleString('en-US');
+const MIN = 60, HOUR = 3600, DAY = 86400;
+const BACK = [0, 30, MIN, 2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 3 * DAY];
+const AHEAD = [0, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY];
+const span = s => s === 0 ? 'none' : s < MIN ? s + ' s' : s < HOUR ? s / MIN + ' min' : s < DAY ? s / HOUR + ' h' : s === DAY ? '24 h' : s / DAY + ' days';
+const SCALES = {
+  count: ['1', '100', '10,000+'], age: ['oldest', '', 'newest'], sigma: ['10 m', '300 m', '10 km+'], value: ['0', '20', '40+'],
+};
+
+const S = {
+  ds: '', set: null, sets: [], t: 0, back: 600, ahead: 1800, mode: 'type', conf: '0.95', sel: '', selTitle: '',
+  layers: new Set(['measurements', 'tracks', 'trails', 'projections', 'satellites', 'tasks']),
+  kinds: new Set(['ground', 'maritime', 'air']), live: false, playing: false, speed: 60,
+};
+
+/* ---- address bar: a link reopens the same view ---- */
+
+const start = new URLSearchParams(location.hash.slice(1));
+for (const k of ['ds', 'mode', 'conf', 'sel']) if (start.get(k)) S[k] = start.get(k);
+for (const k of ['back', 'ahead', 'speed']) if (start.get(k)) S[k] = +start.get(k) || 0;
+for (const k of ['layers', 'kinds']) if (start.has(k)) S[k] = new Set(start.get(k).split(',').filter(Boolean));
+const saveState = () => {
+  const c = map.getCenter();
+  const h = new URLSearchParams({ ds: S.ds, t: S.live ? 'live' : S.t, back: S.back, ahead: S.ahead, mode: S.mode, conf: S.conf,
+    layers: [...S.layers].join(), kinds: [...S.kinds].join(), at: [map.getZoom(), c.lat.toFixed(4), c.lng.toFixed(4)].join() });
+  if (S.sel) h.set('sel', S.sel);
+  history.replaceState(null, '', '#' + h.toString().replaceAll('%2C', ',').replaceAll('%3A', ':'));
+};
+
+/* ---- map: every layer is a finished picture from the server ---- */
+
+const at = (start.get('at') || '3,25,10').split(',').map(Number);
+const map = L.map('map', { zoomControl: false, fadeAnimation: false, worldCopyJump: true, minZoom: 2, maxZoom: 14,
+  maxBounds: [[-86, -1e6], [86, 1e6]], maxBoundsViscosity: 1, center: [at[1] || 0, at[2] || 0], zoom: at[0] || 3 });
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+L.control.scale({ position: 'bottomleft', imperial: false }).addTo(map);
+map.attributionControl.setPrefix('').addAttribution('Map: Natural Earth');
+for (const [name, z] of [['meas', 420], ['over', 440], ['frame', 460]]) {
+  const p = map.createPane(name); p.style.zIndex = z; p.style.pointerEvents = 'none';
+}
+const tileOpts = { tileSize: 512, zoomOffset: -1, minZoom: 2, maxZoom: 14 };
+L.tileLayer('tiles/base/{z}/{x}/{y}.png', { ...tileOpts, keepBuffer: 4 }).addTo(map);
+
+const query = (extra = {}) => {
+  const q = new URLSearchParams({ t: S.t, back: S.back, ahead: S.ahead, conf: S.conf, layers: [...S.layers].join(), ...extra });
+  if (S.mode !== 'type') q.set('mode', S.mode);
+  if (S.kinds.size < 3) q.set('kinds', [...S.kinds].join() || 'none');
+  if (S.sel) q.set('sel', S.sel);
+  return q;
+};
+const area = pad => {
+  const b = map.getPixelBounds(), x = Math.floor(b.min.x) - pad, y = Math.floor(b.min.y) - pad;
+  return { z: map.getZoom(), x, y, w: Math.min(4096, Math.ceil(b.max.x - b.min.x) + 2 * pad), h: Math.min(4096, Math.ceil(b.max.y - b.min.y) + 2 * pad) };
+};
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer (' + r.status + ')');
+  return r;
+}
+
+let failing = 0;
+function trouble(err) {
+  if (err.name === 'AbortError') return;
+  console.error(err);
+  toast(err.message === 'Failed to fetch' ? 'Cannot reach the server. Retrying.' : err.message);
+  failing++;
+}
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text; $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 5000);
+}
+
+// picture fetches one overlay image and places it; resolves once it is ready to
+// show, so that swapping never flashes.
+async function picture(pane, a, q, signal) {
+  const r = await api(`api/overlay/${S.ds}?${new URLSearchParams({ ...Object.fromEntries(q), ...a })}`, { signal });
+  const url = URL.createObjectURL(await r.blob());
+  const img = new Image(); img.src = url;
+  try { await img.decode(); } catch { URL.revokeObjectURL(url); throw new DOMException('', 'AbortError'); }
+  const bounds = L.latLngBounds(map.unproject([a.x, a.y + a.h], a.z), map.unproject([a.x + a.w, a.y], a.z));
+  const layer = L.imageOverlay(url, bounds, { pane });
+  layer.on('remove', () => URL.revokeObjectURL(url));
+  return layer;
+}
+
+let tiles, pendingTiles, over, frame, overAbort;
+
+// Measurements at full detail: a new layer loads unseen, then takes over.
+function refreshTiles() {
+  pendingTiles?.remove(); pendingTiles = null;
+  if (!S.layers.has('measurements') || !S.kinds.size) { tiles?.remove(); tiles = null; return Promise.resolve(); }
+  const q = new URLSearchParams({ t: S.t, back: S.back, mode: S.mode });
+  if (S.kinds.size < 3) q.set('kinds', [...S.kinds].join());
+  const url = `tiles/meas/${S.ds}/{z}/{x}/{y}.png?${q}`;
+  if (tiles && tiles._url === url) return Promise.resolve();
+  const next = pendingTiles = L.tileLayer(url, { ...tileOpts, pane: 'meas', opacity: 0, updateWhenZooming: false });
+  return new Promise(done => {
+    next.on('load', () => {
+      if (next !== pendingTiles) return done();
+      next.setOpacity(1); tiles?.remove(); tiles = next; pendingTiles = null; done();
+    });
+    next.on('remove', done);
+    next.addTo(map);
+  });
+}
+
+async function refreshOverlay() {
+  overAbort?.abort();
+  const ctl = overAbort = new AbortController();
+  try {
+    const next = await picture('over', area(160), query(), ctl.signal);
+    if (ctl.signal.aborted) return;
+    next.addTo(map); over?.remove(); over = next; failing = 0;
+  } catch (e) { trouble(e); }
+}
+
+let sumAbort;
+async function refreshSummary() {
+  sumAbort?.abort();
+  const ctl = sumAbort = new AbortController();
+  try {
+    const s = await (await api(`api/summary/${S.ds}?${new URLSearchParams({ ...Object.fromEntries(query()), ...area(0) })}`, { signal: ctl.signal })).json();
+    const c = $('counts'); c.replaceChildren();
+    const add = (n, text, less) => { const e = el('span', { className: less ? 'less' : '' }, el('b', { textContent: num(n) }), ' ' + text); c.append(e); };
+    add(s.measurements, 'measurements in view'); add(s.tracks, 'tracks'); add(s.satellites, 'satellites', true);
+    add(s.tasks, 'tasks now', true); if (S.ahead) add(s.upcoming, 'upcoming', true);
+    const many = s.measurements > s.maxEllipses, note = $('ellipse-note');
+    note.hidden = !(S.layers.has('ellipses') && S.layers.has('measurements') && many);
+    note.textContent = `Measurement ellipses show when ${num(s.maxEllipses)} or fewer are in view. Zoom in or look back less.`;
+  } catch (e) { if (e.name !== 'AbortError') console.error(e); }
+}
+
+// settle brings everything to full detail, then drops the rough picture.
+let settling = 0;
+async function settle() {
+  if (!S.set) return;
+  const id = ++settling;
+  saveState(); refreshSummary(); refreshDetails(); refreshTasks();
+  await Promise.all([refreshTiles(), refreshOverlay()]);
+  if (id === settling && !busy()) { frame?.remove(); frame = null; setRough(false); }
+}
+const setRough = on => { for (const p of ['meas', 'over']) map.getPane(p).style.visibility = on ? 'hidden' : ''; };
+const busy = () => S.playing || moving;
+
+/* ---- while time is moving: one rough picture for the whole screen ---- */
+
+let moving = false, wanted = false, inFlight = false, idle;
+async function rough(t) {
+  const q = query({ t });
+  if (S.layers.has('measurements') && S.kinds.size) q.set('layers', q.get('layers') + ',meas');
+  const next = await picture('frame', area(0), q);
+  if (!busy() || next.dead) return;
+  next.addTo(map); frame?.remove(); frame = next; setRough(true); frames++;
+}
+let frames = 0;
+async function scrub() {
+  moving = true; settling++;
+  clearTimeout(idle);
+  idle = setTimeout(() => { moving = false; settle(); }, 250);
+  wanted = true;
+  if (inFlight) return;
+  inFlight = true;
+  while (wanted && moving) { wanted = false; try { await rough(S.t); } catch (e) { trouble(e); break; } }
+  inFlight = false;
+}
+
+// play asks for pictures ahead of need, and shows them in order at an even pace.
+async function play() {
+  let interval = 150, due = performance.now(), shown = S.t, ask = S.t;
+  const queue = [];
+  const push = () => {
+    ask = Math.min(slider.hi, ask + S.speed * interval);
+    const t = Math.round(ask), began = performance.now(), q = query({ t });
+    if (S.layers.has('measurements') && S.kinds.size) q.set('layers', q.get('layers') + ',meas');
+    queue.push({ t, zoom: map.getZoom(), p: picture('frame', area(0), q).then(l => (cost = cost * .7 + (performance.now() - began) * .3, l)).catch(e => e) });
+  };
+  let cost = 200;
+  const token = play.token = {};
+  while (S.playing && play.token === token) {
+    while (queue.length < 3 && ask < slider.hi) push();
+    if (!queue.length) { togglePlay(false); break; }
+    const f = queue.shift(), layer = await f.p;
+    if (!S.playing || play.token !== token) break;
+    if (layer instanceof Error) { trouble(layer); togglePlay(false); break; }
+    await new Promise(r => setTimeout(r, Math.max(0, due - performance.now())));
+    if (!S.playing || play.token !== token) break;
+    interval = Math.max(100, Math.min(1000, cost / 2.5));
+    due = Math.max(performance.now(), due + interval);
+    if (f.zoom === map.getZoom()) { layer.addTo(map); frame?.remove(); frame = layer; setRough(true); frames++; }
+    setTime(f.t, true);
+  }
+}
+function togglePlay(on = !S.playing) {
+  if (on === S.playing) return;
+  if (on) { goLive(false); if (S.t >= slider.end) setTime(slider.lo, true); }
+  S.playing = on;
+  $('play').classList.toggle('playing', on); $('play').ariaLabel = on ? 'Pause' : 'Play';
+  on ? play() : settle();
+}
+
+/* ---- time ---- */
+
+function setTime(t, quiet) {
+  S.t = Math.round(t); slider.t = S.t; slider.draw(); tasksView.draw();
+  const d = new Date(S.t), later = S.t > slider.end + 1000;
+  $('clock-time').textContent = d.toISOString().slice(11, 19);
+  $('clock-date').textContent = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }) + ' UTC' + (later ? ', predicted' : '');
+  if (!quiet) scrub();
+}
+const slider = new Slider($('slider'), {
+  change(t, done) { goLive(false); if (S.playing) togglePlay(false); if (t !== S.t) setTime(t); },
+  axis() { tasksView?.draw(); },
+});
+var tasksView = new TaskTimeline($('tasks-canvas'), slider, t => {
+  goLive(false); if (S.playing) togglePlay(false);
+  if (S.t < t.start || S.t >= t.end) setTime(slider.clamp(t.start + 1000), true);
+  select('task', t.id, true);
+});
+
+for (const [id, steps] of [['back', BACK], ['ahead', AHEAD]]) {
+  const input = $(id), out = $(id + '-out');
+  input.max = steps.length - 1;
+  const show = () => { out.textContent = span(S[id]); slider[id] = S[id] * 1000; input.setAttribute('aria-valuetext', span(S[id])); slider.draw(); };
+  let i = steps.findIndex(s => s >= S[id]); input.value = i < 0 ? steps.length - 1 : i; S[id] = steps[input.value];
+  input.addEventListener('input', () => { S[id] = steps[input.value]; show(); if (id === 'ahead') bounds(); S.playing || scrub(); });
+  show();
+}
+
+let liveTimer;
+function goLive(on) {
+  if (on && S.set?.status !== 'live') return;
+  const was = S.live;
+  S.live = on; $('live').classList.toggle('on', on);
+  clearInterval(liveTimer);
+  if (!on) return;
+  if (S.playing) togglePlay(false);
+  const tick = () => {
+    if (document.hidden) return;
+    // Two seconds back, on an even second: arrived, and shared between users.
+    const now = Math.floor((Date.now() - 2000) / 2000) * 2000;
+    bounds(); setTime(now, true); settle();
+  };
+  tick(); liveTimer = setInterval(tick, 4000);
+  if (!was) slider.fit();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.live) goLive(true); });
+
+function bounds() {
+  const lo = Date.parse(S.set.from), end = S.live || S.set.status === 'live' ? Date.now() : Date.parse(S.set.to);
+  // Leave room for the look-ahead, and for a little of the plan.
+  slider.live = S.set.status === 'live';
+  slider.range(lo, end + Math.max(S.ahead * 1000, Math.min((end - lo) * .1, 6 * 3600e3)), end);
+}
+
+/* ---- data ---- */
+
+let histTimer;
+async function histogram() {
+  try {
+    const h = await (await api(`api/histogram/${S.ds}`)).json();
+    slider.step = h.step * 1000; slider.bins = (h.bins || []).map(b => ({ t: Date.parse(b.t), n: b.n })); slider.draw();
+  } catch (e) { console.error(e); }
+}
+async function datasets() { S.sets = await (await api('api/datasets')).json(); return S.sets; }
+
+async function useDataset(name, keepTime) {
+  const set = S.sets.find(s => s.name === name);
+  if (!set) return false;
+  if (S.playing) togglePlay(false);
+  const changed = S.ds !== name;
+  S.ds = name; S.set = set;
+  $('dataset-name').textContent = name === 'live' ? 'Live data' : name;
+  document.querySelector('#dataset .dot').className = 'dot ' + set.status;
+  $('live').hidden = set.status !== 'live'; $('truth-section').hidden = $('scores-open').hidden = !(set.truth > 0);
+  if (!(set.truth > 0)) S.layers.delete('truth');
+  if (changed && !keepTime) { S.sel = ''; S.live = false; slider.lo = 0; }
+  bounds(); histogram(); clearInterval(histTimer); histTimer = setInterval(histogram, 60e3);
+  if (!keepTime || !S.t) {
+    if (set.status === 'live') return goLive(true), true;
+    goLive(false);
+    // Start where the past and the predictions both have something to show.
+    setTime(Math.round((Date.parse(set.from) + (Date.parse(set.to) - Date.parse(set.from)) * .6) / 60e3) * 60e3, true);
+  } else setTime(slider.clamp(S.t), true);
+  settle();
+  return true;
+}
+
+const when = s => new Date(s).toISOString().slice(0, 16).replace('T', ' ');
+function listSets() {
+  const box = $('sets');
+  box.replaceChildren(...S.sets.map(d => {
+    const row = el('div', { className: 'set' + (d.name === S.ds ? ' current' : '') });
+    const text = { live: 'Live', loading: d.message || 'Loading', failed: 'Failed: ' + d.message, ready: '' }[d.status];
+    const facts = [text, d.measurements ? num(d.measurements) + ' measurements' : '', d.truth ? 'with truth' : '',
+      d.measurements ? `${when(d.from)} to ${d.status === 'live' ? 'now' : when(d.to)} UTC` : ''].filter(Boolean).join(' · ');
+    const does = el('div', { className: 'do' });
+    if (d.measurements || d.tracks || d.status === 'live') does.append(el('button', { className: 'field', textContent: 'Open', onclick: () => { $('data-dialog').close(); useDataset(d.name); } }));
+    if (d.prefix && d.status !== 'loading') does.append(el('button', { className: 'field', textContent: 'Load new files', title: 'Load files added to the folder since last time', onclick: () => load(d.prefix, d.name) }));
+    if (d.status !== 'live' && d.status !== 'loading') does.append(el('button', { className: 'field', textContent: 'Remove', onclick: e => remove(d, e.target) }));
+    row.append(el('span', { className: 'dot ' + d.status }), el('strong', { textContent: d.name === 'live' ? 'Live data' : d.name }), does, el('p', { textContent: facts }));
+    return row;
+  }));
+  if (!S.sets.length) box.append(el('p', { className: 'note', textContent: 'Nothing is loaded yet. Load a recording below, or start the live feed.' }));
+}
+async function remove(d, button) {
+  // A second press confirms. The files in S3 are never touched.
+  if (button.textContent === 'Remove') { button.textContent = 'Remove it?'; setTimeout(() => button.textContent = 'Remove', 4000); return; }
+  try { await api('api/datasets/' + d.name, { method: 'DELETE' }); await datasets(); listSets(); toast(`Removed ${d.name}. Its files are still in S3.`); } catch (e) { trouble(e); }
+}
+async function load(prefix, name) {
+  $('load-error').hidden = true;
+  try {
+    await api('api/datasets', { method: 'POST', body: JSON.stringify({ prefix, name }) });
+    setTimeout(pollSets, 300);
+  } catch (e) { $('load-error').textContent = e.message; $('load-error').hidden = false; }
+}
+let setsTimer;
+async function pollSets() {
+  clearTimeout(setsTimer);
+  try { await datasets(); } catch (e) { return trouble(e); }
+  if ($('data-dialog').open) listSets();
+  const mine = S.sets.find(s => s.name === S.ds);
+  if (mine && S.set && mine.status !== 'live' && (mine.measurements !== S.set.measurements || mine.status !== S.set.status)) useDataset(S.ds, true);
+  if ($('data-dialog').open || S.sets.some(s => s.status === 'loading')) setsTimer = setTimeout(pollSets, 2500);
+}
+$('dataset').onclick = async () => {
+  $('data-dialog').showModal(); listSets(); pollSets();
+  try { $('prefixes').replaceChildren(...(await (await api('api/recordings')).json()).map(p => el('option', { value: p }))); } catch (e) { console.error(e); }
+};
+$('load-form').onsubmit = e => { e.preventDefault(); load($('prefix').value.trim(), $('load-name').value.trim()); };
+$('scores-open').onclick = async () => {
+  $('scores-dialog').showModal(); $('scores-body').textContent = 'Loading…';
+  try { showScores($('scores-body'), await (await api(`api/scores/${S.ds}`)).json()); } catch (e) { $('scores-body').textContent = e.message; }
+};
+for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', e => { if (e.target === d) d.close(); });
+
+/* ---- layers ---- */
+
+function showLayers() {
+  for (const b of document.querySelectorAll('[data-layer]')) b.checked = S.layers.has(b.dataset.layer);
+  for (const b of document.querySelectorAll('[data-kind]')) b.checked = S.kinds.has(b.dataset.kind);
+  $('mode').value = S.mode; $('conf').value = S.conf;
+  $('scale').hidden = S.mode === 'type';
+  if (S.mode !== 'type') document.querySelectorAll('#scale .ends span').forEach((s, i) => s.textContent = SCALES[S.mode][i]);
+}
+$('layers').addEventListener('change', e => {
+  const b = e.target, put = (set, v) => b.checked ? set.add(v) : set.delete(v);
+  if (b.dataset.layer) put(S.layers, b.dataset.layer);
+  else if (b.dataset.kind) put(S.kinds, b.dataset.kind);
+  else S[b.id] = b.value;
+  showLayers(); S.playing || settle();
+});
+$('layers-toggle').onclick = e => { const open = $('layers-body').hidden; $('layers-body').hidden = !open; e.target.ariaExpanded = open; };
+
+/* ---- looking things up ---- */
+
+const box = $('details-body');
+function select(kind, id, fly) {
+  S.sel = kind ? `${kind}:${id}` : ''; tasksView.sel = kind === 'task' ? id : null; tasksView.draw();
+  if (!kind) $('details').hidden = true;
+  S.playing || settle().then(() => fly && flyTo());
+}
+let spot = null;
+const flyTo = () => { if (spot) map.setView([spot.lat, spot.lon], Math.max(map.getZoom(), S.sel.startsWith('task') || S.sel.startsWith('sat') ? 4 : 6)); };
+const facts = list => { const d = el('dl'); for (const f of list || []) d.append(el('dt', { textContent: f.name }), el('dd', { textContent: f.value })); return d; };
+let detailsFor = 0;
+async function refreshDetails() {
+  if (!S.sel) return;
+  const id = ++detailsFor;
+  try {
+    const e = await (await api(`api/entity/${S.ds}?${query()}`)).json();
+    if (id !== detailsFor || !S.sel) return;
+    spot = e.lat != null ? e : null;
+    box.replaceChildren(el('h2', { textContent: e.title }), el('p', { textContent: e.note }), facts(e.facts));
+    const does = el('div', { className: 'actions' });
+    if (spot) does.append(el('button', { className: 'field', textContent: 'Go to it', onclick: flyTo }));
+    if (e.start) does.append(el('button', { className: 'field', textContent: 'Go to its start', onclick: () => { goLive(false); setTime(slider.clamp(e.start + 1000)); } }));
+    if (does.children.length) box.append(does);
+    $('details').hidden = false;
+  } catch (e) { if (e.name !== 'AbortError') { S.sel = ''; $('details').hidden = true; } }
+}
+document.querySelector('#details .close').onclick = () => select('');
+
+const lookup = async (ll, layers, signal) => (await api(`api/pick/${S.ds}?${new URLSearchParams({ ...Object.fromEntries(query({ layers })), lon: ll.lng, lat: ll.lat, z: map.getZoom() })}`, { signal })).json();
+map.on('click', async e => {
+  if (!S.set) return;
+  try {
+    const hits = await lookup(e.latlng, [...S.layers].join());
+    if (!hits.length) return S.sel ? select('') : $('details').hidden = true;
+    const first = hits[0];
+    if (first.kind !== 'measurement' && hits.filter(h => h.kind !== 'task' || first.kind === 'task').length === 1) return select(first.kind, first.id);
+    if (S.sel) { S.sel = ''; settle(); }
+    detailsFor++;
+    box.replaceChildren(el('h2', { textContent: 'At this point' }), el('p', { textContent: hits.length + (hits.length === 1 ? ' thing found' : ' things found') }),
+      ...hits.map(h => {
+        const b = el('button', { className: 'hit' }, h.title, el('small', { textContent: h.note }));
+        b.onclick = () => h.kind === 'measurement'
+          ? box.replaceChildren(el('h2', { textContent: h.title }), el('p', { textContent: h.note }), facts(h.data)) : select(h.kind, h.id);
+        return b;
+      }));
+    $('details').hidden = false;
+  } catch (err) { trouble(err); }
+});
+
+const tip = L.tooltip({ className: 'tip', direction: 'right', offset: [12, 0] });
+let hoverTimer, hoverAbort;
+map.on('mousemove', e => {
+  clearTimeout(hoverTimer);
+  if (!S.set || busy()) return;
+  hoverTimer = setTimeout(async () => {
+    hoverAbort?.abort(); hoverAbort = new AbortController();
+    try {
+      const hits = await lookup(e.latlng, [...S.layers].filter(l => l !== 'measurements').join(), hoverAbort.signal);
+      const h = hits[0];
+      map.getContainer().classList.toggle('picking', !!h);
+      if (h && h.kind !== 'task') tip.setLatLng([h.lat, h.lon]).setContent(el('span', { textContent: `${h.title}, ${h.note}` })).addTo(map);
+      else tip.remove();
+    } catch { /* a lookup that no longer matters */ }
+  }, 90);
+});
+map.on('mouseout movestart', () => { clearTimeout(hoverTimer); tip.remove(); });
+
+let searchTimer;
+$('search').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  const text = $('search').value.trim(), list = $('results');
+  if (text.length < 2 || !S.set) { list.hidden = true; return; }
+  searchTimer = setTimeout(async () => {
+    try {
+      const hits = await (await api(`api/search/${S.ds}?${query({ q: text })}`)).json();
+      list.replaceChildren(...hits.map(h => el('li', {}, el('button', { onclick: () => { list.hidden = true; $('search').value = ''; select(h.kind, h.id, true); } }, h.title, el('small', { textContent: h.note })))));
+      if (!hits.length) list.append(el('p', { textContent: 'Nothing found at the selected time' }));
+      list.hidden = false;
+    } catch (e) { trouble(e); }
+  }, 200);
+});
+$('search').addEventListener('keydown', e => { if (e.key === 'Enter') $('results').querySelector('button')?.click(); if (e.key === 'Escape') $('results').hidden = true; });
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.search')) $('results').hidden = true; });
+
+/* ---- task timeline ---- */
+
+let tasksKey = '';
+async function refreshTasks() {
+  if ($('tasks-panel').hidden) return;
+  // The plan as known at the selected time changes only now and then.
+  const key = [S.ds, Math.floor(S.t / 60e3), S.layers.has('actual'), slider.lo, S.set.measurements].join();
+  if (key !== tasksKey) {
+    tasksKey = key;
+    try { tasksView.tasks = await (await api(`api/tasks/${S.ds}?${query({ from: Math.round(slider.lo), to: Math.round(slider.hi) + 864e5 })}`)).json(); } catch (e) { tasksKey = ''; return console.error(e); }
+  }
+  tasksView.draw();
+}
+$('tasks-toggle').onclick = e => {
+  const open = $('tasks-panel').hidden; $('tasks-panel').hidden = !open; e.target.ariaExpanded = open; e.target.classList.toggle('on', open);
+  map.invalidateSize({ pan: false }); refreshTasks();
+};
+
+/* ---- controls ---- */
+
+$('play').onclick = () => togglePlay();
+$('speed').value = [...$('speed').options].some(o => +o.value === S.speed) ? S.speed : 60;
+$('speed').onchange = e => { S.speed = +e.target.value; };
+$('live').onclick = () => goLive(!S.live);
+$('fit').onclick = () => slider.fit();
+$('slider').addEventListener('keydown', e => {
+  const d = { ArrowLeft: -1, ArrowRight: 1, PageDown: -40, PageUp: 40 }[e.key];
+  if (d) { e.preventDefault(); slider.nudge(d * (e.shiftKey ? 10 : 2)); }
+  if (e.key === 'Home') slider.set(slider.lo); if (e.key === 'End') slider.set(slider.end);
+});
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input:not([type=range]):not([type=checkbox]),select,dialog') || e.ctrlKey || e.metaKey) return;
+  if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); togglePlay(); }
+  if (e.key === 'l') goLive(true);
+  if (e.key === 'Escape') select('');
+});
+map.on('moveend', () => { if (S.playing) return; settle(); });
+map.on('zoomstart', () => { frame?.remove(); frame = null; if (!S.playing) setRough(false); });
+new ResizeObserver(() => map.invalidateSize({ pan: false })).observe($('map'));
+
+showLayers();
+try {
+  await datasets();
+  const t = start.get('t');
+  if (t && t !== 'live') S.t = +t || 0;
+  const want = S.ds && S.sets.some(s => s.name === S.ds) ? S.ds
+    : (S.sets.find(s => s.status === 'live' && s.measurements) || S.sets.find(s => s.measurements) || S.sets[0])?.name;
+  if (want) { const keep = S.t > 0; S.ds = keep ? want : ''; await useDataset(want, keep); } else $('dataset').click();
+  if (S.sets.some(s => s.status === 'loading')) pollSets();
+} catch (e) { trouble(e); }
+
+window.viz = { S, map, stats: () => ({ frames }), slider, settle }; // for tests and the console

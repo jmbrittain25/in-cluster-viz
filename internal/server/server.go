@@ -60,7 +60,7 @@ type Server struct {
 
 func New(ctx context.Context, st *store.Store, obj *objstore.Store, stale time.Duration) *Server {
 	return &Server{
-		d:  &data{st: st, stale: stale, plans: map[string]*plan{}, cache: newCache(256 << 20)},
+		d:  &data{st: st, stale: stale, plans: map[string]*plan{}, cache: newCache(512 << 20)},
 		st: st, obj: obj, tiles: newCache(256 << 20), draw: make(chan struct{}, runtime.GOMAXPROCS(0)), base: ctx,
 	}
 }
@@ -254,10 +254,13 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 	if q.set.Status != "live" {
 		key += fmt.Sprint(q.set.Measurements)
 	}
-	control := "private, max-age=300"
+	control, ttl := "private, max-age=300", time.Duration(0)
 	if q.fresh() {
-		control = "no-store"
-	} else if b, ok := s.tiles.get(key); ok {
+		// Pages snap the live time to the same steps, so a short-lived copy
+		// serves everyone who is watching.
+		control, ttl = "no-store", 5*time.Second
+	}
+	if b, ok := s.tiles.get(key); ok {
 		return sendPNG(w, b.([]byte), control)
 	}
 	size := render.PointSize(z)
@@ -281,9 +284,7 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	if !q.fresh() {
-		s.tiles.put(key, b, len(b), 0)
-	}
+	s.tiles.put(key, b, len(b), ttl)
 	return sendPNG(w, b, control)
 }
 
@@ -334,7 +335,13 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 	if q.layers["meas"] {
 		half := store.View{Level: v.Level - 1, X0: v.X0 >> 1, Y0: v.Y0 >> 1, W: v.W/2 + 1, H: v.H/2 + 1}
 		g.Go(func() (err error) {
-			pix, err = s.st.Pixels(ctx, q.set.Name, half, q.window(), q.filter, q.mode)
+			// The far end of the window has faded out, so starting it on a whole
+			// minute is not visible, and saves reading single measurements there.
+			win := q.window()
+			if win.To.Sub(win.From) > 5*time.Minute {
+				win.From = win.From.Truncate(time.Minute)
+			}
+			pix, err = s.st.Pixels(ctx, q.set.Name, half, win, q.filter, q.mode)
 			return
 		})
 	}
@@ -415,7 +422,7 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	}
 	if q.layers["tracks"] && q.layers["trails"] && back > 0 {
 		g.Go(func() (err error) {
-			sc.Trails, err = s.st.Trails(ctx, "tracks", "", q.set.Name, store.Window{From: q.at.Add(-back), To: q.at}, q.filter.Kinds, trailStep(back))
+			sc.Trails, err = s.d.trails(ctx, q.set, store.Window{From: q.at.Add(-back), To: q.at}, q.filter.Kinds, trailStep(back))
 			return
 		})
 	}

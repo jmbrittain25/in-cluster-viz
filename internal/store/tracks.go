@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ClickHouse/ch-go"
+	"github.com/ClickHouse/ch-go/proto"
 	"github.com/akhenakh/sgp4"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/orbit"
@@ -41,41 +43,60 @@ func buckets(from, to time.Time) string {
 
 func kindIn(kinds []wire.Kind) string { return Filter{Kinds: kinds}.kindSQL() }
 
-// TracksAt returns every track as it was known at a moment: its newest report
-// issued by then, unless that is older than stale.
-func (s *Store) TracksAt(ctx context.Context, dataset string, at time.Time, stale time.Duration, projections bool) ([]Track, error) {
-	proj := "[]::Array(DateTime64(3, 'UTC')), []::Array(Float64), []::Array(Float64), []::Array(Float32), []::Array(Float32), []::Array(Float32), []::Array(Float32)"
-	if projections {
-		proj = "proj_t, proj_lon, proj_lat, proj_alt, pee, pen, pnn"
+// Block is how much of the track history is fetched and cached at a time. It
+// matches the sort key's time step.
+const Block = 10 * time.Minute
+
+// Reports returns every track report whose state time is in one block, sorted
+// by track and then time.
+func (s *Store) Reports(ctx context.Context, dataset string, block time.Time) ([]Track, error) {
+	var (
+		id                  proto.ColStr
+		kind                proto.ColUInt8
+		t, issued           proto.ColInt64
+		lon, lat            proto.ColFloat64
+		f                   [11]proto.ColFloat32
+		pt                  = proto.NewArray[int64](new(proto.ColInt64))
+		plon, plat          = proto.NewArray[float64](new(proto.ColFloat64)), proto.NewArray[float64](new(proto.ColFloat64))
+		palt, pee, pen, pnn = proto.NewArray[float32](new(proto.ColFloat32)), proto.NewArray[float32](new(proto.ColFloat32)), proto.NewArray[float32](new(proto.ColFloat32)), proto.NewArray[float32](new(proto.ColFloat32))
+	)
+	cols := []string{"track", "toUInt8(kind)", "toUnixTimestamp64Milli(t)", "toUnixTimestamp64Milli(issued)", "lon", "lat"}
+	data := []proto.ColResult{&id, &kind, &t, &issued, &lon, &lat}
+	for i, c := range []string{"alt", "ve", "vn", "vu", "cee", "cen", "cnn", "cuu", "vee", "ven", "vnn"} {
+		cols, data = append(cols, c), append(data, &f[i])
 	}
-	rows, err := s.Conn.Query(ctx, fmt.Sprintf(`SELECT track, toUInt8(kind), t, issued, lon, lat, alt, ve, vn, vu, cee, cen, cnn, cuu, vee, ven, vnn,
-			%s
-		FROM tracks WHERE dataset = %s AND %s AND t > %s AND t <= %s AND issued <= %s
-		ORDER BY track, t DESC LIMIT 1 BY track`, proj, quote(dataset), buckets(at.Add(-stale), at), ts(at.Add(-stale)), ts(at), ts(at)))
-	if err != nil {
-		return nil, err
+	cols = append(cols, "arrayMap(x -> toUnixTimestamp64Milli(x), proj_t)", "proj_lon", "proj_lat", "proj_alt", "pee", "pen", "pnn")
+	data = append(data, pt, plon, plat, palt, pee, pen, pnn)
+	res := make(proto.Results, len(cols))
+	for i := range cols {
+		name := fmt.Sprintf("c%d", i)
+		cols[i] += " AS " + name
+		res[i] = proto.ResultColumn{Name: name, Data: data[i]}
 	}
-	defer rows.Close()
 	var out []Track
-	for rows.Next() {
-		var t Track
-		var k uint8
-		var pt []time.Time
-		var plon, plat []float64
-		var palt, pee, pen, pnn []float32
-		if err := rows.Scan(&t.ID, &k, &t.T, &t.Issued, &t.Lon, &t.Lat, &t.Alt, &t.VE, &t.VN, &t.VU, &t.EE, &t.EN, &t.NN, &t.UU,
-			&t.VEE, &t.VEN, &t.VNN, &pt, &plon, &plat, &palt, &pee, &pen, &pnn); err != nil {
-			return nil, err
-		}
-		t.Kind = wire.Kind(k)
-		for i := range pt {
-			if i < len(plon) && i < len(plat) && i < len(palt) && i < len(pnn) {
-				t.Projected = append(t.Projected, Projection{pt[i], plon[i], plat[i], palt[i], pee[i], pen[i], pnn[i]})
+	err := s.fast.Do(ctx, ch.Query{
+		Body: fmt.Sprintf("SELECT %s FROM tracks WHERE dataset = %s AND toStartOfTenMinutes(t) = %s ORDER BY track, t",
+			strings.Join(cols, ", "), quote(dataset), ts(block)),
+		Result: res,
+		OnResult: func(context.Context, proto.Block) error {
+			for i := 0; i < id.Rows(); i++ {
+				r := Track{ID: id.Row(i), Kind: wire.Kind(kind[i]), T: time.UnixMilli(t[i]).UTC(), Issued: time.UnixMilli(issued[i]).UTC(), Lon: lon[i], Lat: lat[i],
+					Alt: f[0][i], VE: f[1][i], VN: f[2][i], VU: f[3][i], EE: f[4][i], EN: f[5][i], NN: f[6][i], UU: f[7][i], VEE: f[8][i], VEN: f[9][i], VNN: f[10][i]}
+				if n := len(out); n > 0 && out[n-1].ID == r.ID {
+					r.ID = out[n-1].ID // one string for a track, not one for each report
+				}
+				pts, x, y, z, a, b, c := pt.Row(i), plon.Row(i), plat.Row(i), palt.Row(i), pee.Row(i), pen.Row(i), pnn.Row(i)
+				n := min(len(pts), len(x), len(y), len(z), len(a), len(b), len(c))
+				r.Projected = make([]Projection, n)
+				for k := range r.Projected {
+					r.Projected[k] = Projection{time.UnixMilli(pts[k]).UTC(), x[k], y[k], z[k], a[k], b[k], c[k]}
+				}
+				out = append(out, r)
 			}
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+			return nil
+		},
+	})
+	return out, err
 }
 
 // Trail is the path of one track or true object.

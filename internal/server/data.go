@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -22,6 +23,10 @@ type plan struct {
 	ids    []string
 	satsBy map[string]*orbit.History
 }
+
+// cachedTrail is the longest trail traced from reports held in memory. Longer
+// ones are thinned by the database.
+const cachedTrail = 2 * time.Hour
 
 type data struct {
 	st    *store.Store
@@ -144,25 +149,133 @@ func order(p render.Phase) int { return [3]int{0, 2, 1}[p] }
 // tracksAt returns the tracks as known at a moment, moved along the tracker's
 // own projection from the last report to that moment.
 func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time) ([]store.Track, error) {
-	key := fmt.Sprintf("tracks|%s|%d|%d", set.Name, set.Tracks, at.UnixMilli())
+	// Past the end of the data, show what the last reports predicted.
+	known := at
+	if set.Status != "live" && at.After(set.To) {
+		known = set.To
+	} else if now := time.Now(); at.After(now) {
+		known = now.Truncate(2 * time.Second)
+	}
+	key := fmt.Sprintf("tracks|%s|%d|%d|%d", set.Name, set.Tracks, at.UnixMilli(), known.UnixMilli())
 	if v, ok := d.cache.get(key); ok {
 		return v.([]store.Track), nil
 	}
-	ts, err := d.st.TracksAt(ctx, set.Name, at, d.stale, true)
+	ts, err := d.newest(ctx, set, known)
 	if err != nil {
 		return nil, err
 	}
-	size := 0
-	for i := range ts {
-		moveTo(&ts[i], at)
-		size += 250 + 48*len(ts[i].Projected)
+	keep := ts[:0]
+	for _, t := range ts {
+		last := t.T
+		if n := len(t.Projected); n > 0 {
+			last = t.Projected[n-1].T
+		}
+		if at.Sub(last) > d.stale {
+			continue // further ahead than the tracker looked
+		}
+		moveTo(&t, at)
+		keep = append(keep, t)
 	}
-	ttl := 10 * time.Minute
+	ttl := time.Minute
 	if set.Status != "ready" {
 		ttl = 2 * time.Second
 	}
-	d.cache.put(key, ts, size, ttl)
-	return ts, nil
+	d.cache.put(key, keep, 200*len(keep), ttl)
+	return keep, nil
+}
+
+// newest picks each track's latest report known at a moment. Reports come from
+// the cache in blocks, so that scrubbing does not ask the database each time.
+func (d *data) newest(ctx context.Context, set *store.Dataset, at time.Time) ([]store.Track, error) {
+	from := at.Add(-d.stale)
+	best := map[string]int{}
+	var out []store.Track
+	for b := from.Truncate(store.Block); !b.After(at); b = b.Add(store.Block) {
+		rs, err := d.reports(ctx, set, b)
+		if err != nil {
+			return nil, err
+		}
+		if out == nil {
+			out = make([]store.Track, 0, len(rs)/3+16)
+		}
+		for i := range rs {
+			r := &rs[i]
+			if !r.T.After(from) || r.T.After(at) || r.Issued.After(at) {
+				continue
+			}
+			if k, ok := best[r.ID]; ok {
+				out[k] = *r
+			} else {
+				best[r.ID] = len(out)
+				out = append(out, *r)
+			}
+		}
+	}
+	return out, nil
+}
+
+// trails traces every track over a window from the cached reports.
+func (d *data) trails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind, step time.Duration) ([]store.Trail, error) {
+	if w.To.Sub(w.From) > cachedTrail {
+		return d.st.Trails(ctx, "tracks", "", set.Name, w, kinds, step)
+	}
+	want := func(k wire.Kind) bool { return len(kinds) == 0 || slices.Contains(kinds, k) }
+	from, to, gap := w.From.UnixMilli(), w.To.UnixMilli(), max(1, step.Milliseconds())
+	index := map[string]int{}
+	var out []store.Trail
+	for b := w.From.Truncate(store.Block); !b.After(w.To); b = b.Add(store.Block) {
+		rs, err := d.reports(ctx, set, b)
+		if err != nil {
+			return nil, err
+		}
+		cur := -1
+		for i := range rs { // sorted by track, then time
+			r := &rs[i]
+			t := r.T.UnixMilli()
+			if t < from || t > to || !want(r.Kind) {
+				continue
+			}
+			if cur < 0 || out[cur].ID != r.ID {
+				k, ok := index[r.ID]
+				if !ok {
+					k = len(out)
+					index[r.ID] = k
+					out = append(out, store.Trail{ID: r.ID, Kind: r.Kind})
+				}
+				cur = k
+			}
+			o := &out[cur]
+			if n := len(o.T); n > 0 && o.T[n-1]/gap == t/gap {
+				continue
+			}
+			o.T, o.Lon, o.Lat = append(o.T, t), append(o.Lon, r.Lon), append(o.Lat, r.Lat)
+		}
+	}
+	return out, nil
+}
+
+func (d *data) reports(ctx context.Context, set *store.Dataset, block time.Time) ([]store.Track, error) {
+	key := fmt.Sprintf("reports|%s|%d|%d", set.Name, set.Created.UnixMilli(), block.Unix())
+	if set.Status != "live" {
+		key += fmt.Sprint("|", set.Tracks)
+	}
+	if v, ok := d.cache.get(key); ok {
+		return v.([]store.Track), nil
+	}
+	rs, err := d.st.Reports(ctx, set.Name, block)
+	if err != nil {
+		return nil, err
+	}
+	ttl := time.Duration(0)
+	if set.Status == "loading" || (set.Status == "live" && time.Since(block) < store.Block+2*time.Minute) {
+		ttl = 3 * time.Second // more may be on the way
+	}
+	size := 0
+	for i := range rs {
+		size += 260 + 64*len(rs[i].Projected)
+	}
+	d.cache.put(key, rs, size, ttl)
+	return rs, nil
 }
 
 func moveTo(t *store.Track, at time.Time) {
@@ -173,6 +286,17 @@ func moveTo(t *store.Track, at time.Time) {
 			continue
 		}
 		q := render.Between(prev, p, at)
+		if prev.T.Equal(t.T) {
+			// Uncertainty grows slowly at first, so a straight line between the
+			// two covariances would be far too wide. Grow it from the velocity
+			// covariance, and spread what is left over as cubed time.
+			dt, k := float32(at.Sub(t.T).Seconds()), float32(p.T.Sub(t.T).Seconds())
+			grow := func(p0, v, p1 float32) float32 {
+				f := dt / k
+				return p0 + v*dt*dt + (p1-p0-v*k*k)*f*f*f
+			}
+			q.EE, q.EN, q.NN = grow(t.EE, t.VEE, p.EE), grow(t.EN, t.VEN, p.EN), grow(t.NN, t.VNN, p.NN)
+		}
 		t.Lon, t.Lat, t.Alt, t.EE, t.EN, t.NN = q.Lon, q.Lat, q.Alt, q.EE, q.EN, q.NN
 		return
 	}

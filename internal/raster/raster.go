@@ -3,10 +3,8 @@
 package raster
 
 import (
-	"bytes"
 	"image"
 	"image/color"
-	"image/png"
 	"math"
 	"sync"
 
@@ -360,41 +358,6 @@ func (c *Canvas) Text(s string, x, y, size float64, col, halo RGB, alpha float64
 
 // Measure returns the width of a label in pixels.
 func Measure(s string, size float64) float64 { return float64(len(s)) * size * 0.55 }
-
-var encoder = png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: &pool{}}
-
-type pool struct{ p sync.Pool }
-
-func (p *pool) Get() *png.EncoderBuffer  { b, _ := p.p.Get().(*png.EncoderBuffer); return b }
-func (p *pool) Put(b *png.EncoderBuffer) { p.p.Put(b) }
-
-// PNG encodes the canvas. The canvas must not be drawn on afterwards.
-func (c *Canvas) PNG() []byte {
-	var b bytes.Buffer
-	r := image.Rect(0, 0, c.W, c.H)
-	opaque := true
-	for i := 3; i < len(c.Pix); i += 4 {
-		a := uint32(c.Pix[i])
-		if a == 255 {
-			continue
-		}
-		opaque = false
-		if a == 0 {
-			continue
-		}
-		for k := i - 3; k < i; k++ {
-			c.Pix[k] = uint8(min(255, (uint32(c.Pix[k])*255+a/2)/a))
-		}
-	}
-	var img image.Image = &image.NRGBA{Pix: c.Pix, Stride: c.W * 4, Rect: r}
-	if opaque {
-		img = &image.RGBA{Pix: c.Pix, Stride: c.W * 4, Rect: r}
-	}
-	if err := encoder.Encode(&b, img); err != nil {
-		panic(err) // a bytes.Buffer cannot fail
-	}
-	return b.Bytes()
-}
 
 // EllipsePoints traces an ellipse with n sides. angle is anticlockwise from
 // east; canvas y grows downwards.
