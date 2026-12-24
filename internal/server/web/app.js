@@ -353,11 +353,30 @@ function listSets() {
 let found = []; // none yet: still looking
 function listFound() {
   if (!found.length) return;
-  const rest = found.filter(p => !S.sets.some(d => d.prefix === p));
-  $('found').replaceChildren(...rest.map(p => el('div', { className: 'set' },
-    el('strong', { textContent: p }),
-    el('button', { className: 'field', textContent: 'Load', ariaLabel: 'Load ' + p, onclick: e => { e.target.disabled = true; load(p, '').then(() => e.target.disabled = false); } }))));
+  // The archive of live data holds a folder a day. Offer those as one, with the
+  // days to choose from, since much of what happens runs past midnight UTC.
+  const daily = new Map();
+  for (const p of found) if (/\/\d{4}-\d\d-\d\d$/.test(p)) daily.set(p.slice(0, -11), [...daily.get(p.slice(0, -11)) || [], p]);
+  const single = found.filter(p => !(daily.get(p.slice(0, -11))?.length > 1) && !S.sets.some(d => d.prefix === p));
+  const row = (name, more, prefix) => el('div', { className: 'set' }, el('strong', { textContent: name }), ...more,
+    el('button', { className: 'field', textContent: 'Load', ariaLabel: 'Load ' + name, onclick: e => { e.target.disabled = true; load(prefix(), '').then(() => e.target.disabled = false); } }));
+  if ($('found').contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return; // someone is choosing
+  $('found').replaceChildren(...[...daily].filter(([, ps]) => ps.length > 1).map(([root, ps]) => {
+    const days = ps.map(p => p.slice(-10)), was = chosen[root] ||= [days.at(-1), days.at(-1)];
+    const pick = (i, label) => {
+      const s = el('select', { className: 'field', ariaLabel: label, onchange: e => { was[i] = e.target.value; if (was[0] > was[1]) was[1 - i] = was[i]; a.value = was[0]; b.value = was[1]; } },
+        ...days.map(d => el('option', { value: d, textContent: d })));
+      s.value = was[i];
+      return s;
+    };
+    const a = pick(0, 'First day'), b = pick(1, 'Last day');
+    return row(root, [el('span', { className: 'days' }, a, ' to ', b)], () => {
+      const want = days.filter(d => d >= was[0] && d <= was[1]);
+      return want.length > 1 ? `${root}/{${want}}` : `${root}/${want[0]}`;
+    });
+  }), ...single.map(p => row(p, [], () => p)));
 }
+const chosen = {}; // first and last day by folder
 async function remove(d, button) {
   // A second press confirms. The files in S3 are never touched.
   if (button.textContent === 'Remove') { button.textContent = 'Remove it?'; setTimeout(() => button.textContent = 'Remove', 4000); return; }

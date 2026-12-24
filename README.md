@@ -220,7 +220,9 @@ Against a recording, as often as you like:
 Against the live simulation: stop the stand-in with `docker compose stop tracker`, and
 let yours read the topic `measurements` and write to `tracks` at `localhost:19092`.
 Truth stays out of Kafka, but goes to the archive. To score a day, load
-`archive/live/<date>`.
+`archive/live/<date>`. For something that ran past midnight UTC, choose the first
+and last day in the page, or load `'archive/live/{2026-12-23,2026-12-24}'`. Loading
+`archive/live` itself takes every day there is.
 
 The bucket is at http://localhost:7070, with the keys in `.env.dev`.
 

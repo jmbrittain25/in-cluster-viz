@@ -546,7 +546,7 @@ func (s *Server) loadDataset(w http.ResponseWriter, r *http.Request) error {
 		return badRequest("choose a prefix")
 	}
 	if in.Name == "" {
-		in.Name = path.Base(in.Prefix)
+		in.Name = store.NameFor(in.Prefix)
 	}
 	if !store.ValidName(in.Name) || in.Name == store.Live {
 		return badRequest("a name may use letters, digits, dots, dashes and underscores, and cannot be \"live\"")

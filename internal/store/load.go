@@ -76,8 +76,80 @@ func readPart(ctx context.Context, os *objstore.Store, prefix string) (part, err
 	return p, nil
 }
 
-// readParts finds the files of a recording, and those it takes from its base.
+// expand lists the recordings that a prefix names: itself, those between braces
+// at its end, as in archive/live/{2026-12-23,2026-12-24}, or, if it holds none
+// of its own, one for each day, as the archive of live data keeps them.
+func expand(prefix string, folders func(prefix string) ([]string, error)) ([]string, error) {
+	if root, list, ok := strings.Cut(prefix, "{"); ok && strings.HasSuffix(list, "}") {
+		var out []string
+		for _, name := range strings.Split(strings.TrimSuffix(list, "}"), ",") {
+			if name = strings.TrimSpace(name); name != "" && !slices.Contains(out, root+name) {
+				out = append(out, root+name)
+			}
+		}
+		return out, nil
+	}
+	subs, err := folders(prefix + "/")
+	if err != nil {
+		return nil, err
+	}
+	var days []string
+	for _, f := range subs {
+		f = strings.TrimSuffix(f, "/")
+		if _, err := time.Parse(time.DateOnly, path.Base(f)); err == nil {
+			days = append(days, f)
+		}
+	}
+	if len(days) > 0 && len(days) == len(subs) {
+		return days, nil
+	}
+	return []string{prefix}, nil
+}
+
+// NameFor is what a dataset is called when nobody names it.
+func NameFor(prefix string) string {
+	if _, list, ok := strings.Cut(prefix, "{"); ok {
+		names := strings.Split(strings.TrimSuffix(list, "}"), ",")
+		slices.Sort(names)
+		return names[0] + "_to_" + names[len(names)-1]
+	}
+	name := path.Base(prefix)
+	if name == Live {
+		return strings.ReplaceAll(prefix, "/", "-")
+	}
+	return name
+}
+
+// readParts finds the files of the recordings that a prefix names, and those
+// they take from their bases.
 func readParts(ctx context.Context, os *objstore.Store, prefix string) ([]part, error) {
+	prefixes, err := expand(prefix, func(p string) ([]string, error) { return os.Folders(ctx, p) })
+	if err != nil {
+		return nil, err
+	}
+	var out []part
+	for _, p := range prefixes {
+		ps, err := readRecording(ctx, os, p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ps...)
+	}
+	// Two that have the same base must not both bring its files.
+	taken := map[string]bool{}
+	for _, p := range out {
+		for kind, files := range p.files {
+			p.files[kind] = slices.DeleteFunc(files, func(f objstore.Object) bool {
+				again := taken[f.Key]
+				taken[f.Key] = true
+				return again
+			})
+		}
+	}
+	return out, nil
+}
+
+func readRecording(ctx context.Context, os *objstore.Store, prefix string) ([]part, error) {
 	own, err := readPart(ctx, os, prefix)
 	if err != nil {
 		return nil, err
@@ -310,10 +382,14 @@ func stale(parts []part, loaded map[string]string) bool {
 			}
 		}
 	}
-	base := strings.Trim(parts[0].Base, "/") + "/"
+	based := func(key string) bool {
+		return slices.ContainsFunc(parts, func(p part) bool {
+			base := strings.Trim(p.Base, "/")
+			return base != "" && strings.HasPrefix(key, base+"/")
+		})
+	}
 	for key, etag := range loaded {
-		is, ok := now[key]
-		if ok && is != etag || !ok && len(parts) == 2 && strings.HasPrefix(key, base) {
+		if is, ok := now[key]; ok && is != etag || !ok && based(key) {
 			return true
 		}
 	}
