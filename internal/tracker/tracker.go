@@ -13,7 +13,7 @@ import (
 )
 
 type Config struct {
-	ReportSeconds  int       `yaml:"report_seconds"`  // how often every track is reported
+	ReportSeconds  int       `yaml:"report_seconds"`  // how often every track is reported; new ones do not wait for it
 	ProjectMinutes []float64 `yaml:"project_minutes"` // look-ahead of each projected state
 	ConfirmHits    int       `yaml:"confirm_hits"`
 	Prefix         string    `yaml:"prefix"` // keeps ids unique across runs
@@ -52,6 +52,7 @@ type track struct {
 	hits          int
 	born, last    float64
 	confirmed     bool
+	reported      bool
 	dead          bool
 	cell          cellKey
 }
@@ -73,9 +74,13 @@ type Tracker struct {
 	tracks []*track
 	grid   map[cellKey][]*track
 	next   int
-	report float64
+	report float64 // when to report new tracks next
+	all    float64 // when to report all of them next
 	sweep  float64
 }
+
+// newEvery is how many seconds a new track waits for its first report at most.
+const newEvery = 5
 
 func New(cfg Config) *Tracker {
 	return &Tracker{cfg: cfg, grid: map[cellKey][]*track{}}
@@ -93,21 +98,25 @@ func (tr *Tracker) Count() (confirmed, all int) {
 // Process folds in measurements sorted by time and returns the reports that
 // fell due. until is the time (ms) up to which the input is now complete.
 func (tr *Tracker) Process(ms []wire.Measurement, until int64) []wire.Track {
-	step := float64(tr.cfg.ReportSeconds)
+	every := float64(tr.cfg.ReportSeconds)
+	step := min(newEvery, every)
 	var out []wire.Track
 	if tr.report == 0 {
 		first := float64(until) / 1000
 		if len(ms) > 0 {
 			first = float64(ms[0].T) / 1000
 		}
-		tr.report = math.Ceil(first/step) * step
+		tr.report, tr.all = math.Ceil(first/step)*step, math.Ceil(first/every)*every
 	}
 	i := 0
 	for end := float64(until) / 1000; tr.report <= end; tr.report += step {
 		for ; i < len(ms) && float64(ms[i].T)/1000 <= tr.report; i++ {
 			tr.update(&ms[i])
 		}
-		out = append(out, tr.reports(tr.report)...)
+		out = append(out, tr.reports(tr.report, tr.report < tr.all)...)
+		if tr.report >= tr.all {
+			tr.all += every
+		}
 	}
 	for ; i < len(ms); i++ {
 		tr.update(&ms[i])
@@ -430,12 +439,13 @@ func (c *track) correct(m *wire.Measurement, r *geo.Cov3) {
 	}
 }
 
-func (tr *Tracker) reports(t float64) []wire.Track {
-	out := make([]wire.Track, 0, len(tr.tracks))
+func (tr *Tracker) reports(t float64, onlyNew bool) []wire.Track {
+	var out []wire.Track
 	for _, c := range tr.tracks {
-		if !c.confirmed || c.dead {
+		if !c.confirmed || c.dead || onlyNew && c.reported {
 			continue
 		}
+		c.reported = true
 		w := *c
 		w.predict(t)
 		r := wire.Track{ID: fmt.Sprintf("%sT%06d", tr.cfg.Prefix, c.id), Issued: int64(t * 1000), Kind: c.kind, State: w.state()}
