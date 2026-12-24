@@ -18,7 +18,8 @@ docker compose up -d --build
 
 Open http://localhost:8080. Live simulated data appears within a minute: 10,000
 ground, maritime and air objects, 200 satellites and about 5,000 measurements a
-second. To make a recording to look at offline, with its hidden truth:
+second. Tracks follow about two minutes later, once objects have been seen often
+enough. Live data and its archive take about 2 GB of disk an hour. To make a recording to look at offline, with its hidden truth:
 
 ```sh
 docker compose run --rm scenario -duration 6h -prefix scenarios/six-hours
@@ -67,6 +68,26 @@ Measurements are stored in ten-minute, then map-square order, with running
 totals by minute and hour. A picture of a million points reads totals for the
 middle of the time span and single measurements only at its ends, so the result is
 exact, not a sample.
+
+## How fast it is
+
+Measured on one 4-core, 16 GB machine that also ran the browser, Kafka and
+ClickHouse, with a 3-day recording of 641 million measurements and 22 million
+track reports (40 GB in ClickHouse):
+
+| | |
+|---|---|
+| First view of the page | 0.7 to 0.9 s |
+| New tile, 10 to 60 minutes of look-back | 45 to 310 ms |
+| New view, 3 days of look-back | 1.3 to 2 s |
+| Dragging the time slider | 5 to 7 pictures a second; about 3 with 3 days of look-back |
+| Full detail after letting go | 0.3 to 0.5 s; 2 s with 3 days of look-back |
+| Details after a click | under 50 ms |
+| 24 people exploring without pause | a new view in 1.1 s, 95% within 2.1 s |
+| Live data on the map | 2 to 4 s after it was measured |
+| 100,000 measurements a second for 50 s | all stored, at most 2 s behind |
+
+Repeat the last one with `docker compose run --rm load-test`.
 
 ## Connect your own systems
 
@@ -134,6 +155,9 @@ docker build -t in-cluster-viz:dev .      # and push or load it to the cluster
 kubectl apply -k deploy/k8s/demo
 kubectl -n viz port-forward svc/viz 8080:80
 ```
+
+These files pass validation against the Kubernetes schemas but have not run in a
+cluster yet.
 
 ## Develop
 
