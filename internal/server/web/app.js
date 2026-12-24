@@ -53,9 +53,13 @@ const query = (extra = {}) => {
   if (S.sel) q.set('sel', S.sel);
   return q;
 };
+// area is the part of the map in view, in pixels, with a margin. It stays inside
+// the map from north to south: Leaflet would squash a picture that reaches past.
 const area = pad => {
-  const b = map.getPixelBounds(), x = Math.floor(b.min.x) - pad, y = Math.floor(b.min.y) - pad;
-  return { z: map.getZoom(), x, y, w: Math.min(4096, Math.ceil(b.max.x - b.min.x) + 2 * pad), h: Math.min(4096, Math.ceil(b.max.y - b.min.y) + 2 * pad) };
+  const b = map.getPixelBounds(), z = map.getZoom(), world = 256 * 2 ** z;
+  const x = Math.floor(b.min.x) - pad, y = Math.min(world - 1, Math.max(0, Math.floor(b.min.y) - pad));
+  const end = Math.max(y + 1, Math.min(world, Math.ceil(b.max.y) + pad));
+  return { z, x, y, w: Math.min(4096, Math.ceil(b.max.x - b.min.x) + 2 * pad), h: Math.min(4096, end - y) };
 };
 
 async function api(path, opts) {
@@ -373,6 +377,7 @@ $('layers').addEventListener('change', e => {
   showLayers(); S.playing || settle();
 });
 $('layers-toggle').onclick = e => { const open = $('layers-body').hidden; $('layers-body').hidden = !open; e.target.ariaExpanded = open; };
+if (innerWidth < 760) $('layers-toggle').click(); // a phone needs the room for the map
 
 /* ---- looking things up ---- */
 

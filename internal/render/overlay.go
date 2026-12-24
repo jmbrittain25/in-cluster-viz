@@ -279,16 +279,21 @@ func (f *frame) groundTrack(e *orbit.Elements, from, to time.Time) []raster.Poin
 	if f.zoom < 4 {
 		step = time.Minute
 	}
-	n := int(to.Sub(from)/step) + 2
 	type ll struct{ lon, lat float64 }
-	pts := make([]ll, 0, n)
-	for i := 0; i < n; i++ {
-		t := from.Add(time.Duration(i) * step)
-		if t.After(to) {
-			t = to
-		}
+	pts := make([]ll, 0, int(to.Sub(from)/step)+2)
+	for t := from; ; {
+		next := step
 		if lon, lat, _, err := e.Geodetic(t); err == nil {
 			pts = append(pts, ll{lon, lat})
+			if math.Abs(lat) > 60 { // the map stretches turns near the poles
+				next = 15 * time.Second
+			}
+		}
+		if !t.Before(to) {
+			break
+		}
+		if t = t.Add(next); t.After(to) {
+			t = to
 		}
 	}
 	return f.path(len(pts), func(i int) (float64, float64) { return pts[i].lon, pts[i].lat })
