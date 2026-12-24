@@ -373,6 +373,8 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) error {
 		End      int64  `json:"end"`
 		Priority int    `json:"priority"`
 		Moved    bool   `json:"moved"`
+		// West, south, east and north. East is past 180 across the date line.
+		Box [4]float64 `json:"box"`
 	}
 	out := []item{}
 	for _, id := range p.ids {
@@ -384,7 +386,16 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) error {
 		if t == nil || t.Status == "cancelled" || t.End.UnixMilli() < from || t.Start.UnixMilli() > to {
 			continue
 		}
-		out = append(out, item{t.ID, t.Name, t.Start.UnixMilli(), t.End.UnixMilli(), t.Priority, t.Version > 1})
+		box := geo.Box{}
+		for i, p := range t.Polygon {
+			if i == 0 {
+				box = geo.NoBox()
+			}
+			first := t.Polygon[0][0]
+			box.Add(first+math.Remainder(p[0]-first, 360), p[1])
+		}
+		out = append(out, item{t.ID, t.Name, t.Start.UnixMilli(), t.End.UnixMilli(), t.Priority, t.Version > 1,
+			[4]float64{box.Lon0, box.Lat0, box.Lon1, box.Lat1}})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
 	return reply(w, out)

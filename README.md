@@ -90,6 +90,7 @@ little was in memory.
 |---|---|
 | Opening the page, 10 to 60 minutes of look-back | 0.7 to 0.8 s, at worst 1.2 s |
 | Opening the page, 1 to 3 days of look-back | 1 to 1.4 s, at worst 3.2 s |
+| 1,380 tasks, 100 footprints, 9,000 tracks and 15 million measurements in one view | 0.5 s |
 | Dragging the time slider | 9 pictures a second within an hour; 4 to 5 across days (measured with a quarter of the measurements) |
 | Full detail after letting go | 0.4 s; 1.8 s with 3 days of look-back |
 | Details after a click | under 50 ms |

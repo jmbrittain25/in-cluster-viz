@@ -511,6 +511,10 @@ document.addEventListener('pointerdown', e => { if (!e.target.closest('.search')
 
 /* ---- task timeline ---- */
 
+tasksView.onMap = ({ box: [west, south, east, north] }) => {
+  const b = map.getBounds();
+  return [-360, 0, 360].some(d => b.intersects([[south, west + d], [north, east + d]]));
+};
 let tasksKey = '';
 async function refreshTasks() {
   if ($('tasks-panel').hidden) return;
@@ -546,7 +550,7 @@ document.addEventListener('keydown', e => {
   if (e.key === '?') $('help-dialog').showModal();
   if (e.key === 'Escape') select('');
 });
-map.on('moveend', () => { if (S.playing) return; settle(); });
+map.on('moveend', () => { tasksView.draw(); if (S.playing) return; settle(); });
 map.on('zoomstart', () => { frame?.remove(); frame = null; if (!S.playing) setRough(false); });
 new ResizeObserver(() => map.invalidateSize({ pan: false })).observe($('map'));
 

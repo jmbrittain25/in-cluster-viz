@@ -141,8 +141,11 @@ export class Slider {
 // TaskTimeline draws one bar for each task, on the slider's axis.
 export class TaskTimeline {
   constructor(canvas, slider, pick) {
-    Object.assign(this, { canvas, slider, tasks: [], rows: [], sel: null });
-    const find = e => this.rows.find(r => e.offsetY >= r.y && e.offsetY < r.y + 15 && e.offsetX >= r.x0 && e.offsetX <= r.x1);
+    Object.assign(this, { canvas, slider, tasks: [], rows: [], sel: null, onMap: () => true });
+    // The canvas stays in place and shows the rows that the panel is scrolled to.
+    this.panel = canvas.parentElement.parentElement;
+    this.panel.addEventListener('scroll', () => this.draw());
+    const find = e => this.rows.find(r => e.offsetY + this.panel.scrollTop >= r.y && e.offsetY + this.panel.scrollTop < r.y + 15 && e.offsetX >= r.x0 && e.offsetX <= r.x1);
     canvas.addEventListener('click', e => { const r = find(e); if (r) pick(r.task); });
     canvas.addEventListener('pointermove', e => {
       const r = find(e);
@@ -152,22 +155,38 @@ export class TaskTimeline {
     });
   }
   draw() {
-    const s = this.slider, lanes = [], ROW = 17;
-    this.rows = [];
-    for (const t of this.tasks) {
-      const x0 = Math.max(s.x(t.start), PAD), x1 = Math.min(s.x(t.end), this.canvas.clientWidth - PAD);
-      if (x1 < PAD || x0 > this.canvas.clientWidth - PAD || x1 <= x0) continue;
-      let i = lanes.findIndex(end => end < x0 - 2);
-      if (i < 0) i = lanes.push(0) - 1;
-      lanes[i] = Math.max(x1, x0 + 3);
-      this.rows.push({ task: t, x0, x1: Math.max(x1, x0 + 3), y: 6 + i * ROW });
+    // Tasks on the map come first, then those elsewhere.
+    const s = this.slider, ROW = 17, right = this.canvas.clientWidth - PAD;
+    const here = [], elsewhere = [];
+    for (const task of this.tasks) {
+      const x0 = Math.max(s.x(task.start), PAD), x1 = Math.min(s.x(task.end), right);
+      if (x1 >= PAD && x0 <= right && x1 > x0) (task.id === this.sel || this.onMap(task) ? here : elsewhere).push({ task, x0, x1: Math.max(x1, x0 + 3) });
     }
-    const H = Math.max(168, lanes.length * ROW + 12);
-    this.canvas.style.height = H + 'px';
+    let top = 6;
+    const pack = rows => {
+      const lanes = [];
+      for (const r of rows) {
+        let i = lanes.findIndex(end => end < r.x0 - 2);
+        if (i < 0) i = lanes.push(0) - 1;
+        lanes[i] = r.x1; r.y = top + i * ROW;
+      }
+      top += lanes.length * ROW;
+    };
+    pack(here);
+    const heading = here.length || !elsewhere.length ? '' : 'No tasks on this part of the map. ';
+    const line = elsewhere.length ? top + 13 : 0;
+    if (line) { top += 20; pack(elsewhere); }
+    this.rows = here.concat(elsewhere);
+    const H = this.panel.clientHeight;
+    this.panel.firstElementChild.style.height = Math.max(H, top + 6) + 'px';
+    const from = this.panel.scrollTop;
     const [g, w] = size(this.canvas, H), col = css('--task'), now = s.x(s.t);
     g.font = '11px system-ui';
     if (!this.rows.length) { g.fillStyle = css('--soft'); g.fillText('No tasks known in this time range', PAD, 24); }
+    g.translate(0, -from);
+    if (line) { g.fillStyle = css('--soft'); g.fillText(`${heading}Elsewhere: ${elsewhere.length} ${elsewhere.length === 1 ? 'task' : 'tasks'}`, PAD, line); }
     for (const r of this.rows) {
+      if (r.y + ROW < from || r.y > from + H) continue;
       const past = r.task.end <= s.t, next = r.task.start > s.t, sel = r.task.id === this.sel;
       g.globalAlpha = past ? .35 : 1;
       g.beginPath(); g.roundRect(r.x0 + .5, r.y + .5, Math.max(2, r.x1 - r.x0 - 1), 13, 3);
@@ -177,6 +196,6 @@ export class TaskTimeline {
       if (r.x1 - r.x0 > 46) { g.fillStyle = css('--ink'); g.fillText(r.task.name.replace(/ area$/, ''), r.x0 + 5, r.y + 11); }
       g.restore();
     }
-    g.globalAlpha = 1; g.fillStyle = 'rgb(255 255 255 / .8)'; g.fillRect(now - .5, 0, 1, H);
+    g.globalAlpha = 1; g.fillStyle = 'rgb(255 255 255 / .8)'; g.fillRect(now - .5, from, 1, H);
   }
 }
