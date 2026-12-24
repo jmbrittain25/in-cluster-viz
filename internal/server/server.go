@@ -165,18 +165,28 @@ func tileAt(r *http.Request) (z, x, y int, err error) {
 	return
 }
 
+// sharp is how many pixels to draw for each one of the page: 2 for screens that
+// pack their pixels closer.
+func sharp(r *http.Request) int {
+	if r.URL.Query().Get("sharp") == "2" {
+		return 2
+	}
+	return 1
+}
+
 func (s *Server) baseTile(w http.ResponseWriter, r *http.Request) error {
 	z, x, y, err := tileAt(r)
 	if err != nil {
 		return err
 	}
-	key := fmt.Sprintf("base/%d/%d/%d", z, x, y)
+	k := sharp(r)
+	key := fmt.Sprintf("base/%d/%d/%d/%d", k, z, x, y)
 	if b, ok := s.tiles.get(key); ok {
 		return sendPNG(w, b.([]byte), "public, max-age=86400")
 	}
 	var b []byte
 	err = s.drawing(r.Context(), func() {
-		c := raster.New(tileSize, tileSize)
+		c := raster.NewSharp(tileSize, tileSize, k)
 		size := 1 / float64(int(1)<<z)
 		basemap.Draw(c, float64(x)*size, float64(y)*size, size)
 		b = c.PNG(false)
@@ -367,7 +377,11 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 	}
 	var b []byte
 	if err := s.drawing(r.Context(), func() {
-		c := raster.New(v.W, v.H)
+		k := sharp(r)
+		if pix != nil {
+			k = 1 // a rough picture that is only up for a moment
+		}
+		c := raster.NewSharp(v.W, v.H, k)
 		if pix != nil {
 			repeat := 0
 			if int64(v.W) > v.World() {

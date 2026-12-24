@@ -147,3 +147,4 @@ details summary { cursor: pointer; color: var(--soft); margin: 14px 0 6px; }
   #time .bar { flex-wrap: wrap; } .grow { display: none; } #counts, #tasks-toggle, #fit { display: none; } .charts { grid-template-columns: 1fr; }
   .search { flex: 1; } #search { width: 100%; } #dataset { width: 130px; }
 }
+@media (min-resolution: 2dppx) { .leaflet-meas-pane img { image-rendering: pixelated; } }

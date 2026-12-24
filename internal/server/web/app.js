@@ -44,8 +44,9 @@ map.attributionControl.setPrefix('').addAttribution('Map: Natural Earth');
 for (const [name, z] of [['meas', 420], ['over', 440], ['frame', 460]]) {
   const p = map.createPane(name); p.style.zIndex = z; p.style.pointerEvents = 'none';
 }
+const sharp = () => devicePixelRatio >= 1.5 ? 2 : 1; // pixels the server draws for each of ours
 const tileOpts = { tileSize: 512, zoomOffset: -1, minZoom: 2, maxZoom: 14 };
-L.tileLayer('tiles/base/{z}/{x}/{y}.png', { ...tileOpts, keepBuffer: 4 }).addTo(map);
+L.tileLayer('tiles/base/{z}/{x}/{y}.png?sharp=' + sharp(), { ...tileOpts, keepBuffer: 4 }).addTo(map);
 
 const query = (extra = {}) => {
   const q = new URLSearchParams({ t: S.t, back: S.back, ahead: S.ahead, conf: S.conf, layers: [...S.layers].join(), ...extra });
@@ -120,7 +121,7 @@ async function refreshOverlay() {
   overAbort?.abort();
   const ctl = overAbort = new AbortController();
   try {
-    const next = await picture('over', area(160), query(), ctl.signal);
+    const next = await picture('over', area(160), query({ sharp: sharp() }), ctl.signal);
     if (ctl.signal.aborted) return;
     next.addTo(map); over?.remove(); over = next; failing = 0;
   } catch (e) { trouble(e); }

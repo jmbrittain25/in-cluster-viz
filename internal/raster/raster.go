@@ -21,9 +21,12 @@ type RGB struct{ R, G, B uint8 }
 func Hex(v uint32) RGB { return RGB{uint8(v >> 16), uint8(v >> 8), uint8(v)} }
 
 type Canvas struct {
+	// W and H are the size in the units that all drawing calls use.
 	W, H int
-	// Pix is premultiplied RGBA, 4 bytes a pixel.
+	// Pix is premultiplied RGBA, 4 bytes a pixel, in rows of PW pixels.
 	Pix     []uint8
+	PW, PH  int
+	k       float64 // pixels per unit
 	cov     []uint8 // coverage of the stroke being drawn
 	touched []int32
 	vec     *vector.Rasterizer
@@ -31,7 +34,24 @@ type Canvas struct {
 }
 
 func New(w, h int) *Canvas {
-	return &Canvas{W: w, H: h, Pix: make([]uint8, w*h*4)}
+	return NewSharp(w, h, 1)
+}
+
+// NewSharp makes a canvas with k pixels to the unit, for screens that pack
+// their pixels closer.
+func NewSharp(w, h, k int) *Canvas {
+	return &Canvas{W: w, H: h, PW: w * k, PH: h * k, k: float64(k), Pix: make([]uint8, w*h*k*k*4)}
+}
+
+func (c *Canvas) scaled(pts []Point) []Point {
+	if c.k == 1 {
+		return pts
+	}
+	out := make([]Point, len(pts))
+	for i, p := range pts {
+		out[i] = Point{p.X * c.k, p.Y * c.k}
+	}
+	return out
 }
 
 // Fill paints the whole canvas opaque.
@@ -55,17 +75,11 @@ func (c *Canvas) blend(i int, col RGB, a uint32) {
 	p[3] = uint8((255*a + uint32(p[3])*na + 127) / 255)
 }
 
-// Set blends one whole pixel.
-func (c *Canvas) Set(x, y int, col RGB, alpha float64) {
-	if x >= 0 && y >= 0 && x < c.W && y < c.H {
-		c.blend(y*c.W+x, col, uint32(alpha*255+0.5))
-	}
-}
-
 // Disc draws a filled circle.
 func (c *Canvas) Disc(x, y, r float64, col RGB, alpha float64) {
-	x0, x1 := max(0, int(x-r-1)), min(c.W-1, int(x+r+1))
-	y0, y1 := max(0, int(y-r-1)), min(c.H-1, int(y+r+1))
+	x, y, r = x*c.k, y*c.k, r*c.k
+	x0, x1 := max(0, int(x-r-1)), min(c.PW-1, int(x+r+1))
+	y0, y1 := max(0, int(y-r-1)), min(c.PH-1, int(y+r+1))
 	in, out := (r-0.5)*(r-0.5), (r+0.5)*(r+0.5)
 	if r < 0.5 {
 		in = 0
@@ -82,7 +96,7 @@ func (c *Canvas) Disc(x, y, r float64, col RGB, alpha float64) {
 			if d > in {
 				a *= r + 0.5 - math.Sqrt(d)
 			}
-			c.blend(j*c.W+i, col, uint32(math.Max(0, a)*255+0.5))
+			c.blend(j*c.PW+i, col, uint32(math.Max(0, a)*255+0.5))
 		}
 	}
 }
@@ -104,8 +118,17 @@ func (c *Canvas) Line(pts []Point, s Stroke) {
 	if len(pts) < 2 {
 		return
 	}
+	pts = c.scaled(pts)
+	s.Width *= c.k
+	if c.k != 1 && len(s.Dash) > 0 {
+		dash := make([]float64, len(s.Dash))
+		for i, d := range s.Dash {
+			dash[i] = d * c.k
+		}
+		s.Dash = dash
+	}
 	if c.cov == nil {
-		c.cov = make([]uint8, c.W*c.H)
+		c.cov = make([]uint8, c.PW*c.PH)
 	}
 	c.touched = c.touched[:0]
 	phase, idx := 0.0, 0
@@ -116,7 +139,7 @@ func (c *Canvas) Line(pts []Point, s Stroke) {
 			continue
 		}
 		l := math.Hypot(b.X-a.X, b.Y-a.Y)
-		if l == 0 || l > 1e5 {
+		if l == 0 || l > 1e5*c.k {
 			continue
 		}
 		for d := 0.0; d < l; {
@@ -142,7 +165,7 @@ func (c *Canvas) Line(pts []Point, s Stroke) {
 
 func (c *Canvas) segment(a, b Point, hw float64) {
 	pad := hw + 1
-	a, b, ok := clip(a, b, -pad, -pad, float64(c.W)+pad, float64(c.H)+pad)
+	a, b, ok := clip(a, b, -pad, -pad, float64(c.PW)+pad, float64(c.PH)+pad)
 	if !ok {
 		return
 	}
@@ -150,9 +173,9 @@ func (c *Canvas) segment(a, b Point, hw float64) {
 	l2 := dx*dx + dy*dy
 	steep := math.Abs(dy) > math.Abs(dx)
 	// Walk the long axis and touch only the pixels near the line.
-	lo, hi, lim := min(a.X, b.X), max(a.X, b.X), c.W
+	lo, hi, lim := min(a.X, b.X), max(a.X, b.X), c.PW
 	if steep {
-		lo, hi, lim = min(a.Y, b.Y), max(a.Y, b.Y), c.H
+		lo, hi, lim = min(a.Y, b.Y), max(a.Y, b.Y), c.PH
 	}
 	slope := 0.0
 	if steep && dy != 0 {
@@ -169,14 +192,14 @@ func (c *Canvas) segment(a, b Point, hw float64) {
 		} else {
 			mid = a.Y + (max(lo, min(hi, cu))-a.X)*slope
 		}
-		vmax := c.H - 1
+		vmax := c.PH - 1
 		if steep {
-			vmax = c.W - 1
+			vmax = c.PW - 1
 		}
 		for v := max(0, int(math.Floor(mid-half))); v <= min(vmax, int(mid+half)); v++ {
-			px, py, i := cu, float64(v)+0.5, v*c.W+u
+			px, py, i := cu, float64(v)+0.5, v*c.PW+u
 			if steep {
-				px, py, i = float64(v)+0.5, cu, u*c.W+v
+				px, py, i = float64(v)+0.5, cu, u*c.PW+v
 			}
 			t := 0.0
 			if l2 > 0 {
@@ -224,6 +247,13 @@ func clip(a, b Point, x0, y0, x1, y1 float64) (Point, Point, bool) {
 
 // Polygon fills rings together; holes must wind the other way.
 func (c *Canvas) Polygon(rings [][]Point, col RGB, alpha float64) {
+	if c.k != 1 {
+		out := make([][]Point, len(rings))
+		for i, r := range rings {
+			out[i] = c.scaled(r)
+		}
+		rings = out
+	}
 	x0, y0, x1, y1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 	for _, r := range rings {
 		for _, p := range r {
@@ -232,14 +262,14 @@ func (c *Canvas) Polygon(rings [][]Point, col RGB, alpha float64) {
 		}
 	}
 	x0, y0 = math.Max(0, math.Floor(x0)), math.Max(0, math.Floor(y0))
-	x1, y1 = math.Min(float64(c.W), math.Ceil(x1)), math.Min(float64(c.H), math.Ceil(y1))
+	x1, y1 = math.Min(float64(c.PW), math.Ceil(x1)), math.Min(float64(c.PH), math.Ceil(y1))
 	if !(x1 > x0 && y1 > y0) {
 		return
 	}
 	w, h := int(x1-x0), int(y1-y0)
 	if c.vec == nil {
 		c.vec = vector.NewRasterizer(w, h)
-		c.mask = image.NewAlpha(image.Rect(0, 0, c.W, c.H))
+		c.mask = image.NewAlpha(image.Rect(0, 0, c.PW, c.PH))
 	} else {
 		c.vec.Reset(w, h)
 	}
@@ -264,7 +294,7 @@ func (c *Canvas) Polygon(rings [][]Point, col RGB, alpha float64) {
 	al := uint32(alpha*256 + 0.5)
 	for j := 0; j < h; j++ {
 		row := m.Pix[j*w : j*w+w]
-		base := (j+int(y0))*c.W + int(x0)
+		base := (j+int(y0))*c.PW + int(x0)
 		for i, v := range row {
 			if v != 0 {
 				c.blend(base+i, col, uint32(v)*al>>8)
@@ -330,6 +360,7 @@ var faces sync.Map
 // Text draws a label with a halo so it stays readable over any layer. x is the
 // left edge, or the centre if centre is set; y is the baseline.
 func (c *Canvas) Text(s string, x, y, size float64, col, halo RGB, alpha float64, centre bool) {
+	x, y, size = x*c.k, y*c.k, size*c.k
 	pv, _ := faces.LoadOrStore(size, &sync.Pool{New: func() any {
 		f, err := opentype.NewFace(parsedFont(), &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingNone})
 		if err != nil {
@@ -343,7 +374,7 @@ func (c *Canvas) Text(s string, x, y, size float64, col, halo RGB, alpha float64
 	if centre {
 		x -= float64(font.MeasureString(face, s)) / 64 / 2
 	}
-	img := &image.RGBA{Pix: c.Pix, Stride: c.W * 4, Rect: image.Rect(0, 0, c.W, c.H)}
+	img := &image.RGBA{Pix: c.Pix, Stride: c.PW * 4, Rect: image.Rect(0, 0, c.PW, c.PH)}
 	draw := func(dx, dy float64, col RGB, a float64) {
 		u := uint8(a*255 + 0.5)
 		d := font.Drawer{Dst: img, Src: image.NewUniform(color.NRGBA{col.R, col.G, col.B, u}), Face: face,
@@ -351,7 +382,7 @@ func (c *Canvas) Text(s string, x, y, size float64, col, halo RGB, alpha float64
 		d.DrawString(s)
 	}
 	for _, o := range [8][2]float64{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, 1}, {-1, 1}, {1, -1}} {
-		draw(o[0], o[1], halo, alpha*0.6)
+		draw(o[0]*c.k, o[1]*c.k, halo, alpha*0.6)
 	}
 	draw(0, 0, col, alpha)
 }

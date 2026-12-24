@@ -36,15 +36,15 @@ func (c *Canvas) PNG(small bool) []byte {
 			straight(q[:], p[:])
 			rgb, alpha = append(rgb, q[:3]...), append(alpha, q[3])
 		}
-		return encode(c.W, c.H, 3, 1, func(dst []byte, y int) { copy(dst, index[y*c.W:(y+1)*c.W]) }, rgb, alpha)
+		return encode(c.PW, c.PH, 3, 1, func(dst []byte, y int) { copy(dst, index[y*c.PW:(y+1)*c.PW]) }, rgb, alpha)
 	}
 	for i := 3; i < len(c.Pix); i += 4 {
 		if c.Pix[i] != 255 {
-			return encode(c.W, c.H, 6, 4, func(dst []byte, y int) { straight(dst, c.Pix[y*c.W*4:(y+1)*c.W*4]) }, nil, nil)
+			return encode(c.PW, c.PH, 6, 4, func(dst []byte, y int) { straight(dst, c.Pix[y*c.PW*4:(y+1)*c.PW*4]) }, nil, nil)
 		}
 	}
-	return encode(c.W, c.H, 2, 3, func(dst []byte, y int) {
-		src := c.Pix[y*c.W*4 : (y+1)*c.W*4]
+	return encode(c.PW, c.PH, 2, 3, func(dst []byte, y int) {
+		src := c.Pix[y*c.PW*4 : (y+1)*c.PW*4]
 		for i, k := 0, 0; i < len(src); i, k = i+4, k+3 {
 			dst[k], dst[k+1], dst[k+2] = src[i], src[i+1], src[i+2]
 		}
@@ -95,7 +95,7 @@ func (c *Canvas) palette(lossy bool) (index []byte, palette [][4]byte) {
 
 	// An exact palette first. Runs of one colour make this quick.
 	exact := map[uint32]byte{}
-	index = make([]byte, c.W*c.H)
+	index = make([]byte, c.PW*c.PH)
 	last, code, whole := uint32(0), byte(0), true
 	exact[0], palette = 0, [][4]byte{{}}
 	for i := 0; i < len(pix); i += 4 {
