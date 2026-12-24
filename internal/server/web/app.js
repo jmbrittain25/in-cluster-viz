@@ -450,7 +450,12 @@ function listSets() {
     const facts = [text, d.measurements ? num(d.measurements) + ' measurements' : '', d.truth ? 'with truth' : '',
       d.measurements ? (d.status === 'live' ? `since ${when(d.from)} UTC` : `${when(d.from)} to ${when(d.to)} UTC`) : ''].filter(Boolean).join(' · ');
     const does = el('div', { className: 'do' });
-    if (d.measurements || d.tracks || d.status === 'live') does.append(el('button', { className: 'field', textContent: 'Open', onclick: () => { $('data-dialog').close(); useDataset(d.name); } }));
+    if (d.measurements || d.tracks || d.status === 'live') {
+      const open = () => { $('data-dialog').close(); useDataset(d.name); };
+      does.append(el('button', { className: 'field', textContent: 'Open', onclick: open }));
+      row.classList.add('opens');
+      row.onclick = e => { if (!does.contains(e.target)) open(); };
+    }
     if (d.prefix && d.status !== 'loading') does.append(el('button', { className: 'field', textContent: 'Load new files', title: 'Load files added to the folder since last time', onclick: () => load(d.prefix, d.name) }));
     if (d.status !== 'live' && d.status !== 'loading') does.append(el('button', { className: 'field', textContent: 'Remove', onclick: e => remove(d, e.target) }));
     row.append(el('span', { className: 'dot ' + d.status }), el('strong', { textContent: d.name === 'live' ? 'Live data' : d.name }), does, el('p', { textContent: facts }));

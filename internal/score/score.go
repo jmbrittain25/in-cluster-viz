@@ -27,24 +27,30 @@ const (
 // Leads are the look-ahead times scored, in minutes. Zero is the current state.
 var Leads = []int{0, 5, 15, 30, 60}
 
-// moments returns the times to score: at least every ten minutes, and closer
+// moments returns the times to score: about every ten minutes, and closer
 // together in a short recording. They leave the tracker some time to get going.
+// The steps are uneven, in whole minutes, as truth usually is. With even steps
+// every check could fall right on a report of a tracker that reports at round
+// times, and miss how far its tracks drift from the truth until the next one.
 func moments(from, to time.Time) []time.Time {
 	long := to.Sub(from)
-	step := 10 * time.Minute
-	for _, s := range []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute} {
-		if long <= 40*s {
-			step = s
-			break
-		}
+	steps := []time.Duration{9, 11, 9}
+	switch {
+	case long <= 40*time.Minute:
+		steps = []time.Duration{1}
+	case long <= 80*time.Minute:
+		steps = []time.Duration{2, 3, 2}
+	case long <= 200*time.Minute:
+		steps = []time.Duration{4, 5, 4}
 	}
 	at := from.Add(min(10*time.Minute, long/5))
-	if t := at.Truncate(step); t.Before(at) {
-		at = t.Add(step)
+	if t := at.Truncate(time.Minute); t.Before(at) {
+		at = t.Add(time.Minute)
 	}
 	var out []time.Time
-	for ; !at.After(to); at = at.Add(step) {
+	for i := 0; !at.After(to); i++ {
 		out = append(out, at)
+		at = at.Add(steps[i%len(steps)] * time.Minute)
 	}
 	return out
 }
@@ -57,8 +63,9 @@ type tally struct {
 	velInside                        int
 }
 
-// Run scores a whole dataset and stores the result.
-func Run(ctx context.Context, st *store.Store, set store.Dataset) error {
+// Run scores a whole dataset and stores the result. A track counts until stale
+// after its last report, as it does on the map.
+func Run(ctx context.Context, st *store.Store, set store.Dataset, stale time.Duration) error {
 	if set.Truth == 0 || set.Tracks == 0 {
 		return nil
 	}
@@ -77,7 +84,7 @@ func Run(ctx context.Context, st *store.Store, set store.Dataset) error {
 	due := map[int64][]guess{}
 	n := 0
 	for _, at := range moments(set.From, set.To) {
-		tracks, err := st.TrackStates(ctx, set.Name, at)
+		tracks, err := st.TrackStates(ctx, set.Name, at, stale)
 		if err != nil {
 			return err
 		}

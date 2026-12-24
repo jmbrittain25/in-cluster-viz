@@ -124,6 +124,7 @@ dialog h3 { margin: 20px 0 8px; font-size: 14px; }
 .set { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center; padding: 8px; border-radius: 6px; }
 .set + .set { border-top: 1px solid var(--line); }
 .set.current { background: var(--raised); }
+.set.opens { cursor: pointer; } .set.opens:hover { background: var(--raised, rgba(255,255,255,.05)); }
 .set strong { overflow-wrap: anywhere; }
 .set p { grid-column: 2; margin: 0; color: var(--soft); font-variant-numeric: tabular-nums; }
 #found { max-height: 220px; margin-bottom: 12px; overflow-y: auto; }

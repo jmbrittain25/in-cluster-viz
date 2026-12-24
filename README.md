@@ -164,7 +164,7 @@ Set these in `compose.yaml`, or in `deploy/k8s/viz/config.env` and its secret:
 | `S3_ENDPOINT`, `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Recordings and the archive. ClickHouse reads from this address too. |
 | `S3_TLS`, `S3_REGION` | `true` for https; the region if it matters (default `us-east-1`). |
 | `VIZ_HALF_FOV_DEG` | Half-angle of the sensors, for satellites that no sensor list names. |
-| `VIZ_TRACK_STALE_SECONDS` | How long a track stays on the map after its last report. |
+| `VIZ_TRACK_STALE_SECONDS` | How long a track stays on the map, and counts in the scores, after its last report (default 300). |
 | `VIZ_RETENTION_DAYS` | Days of live data to keep (default 3). `viz ingest` removes older days every hour. |
 
 Messages are JSON. Times are Unix milliseconds, positions WGS84 degrees and
@@ -228,7 +228,8 @@ Truth stays out of Kafka, but goes to the archive. To score a day, load
 and last day in the page, or load `'archive/live/{2026-12-23,2026-12-24}'`. Loading
 `archive/live` itself takes every day there is.
 
-The bucket is at http://localhost:7070, with the keys in `.env.dev`.
+The bucket is `viz` at http://localhost:7070, with the access key `vizlocal` and the
+secret `vizlocal-secret`. Any S3 client can read and write it.
 
 ### Recordings in your own format
 

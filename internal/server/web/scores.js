@@ -44,7 +44,7 @@ export function showScores(box, rows, worst, show, others = [], compare, than) {
     tile('missed', pct, 'objects with no track'),
     tile('false', pct, 'tracks with no object'),
     tile('switches', v => v.toFixed(2), 'identity switches per object each hour'));
-  const times = [...new Set(now.map(r => Date.parse(r.t)))].sort((a, b) => a - b), gap = times.length > 1 ? (times[1] - times[0]) / 60e3 : 10;
+  const times = [...new Set(now.map(r => Date.parse(r.t)))].sort((a, b) => a - b), gap = times.length > 1 ? Math.round((times.at(-1) - times[0]) / (times.length - 1) / 60e3) : 10;
   const pick = el('select', { className: 'field', onchange: e => compare(e.target.value) },
     el('option', { value: '', textContent: 'nothing' }), ...others.map(n => el('option', { value: n, textContent: n, selected: n === than?.name })));
   const against = others.length ? [el('label', { className: 'against' }, 'Compare with ', pick)] : [];
@@ -53,10 +53,17 @@ export function showScores(box, rows, worst, show, others = [], compare, than) {
     ...than ? [el('span', {}, el('i', { className: 'dashed' }), than.name)] : []);
   // While nothing matches there is no error to show, which is not an error of 0.
   const off = f => r => r.matched ? f(r) : null;
-  const lines = f => KINDS.flatMap(([k, name, color]) => [{ name, color, pts: of(k).map(r => ({ x: r.x, y: f(r) })) },
-    ...than ? [{ name: `${name} in ${than.name}`, color, dashed: true, pts: theirs(k).map(r => ({ x: r.x, y: f(r) })) }] : []]).filter(s => s.pts.length);
+  // Errors grow between a track's reports, so the checks go up and down with the
+  // time since the last one. The lines even that out over neighbouring checks.
+  const even = pts => pts.map((p, i) => {
+    if (p.y == null) return p;
+    const beside = [pts[i - 1], pts[i + 1]].filter(q => q && q.y != null);
+    return beside.length ? { x: p.x, y: p.y / 2 + sum(beside, q => q.y) / beside.length / 2 } : p;
+  });
+  const lines = f => KINDS.flatMap(([k, name, color]) => [{ name, color, pts: even(of(k).map(r => ({ x: r.x, y: f(r) }))) },
+    ...than ? [{ name: `${name} in ${than.name}`, color, dashed: true, pts: even(theirs(k).map(r => ({ x: r.x, y: f(r) }))) }] : []]).filter(s => s.pts.length);
   const charts = el('div', { className: 'charts' },
-    chart('Position error', 'Median distance from the true position', lines(off(r => r.median)), metres),
+    chart('Position error', 'Median distance from the true position, also between reports', lines(off(r => r.median)), metres),
     chart('Honest uncertainty', 'Share of true positions inside the 95% ellipsoid. Well under 95% means overconfident', lines(off(r => r.inside95)), pct, { min: 'fit', ref: .95 }),
     ...moves ? [chart('Velocity error', 'Median difference from the true velocity', lines(off(r => r.velMedian)), speed),
       chart('Honest velocity uncertainty', 'Share of true velocities inside the 95% ellipsoid of the velocity covariance', lines(off(r => r.velInside95)), pct, { min: 'fit', ref: .95 })] : [],
@@ -81,7 +88,7 @@ export function showScores(box, rows, worst, show, others = [], compare, than) {
       el('b', { textContent: w.id }), el('span', { textContent: fmt(w.value) }), el('span', { textContent: (rows.length && hours > 24 ? w.t.slice(8, 10) + ' ' : '') + w.t.slice(11, 16) }))),
       ...of.length ? [] : [el('p', { textContent: 'None' })]);
   }));
-  box.replaceChildren(...against, tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: `The tracker is checked every ${gap === 1 ? 'minute' : gap + ' minutes'}. Pick a line to see that moment on the map, with the truth.` }), bad, el('h3', { textContent: 'How projections hold up' }), el('div', { className: 'wide' }, table), all);
+  box.replaceChildren(...against, tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: `The tracker is checked about every ${gap === 1 ? 'minute' : gap + ' minutes'}, and the charts even out neighbouring checks. Pick a name to see that moment on the map, with the truth.` }), bad, el('h3', { textContent: 'How projections hold up' }), el('div', { className: 'wide' }, table), all);
 }
 
 function chart(title, note, series, fmt, opt = {}) {

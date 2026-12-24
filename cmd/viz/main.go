@@ -63,7 +63,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if err := obj.EnsureBucket(ctx); err != nil {
 			slog.Warn("the S3 bucket cannot be reached; live data still works", "err", err)
 		}
-		s := server.New(ctx, st, obj, time.Duration(number("VIZ_TRACK_STALE_SECONDS", 300))*time.Second)
+		s := server.New(ctx, st, obj, stale())
 		s.After = func(ctx context.Context, name string) error { return scoreSet(ctx, st, name) }
 		srv := &http.Server{Addr: *addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
@@ -153,10 +153,15 @@ func scoreSet(ctx context.Context, st *store.Store, name string) error {
 	}
 	for _, d := range all {
 		if d.Name == name {
-			return score.Run(ctx, st, d)
+			return score.Run(ctx, st, d, stale())
 		}
 	}
 	return fmt.Errorf("no dataset called %q", name)
+}
+
+// stale is how long a track counts after its last report.
+func stale() time.Duration {
+	return time.Duration(number("VIZ_TRACK_STALE_SECONDS", 300)) * time.Second
 }
 
 func env(k, d string) string {

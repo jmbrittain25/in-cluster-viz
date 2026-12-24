@@ -73,15 +73,25 @@ func TestMoments(t *testing.T) {
 	for _, x := range []struct {
 		long  time.Duration
 		n     int
-		first time.Duration
+		least time.Duration
 	}{
 		{10*time.Minute - time.Second, 8, 2 * time.Minute},
-		{time.Hour - time.Second, 25, 10 * time.Minute},
-		{72*time.Hour - time.Second, 431, 10 * time.Minute},
+		{time.Hour - time.Second, 22, 10 * time.Minute},
+		{72*time.Hour - time.Second, 446, 10 * time.Minute},
 	} {
 		got := moments(from, from.Add(x.long))
-		if len(got) != x.n || got[0].Sub(from) != x.first {
-			t.Errorf("%v: %d moments, the first after %v; want %d and %v", x.long, len(got), got[0].Sub(from), x.n, x.first)
+		if first := got[0].Sub(from); len(got) != x.n || first < x.least || first > x.least+11*time.Minute {
+			t.Errorf("%v: %d moments, the first after %v; want %d, from %v on", x.long, len(got), first, x.n, x.least)
+		}
+		// A tracker that reports every so many minutes is seen at every age of its reports.
+		for _, every := range []int{2, 3, 5, 10} {
+			ages := map[int]bool{}
+			for _, at := range got {
+				ages[at.Minute()%every] = true
+			}
+			if len(got) >= every && len(ages) != every {
+				t.Errorf("%v: reports every %d minutes are only seen at the ages %v", x.long, every, ages)
+			}
 		}
 	}
 }
