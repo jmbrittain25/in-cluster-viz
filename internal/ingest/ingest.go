@@ -270,6 +270,7 @@ func tasks(ctx context.Context, url string, save func([]wire.Task) error) {
 		return
 	}
 	seen := plan{}
+	said, when := "", time.Time{} // the last complaint, to not repeat it all day
 	for ctx.Err() == nil {
 		wait := 15 * time.Second
 		ts, err := sim.FetchTasks(ctx, url, seen.since)
@@ -282,9 +283,16 @@ func tasks(ctx context.Context, url string, save func([]wire.Task) error) {
 				seen.keep(ts, time.Now())
 			}
 		}
-		if err != nil {
-			slog.Warn("tasking service", "err", err)
+		switch {
+		case err != nil:
+			if ctx.Err() == nil && (said != err.Error() || time.Since(when) > 10*time.Minute) {
+				slog.Warn("tasking service", "err", err)
+				said, when = err.Error(), time.Now()
+			}
 			wait = 5 * time.Second
+		case said != "":
+			slog.Info("tasking service answers again")
+			said = ""
 		}
 		select {
 		case <-time.After(wait):
