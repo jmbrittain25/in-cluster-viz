@@ -42,7 +42,7 @@ type result struct {
 // pixels returns the measurements of one tile with pad pixels around it. The
 // first pixel of the result lies pad pixels up and left of the tile.
 func (b *batcher) pixels(ctx context.Context, set *store.Dataset, z, x, y, pad int, w store.Window, f store.Filter, m store.Mode) (*store.Pixels, error) {
-	key := fmt.Sprintf("%s|%d|%d|%d|%d|%v|%s", set.Name, z, pad, w.From.UnixMilli(), w.To.UnixMilli(), f, m)
+	key := fmt.Sprintf("%s|%d|%d|%d|%d|%v|%s", set.Key(), z, pad, w.From.UnixMilli(), w.To.UnixMilli(), f, m)
 	me := want{x, y, ctx, make(chan result, 1)}
 	b.mu.Lock()
 	if g := b.open[key]; g != nil {

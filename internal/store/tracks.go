@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -240,7 +241,12 @@ func (s *Store) Tasks(ctx context.Context, dataset string) ([]wire.Task, error) 
 		}
 		t.Version, t.Priority = int(v), int(p)
 		for i := range xs {
-			t.Polygon = append(t.Polygon, [2]float64{xs[i], ys[i]})
+			x := xs[i]
+			if i > 0 { // run on past 180 rather than jump across the date line
+				last := t.Polygon[i-1][0]
+				x = last + math.Remainder(x-last, 360)
+			}
+			t.Polygon = append(t.Polygon, [2]float64{x, ys[i]})
 		}
 		out = append(out, t)
 	}

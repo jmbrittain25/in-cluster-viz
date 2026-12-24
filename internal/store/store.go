@@ -125,12 +125,22 @@ type Dataset struct {
 	Tracks       uint64    `json:"tracks"`
 	Truth        uint64    `json:"truth"`
 	Created      time.Time `json:"created"`
+	Updated      time.Time `json:"updated"`
+}
+
+// Key tells apart what a dataset held at different times, for anything kept in
+// memory. Live data only grows, so there it is the same throughout.
+func (d *Dataset) Key() string {
+	if d.Status == "live" {
+		return d.Name
+	}
+	return fmt.Sprintf("%s@%d", d.Name, d.Updated.UnixMilli())
 }
 
 func (s *Store) Datasets(ctx context.Context) ([]Dataset, error) {
 	rows, err := s.Conn.Query(ctx, `SELECT name, prefix,
 		if(status = 'loading' AND name NOT IN (SELECT dataset FROM loads FINAL WHERE `+held+`), 'failed', status) AS st,
-		if(st = 'failed' AND status = 'loading', 'The load was interrupted. Load it again to continue.', message), t_min, t_max, measurements, tracks, truth, created
+		if(st = 'failed' AND status = 'loading', 'The load was interrupted. Load it again to continue.', message), t_min, t_max, measurements, tracks, truth, created, updated
 		FROM datasets FINAL WHERE NOT deleted ORDER BY created DESC`)
 	if err != nil {
 		return nil, err
@@ -139,7 +149,7 @@ func (s *Store) Datasets(ctx context.Context) ([]Dataset, error) {
 	var out []Dataset
 	for rows.Next() {
 		var d Dataset
-		if err := rows.Scan(&d.Name, &d.Prefix, &d.Status, &d.Message, &d.From, &d.To, &d.Measurements, &d.Tracks, &d.Truth, &d.Created); err != nil {
+		if err := rows.Scan(&d.Name, &d.Prefix, &d.Status, &d.Message, &d.From, &d.To, &d.Measurements, &d.Tracks, &d.Truth, &d.Created, &d.Updated); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

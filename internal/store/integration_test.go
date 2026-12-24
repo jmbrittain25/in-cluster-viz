@@ -212,4 +212,6 @@ func TestRecordingWithBase(t *testing.T) {
 	put(run+"/tracks/b.jsonl", rows(7, `,"track":"new"`))
 	check(7, "new")
 	check(7, "new") // and again, with nothing new
+	put(run+"/tracks/b.jsonl", rows(9, `,"track":"better"`))
+	check(9, "better") // the same file, written again
 }

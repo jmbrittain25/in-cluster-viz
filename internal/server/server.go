@@ -301,10 +301,7 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	key := fmt.Sprintf("meas/%s/%d/%d/%d/%d/%d/%d/%s/%v/%s", q.set.Name, q.set.Created.UnixMilli(), z, x, y, q.at.UnixMilli(), q.back, q.mode, q.filter.Kinds, q.filter.Sensor)
-	if q.set.Status != "live" {
-		key += fmt.Sprint(q.set.Measurements)
-	}
+	key := fmt.Sprintf("meas/%s/%d/%d/%d/%d/%d/%s/%v/%s", q.set.Key(), z, x, y, q.at.UnixMilli(), q.back, q.mode, q.filter.Kinds, q.filter.Sensor)
 	control, ttl := "private, max-age=300", time.Duration(0)
 	if q.fresh() {
 		// Pages snap the live time to the same steps, so a short-lived copy
@@ -375,7 +372,7 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	key := "overlay" + r.URL.RequestURI() + fmt.Sprint(q.set.Measurements, q.set.Tracks)
+	key := "overlay" + r.URL.RequestURI() + q.set.Key()
 	if !q.fresh() {
 		if b, ok := s.tiles.get(key); ok {
 			return sendPNG(w, b.([]byte), "private, max-age=60")
@@ -437,7 +434,7 @@ func (s *Server) roughPixels(ctx context.Context, q *request, v store.View) (*st
 	}
 	w.To = w.To.Truncate(max(time.Minute, (q.back / 200).Truncate(time.Minute)))
 	w.From = w.To.Add(-q.back)
-	key := fmt.Sprint("rough", q.set.Name, q.set.Measurements, v, w.To.Unix(), q.back, q.filter, q.mode)
+	key := fmt.Sprint("rough", q.set.Key(), v, w.To.Unix(), q.back, q.filter, q.mode)
 	return fetch(ctx, s.d.cache, key, func() (*store.Pixels, int, time.Duration, error) {
 		p, err := s.st.Pixels(ctx, q.set.Name, v, w, q.filter, q.mode)
 		if err != nil {

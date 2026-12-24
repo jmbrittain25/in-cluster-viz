@@ -210,8 +210,10 @@ func schema() []string {
 			created DateTime64(3, 'UTC'), updated DateTime64(3, 'UTC') DEFAULT now64(3), deleted Bool DEFAULT false
 		) ENGINE = ReplacingMergeTree(updated) ORDER BY name`,
 		`CREATE TABLE IF NOT EXISTS loaded_files (
-			dataset String, key String, size UInt64, done Bool DEFAULT true, at DateTime64(3) DEFAULT now64(3)
+			dataset String, key String, size UInt64, done Bool DEFAULT true, at DateTime64(3) DEFAULT now64(3),
+			etag String
 		) ENGINE = ReplacingMergeTree(at) ORDER BY (dataset, key)`,
+		`ALTER TABLE loaded_files ADD COLUMN IF NOT EXISTS etag String`,
 		// Who is loading what. See claim.
 		`CREATE TABLE IF NOT EXISTS loads (
 			dataset String, owner String, since DateTime64(3), beat DateTime64(3) DEFAULT now64(3), done Bool DEFAULT false

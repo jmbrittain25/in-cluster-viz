@@ -175,6 +175,8 @@ Against a recording, as often as you like:
    run then takes the measurements, truth and everything else it lacks from there.
 5. Load `runs/my-tracker-1` from the page and open **Tracker scores**. *Compare with*
    puts another run over the same time beside it.
+6. After a change to your tracker, write the files again and press *Load new files*. It
+   notices files that have changed and starts that run over.
 
 Against the live simulation: stop the stand-in with `docker compose stop tracker`, and
 let yours read the topic `measurements` and write to `tracks` at `localhost:19092`.

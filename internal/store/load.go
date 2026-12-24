@@ -298,6 +298,28 @@ func parseMapping(b []byte) (Mapping, error) {
 	return m, m.check()
 }
 
+// stale reports whether files that were loaded have been written again since, as
+// by another run of a tracker, or now come from this recording and not its base.
+// Files that are gone from S3 do not count: they may have been tidied away.
+func stale(parts []part, loaded map[string]string) bool {
+	now := map[string]string{}
+	for _, p := range parts {
+		for _, fs := range p.files {
+			for _, f := range fs {
+				now[f.Key] = f.ETag
+			}
+		}
+	}
+	base := strings.Trim(parts[0].Base, "/") + "/"
+	for key, etag := range loaded {
+		is, ok := now[key]
+		if ok && is != etag || !ok && len(parts) == 2 && strings.HasPrefix(key, base) {
+			return true
+		}
+	}
+	return false
+}
+
 // ErrLoading means that this dataset is being loaded already, here or by another
 // copy of the service.
 var ErrLoading = errors.New("this dataset is loading already")
@@ -421,37 +443,25 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 	if err != nil {
 		return err
 	}
-	loaded := map[string]bool{}
-	rows, err := s.Conn.Query(ctx, "SELECT key FROM loaded_files WHERE dataset = ?", name)
+	loaded := map[string]string{} // key to ETag
+	rows, err := s.Conn.Query(ctx, "SELECT key, etag FROM loaded_files FINAL WHERE dataset = ?", name)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
-		var k string
-		if err = rows.Scan(&k); err != nil {
+		var k, etag string
+		if err = rows.Scan(&k, &etag); err != nil {
 			return err
 		}
-		loaded[k] = true
+		loaded[k] = etag
 	}
 	rows.Close()
-	if len(parts) == 2 && !fresh {
-		// This recording may now have a folder of its own that it took from its
-		// base last time. Start again, or the dataset would hold both.
-		now := map[string]bool{}
-		for _, fs := range parts[1].files {
-			for _, f := range fs {
-				now[f.Key] = true
-			}
+	if !fresh && stale(parts, loaded) {
+		if err = s.Clear(ctx, name); err != nil {
+			return err
 		}
-		for k := range loaded {
-			if strings.HasPrefix(k, strings.Trim(parts[0].Base, "/")+"/") && !now[k] {
-				if err = s.Clear(ctx, name); err != nil {
-					return err
-				}
-				fresh, loaded = true, map[string]bool{}
-				break
-			}
-		}
+		fresh = true
+		clear(loaded)
 	}
 
 	var rowsFound atomic.Uint64
@@ -486,7 +496,7 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 	for _, p := range parts {
 		for kind, files := range p.files {
 			for _, f := range files {
-				if loaded[f.Key] {
+				if _, ok := loaded[f.Key]; ok {
 					continue
 				}
 				j := job{o: f}
@@ -538,15 +548,15 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 	}()
 	for _, j := range jobs {
 		g.Go(func() error {
-			const mark = "INSERT INTO loaded_files (dataset, key, size, done) VALUES (?, ?, ?, ?)"
-			if err := s.Conn.Exec(gctx, mark, name, j.o.Key, uint64(j.o.Size), false); err != nil {
+			const mark = "INSERT INTO loaded_files (dataset, key, size, done, etag) VALUES (?, ?, ?, ?, ?)"
+			if err := s.Conn.Exec(gctx, mark, name, j.o.Key, uint64(j.o.Size), false, j.o.ETag); err != nil {
 				return err
 			}
 			if err := j.run(gctx); err != nil {
 				return fmt.Errorf("%s: %w", path.Base(j.o.Key), plain(err))
 			}
 			done.Add(j.o.Size)
-			return s.Conn.Exec(gctx, mark, name, j.o.Key, uint64(j.o.Size), true)
+			return s.Conn.Exec(gctx, mark, name, j.o.Key, uint64(j.o.Size), true, j.o.ETag)
 		})
 	}
 	err = g.Wait()

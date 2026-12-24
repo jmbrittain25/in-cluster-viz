@@ -96,6 +96,7 @@ func IsMissing(err error) bool {
 type Object struct {
 	Key  string
 	Size int64
+	ETag string // changes when the object is written again with other content
 }
 
 // List returns every object under a prefix.
@@ -106,7 +107,7 @@ func (s *Store) List(ctx context.Context, prefix string) ([]Object, error) {
 			return nil, o.Err
 		}
 		if !strings.HasSuffix(o.Key, "/") {
-			out = append(out, Object{o.Key, o.Size})
+			out = append(out, Object{o.Key, o.Size, o.ETag})
 		}
 	}
 	return out, nil

@@ -80,10 +80,7 @@ func (d *data) plan(ctx context.Context, set *store.Dataset) (*plan, error) {
 	if set.Status != "ready" {
 		ttl = 4 * time.Second
 	}
-	key := set.Name + fmt.Sprint(set.Measurements, set.Tracks)
-	if set.Status == "live" {
-		key = set.Name
-	}
+	key := set.Key()
 	d.mu.Lock()
 	p := d.plans[key]
 	d.mu.Unlock()
@@ -166,7 +163,7 @@ func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time, o
 	} else if now := time.Now(); at.After(now) {
 		known = now.Truncate(2 * time.Second)
 	}
-	key := fmt.Sprintf("tracks|%s|%d|%d|%d", set.Name, set.Tracks, at.UnixMilli(), known.UnixMilli())
+	key := fmt.Sprintf("tracks|%s|%d|%d", set.Key(), at.UnixMilli(), known.UnixMilli())
 	return fetch(ctx, d.cache, key, func() ([]store.Track, int, time.Duration, error) {
 		ts, err := d.newest(ctx, set, known, once)
 		if err != nil {
@@ -344,11 +341,7 @@ func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Windo
 }
 
 func blockKey(set *store.Dataset, block time.Time) string {
-	key := fmt.Sprintf("reports|%s|%d|%d", set.Name, set.Created.UnixMilli(), block.Unix())
-	if set.Status != "live" {
-		key += fmt.Sprint("|", set.Tracks)
-	}
-	return key
+	return fmt.Sprintf("reports|%s|%d", set.Key(), block.Unix())
 }
 
 // holds says whether all the reports of a window are in memory.
@@ -400,10 +393,7 @@ func (s boxes) show(near geo.Box) map[string]int {
 }
 
 func (d *data) trailHour(ctx context.Context, set *store.Dataset, hour time.Time) ([]store.Trail, error) {
-	key := fmt.Sprintf("trails|%s|%d|%d", set.Name, set.Created.UnixMilli(), hour.Unix())
-	if set.Status != "live" {
-		key += fmt.Sprint("|", set.Tracks)
-	}
+	key := fmt.Sprintf("trails|%s|%d", set.Key(), hour.Unix())
 	return fetch(ctx, d.cache, key, func() ([]store.Trail, int, time.Duration, error) {
 		ts, err := d.st.Trails(ctx, "tracks", "", set.Name, store.Window{From: hour, To: hour.Add(time.Hour - time.Millisecond)}, nil, 2*time.Minute)
 		if err != nil {
@@ -473,7 +463,7 @@ func (d *data) truthAt(ctx context.Context, set *store.Dataset, at time.Time, ki
 	if set.Truth == 0 {
 		return nil, nil
 	}
-	key := fmt.Sprintf("truth|%s|%d|%d|%v", set.Name, set.Truth, at.UnixMilli(), kinds)
+	key := fmt.Sprintf("truth|%s|%d|%v", set.Key(), at.UnixMilli(), kinds)
 	return fetch(ctx, d.cache, key, func() ([]render.Object, int, time.Duration, error) {
 		ts, err := d.st.TruthAt(ctx, set.Name, at, kinds)
 		if err != nil {

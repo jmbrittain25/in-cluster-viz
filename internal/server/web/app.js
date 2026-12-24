@@ -54,6 +54,8 @@ const query = (extra = {}) => {
   if (S.kinds.size < 3) q.set('kinds', [...S.kinds].join() || 'none');
   if (S.sel) q.set('sel', S.sel);
   if (S.sensor) q.set('sensor', S.sensor);
+  // Pictures that the browser kept are out of date once a recording is loaded again.
+  if (S.set && S.set.status !== 'live') q.set('v', Date.parse(S.set.updated));
   return q;
 };
 // area is the part of the map in view, in pixels, with a margin. It stays inside
@@ -363,7 +365,7 @@ async function pollSets() {
   for (const s of S.sets) if (loads.has(s.name) && s.status !== 'loading' && loads.delete(s.name)) toast(s.status === 'ready' ? `${s.name} is ready.` : `${s.name} did not load. ${s.message}`);
   if ($('data-dialog').open) listSets();
   const mine = S.sets.find(s => s.name === S.ds);
-  if (mine && S.set && mine.status !== 'live' && (mine.measurements !== S.set.measurements || mine.status !== S.set.status)) useDataset(S.ds, true);
+  if (mine && S.set && mine.status !== 'live' && (mine.updated !== S.set.updated || mine.status !== S.set.status)) useDataset(S.ds, true);
   if ($('data-dialog').open || loads.size) setsTimer = setTimeout(pollSets, loads.size ? 1000 : 2500);
 }
 $('dataset').onclick = async () => {
@@ -523,7 +525,7 @@ let tasksKey = '';
 async function refreshTasks() {
   if ($('tasks-panel').hidden) return;
   // The plan as known at the selected time changes only now and then.
-  const key = [S.ds, Math.floor(S.t / 60e3), S.layers.has('actual'), slider.lo, S.set.measurements].join();
+  const key = [S.ds, Math.floor(S.t / 60e3), S.layers.has('actual'), slider.lo, S.set.updated].join();
   if (key !== tasksKey) {
     tasksKey = key;
     try { tasksView.tasks = await (await api(`api/tasks/${S.ds}?${query({ from: Math.round(slider.lo), to: Math.round(slider.hi) + 864e5 })}`)).json(); } catch (e) { tasksKey = ''; return console.error(e); }

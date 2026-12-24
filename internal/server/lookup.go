@@ -312,7 +312,7 @@ func centre(p [][2]float64) (x, y float64) {
 		x += q[0] / float64(len(p))
 		y += q[1] / float64(len(p))
 	}
-	return
+	return geo.WrapLon(x), y
 }
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) error {
@@ -391,8 +391,7 @@ func (s *Server) tasks(w http.ResponseWriter, r *http.Request) error {
 			if i == 0 {
 				box = geo.NoBox()
 			}
-			first := t.Polygon[0][0]
-			box.Add(first+math.Remainder(p[0]-first, 360), p[1])
+			box.Add(p[0], p[1])
 		}
 		out = append(out, item{t.ID, t.Name, t.Start.UnixMilli(), t.End.UnixMilli(), t.Priority, t.Version > 1,
 			[4]float64{box.Lon0, box.Lat0, box.Lon1, box.Lat1}})
@@ -418,7 +417,7 @@ func (s *Server) histogram(w http.ResponseWriter, r *http.Request) error {
 			break
 		}
 	}
-	key := "hist|" + set.Name + strconv.FormatUint(set.Measurements, 10) + strconv.FormatInt(to.Unix()/60, 10)
+	key := "hist|" + set.Key() + strconv.FormatInt(to.Unix()/60, 10)
 	v, ok := s.d.cache.get(key)
 	if !ok {
 		bins, err := s.st.Histogram(r.Context(), set.Name, store.Window{From: from, To: to}, step)
