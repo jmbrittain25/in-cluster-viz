@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -207,13 +208,74 @@ func parseMapping(b []byte) (Mapping, error) {
 	return m, m.check()
 }
 
+// ErrLoading means that this dataset is being loaded already, here or by another
+// copy of the service.
+var ErrLoading = errors.New("this dataset is loading already")
+
+// held is true for a claim whose owner is still at work. An owner that dies
+// stops renewing its claim, and the next one can take over.
+const held = "NOT done AND beat > now64(3) - INTERVAL 30 SECOND"
+
+// claim makes sure that only one program loads a dataset at a time. The oldest
+// claim wins. The caller holds it until release.
+func (s *Store) claim(ctx context.Context, name string) (release func(), err error) {
+	owner := rand.Text()
+	var since time.Time
+	if err := s.Conn.QueryRow(ctx, "SELECT now64(3)").Scan(&since); err != nil {
+		return nil, err
+	}
+	renew := func(done bool) error {
+		return s.Conn.Exec(context.WithoutCancel(ctx), "INSERT INTO loads (dataset, owner, since, done) VALUES (?, ?, ?, ?)", name, owner, since, done)
+	}
+	if err := renew(false); err != nil {
+		return nil, err
+	}
+	// Let a claim made at the same moment arrive before looking who was first.
+	time.Sleep(300 * time.Millisecond)
+	var first string
+	if err := s.Conn.QueryRow(ctx, "SELECT argMin(owner, (since, owner)) FROM loads FINAL WHERE dataset = ? AND "+held, name).Scan(&first); err != nil || first != owner {
+		renew(true)
+		if err == nil {
+			err = ErrLoading
+		}
+		return nil, err
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Second):
+				if err := renew(false); err != nil {
+					slog.Warn("could not renew the claim on a dataset", "dataset", name, "err", err)
+				}
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-stopped
+		if err := renew(true); err != nil {
+			slog.Warn("could not end the claim on a dataset", "dataset", name, "err", err)
+		}
+	}, nil
+}
+
 // Load brings a recording into the database as a named dataset. Files already
 // loaded are skipped, so loading again picks up only what is new; fresh starts
-// from nothing instead.
-func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix string, fresh bool) (err error) {
+// from nothing instead. It calls began, if there is one, once the list of
+// datasets shows that the load is under way.
+func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix string, fresh bool, began func()) (err error) {
 	if !ValidName(name) || name == Live {
 		return fmt.Errorf("%q cannot be used as a dataset name", name)
 	}
+	release, err := s.claim(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer release()
 	prefix = strings.Trim(prefix, "/")
 	d := Dataset{Name: name, Prefix: prefix, Status: "loading", Created: time.Now().UTC(), From: time.Unix(0, 0), To: time.Unix(0, 0)}
 	existing, err := s.Datasets(ctx)
@@ -242,6 +304,9 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 	}()
 	d.Message = "Reading the file list"
 	save()
+	if began != nil {
+		began()
+	}
 	if !fresh {
 		// A load that stopped in the middle of a file left part of it behind,
 		// and reading that file again would count those rows twice.

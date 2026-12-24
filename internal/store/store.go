@@ -128,7 +128,7 @@ type Dataset struct {
 
 func (s *Store) Datasets(ctx context.Context) ([]Dataset, error) {
 	rows, err := s.Conn.Query(ctx, `SELECT name, prefix,
-		if(status = 'loading' AND updated < now() - 60, 'failed', status) AS st,
+		if(status = 'loading' AND name NOT IN (SELECT dataset FROM loads FINAL WHERE `+held+`), 'failed', status) AS st,
 		if(st = 'failed' AND status = 'loading', 'The load was interrupted. Load it again to continue.', message), t_min, t_max, measurements, tracks, truth, created
 		FROM datasets FINAL WHERE NOT deleted ORDER BY created DESC`)
 	if err != nil {

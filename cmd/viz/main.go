@@ -114,7 +114,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 			return err
 		}
 		defer st.Close()
-		if err := st.Load(ctx, obj, *name, prefix, *fresh); err != nil || !*scored {
+		if err := st.Load(ctx, obj, *name, prefix, *fresh, nil); err != nil || !*scored {
 			return err
 		}
 		return scoreSet(ctx, st, *name)

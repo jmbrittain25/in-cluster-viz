@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"math"
 	"os"
 	"strconv"
@@ -77,11 +78,14 @@ func TestMappedRecording(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := st.Load(ctx, obj, name, prefix, true); err != nil {
-		t.Fatal(err)
+	// Two copies of the service asked for the same load: one does it.
+	other := make(chan error)
+	go func() { other <- st.Load(ctx, obj, name, prefix, true, nil) }()
+	if a, b := st.Load(ctx, obj, name, prefix, true, nil), <-other; errors.Is(a, ErrLoading) == errors.Is(b, ErrLoading) || a != nil && b != nil {
+		t.Fatalf("one of two loads should go ahead: %v, %v", a, b)
 	}
 	// Loading again must not add the same file twice.
-	if err := st.Load(ctx, obj, name, prefix, false); err != nil {
+	if err := st.Load(ctx, obj, name, prefix, false, nil); err != nil {
 		t.Fatal(err)
 	}
 

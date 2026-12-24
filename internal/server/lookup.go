@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"math"
 	"net/http"
@@ -433,6 +434,7 @@ func (s *Server) scores(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) listDatasets(w http.ResponseWriter, r *http.Request) error {
 	loading := s.loading.Load()
+	s.d.forget() // another copy of the service may have changed the list
 	all, err := s.d.datasets(r.Context())
 	if err != nil {
 		return err
@@ -508,21 +510,31 @@ func (s *Server) loadDataset(w http.ResponseWriter, r *http.Request) error {
 	if !s.loading.CompareAndSwap(nil, &in.Name) {
 		return badRequest("another dataset is loading; try again when it is done")
 	}
+	// Answer once the load shows in the list, which another copy of the service
+	// may be asked for next.
+	began := make(chan error, 2)
 	go func() {
 		defer s.loading.Store(nil)
 		defer s.d.forget()
-		if err := s.Load(s.base, in.Name, in.Prefix, in.Fresh); err != nil {
+		err := s.Load(s.base, in.Name, in.Prefix, in.Fresh, func() { began <- nil })
+		if err != nil {
 			slog.Error("load failed", "dataset", in.Name, "err", err)
 		}
+		began <- err
 	}()
+	if err := <-began; errors.Is(err, store.ErrLoading) {
+		return badRequest(err.Error())
+	} else if err != nil {
+		return err
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	return reply(w, in)
 }
 
 // Load brings in a recording and then runs the follow-up step, if any.
-func (s *Server) Load(ctx context.Context, name, prefix string, fresh bool) error {
-	if err := s.st.Load(ctx, s.obj, name, prefix, fresh); err != nil {
+func (s *Server) Load(ctx context.Context, name, prefix string, fresh bool, began func()) error {
+	if err := s.st.Load(ctx, s.obj, name, prefix, fresh, began); err != nil {
 		return err
 	}
 	if s.After != nil {

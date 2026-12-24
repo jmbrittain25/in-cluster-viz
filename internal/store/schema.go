@@ -211,6 +211,10 @@ func schema(retentionDays int) []string {
 		`CREATE TABLE IF NOT EXISTS loaded_files (
 			dataset String, key String, size UInt64, done Bool DEFAULT true, at DateTime64(3) DEFAULT now64(3)
 		) ENGINE = ReplacingMergeTree(at) ORDER BY (dataset, key)`,
+		// Who is loading what. See claim.
+		`CREATE TABLE IF NOT EXISTS loads (
+			dataset String, owner String, since DateTime64(3), beat DateTime64(3) DEFAULT now64(3), done Bool DEFAULT false
+		) ENGINE = ReplacingMergeTree(beat) ORDER BY (dataset, owner) TTL toDateTime(beat) + INTERVAL 1 DAY`,
 		// How well the tracker did, at each scored moment.
 		`CREATE TABLE IF NOT EXISTS scores (
 			dataset LowCardinality(String), t DateTime('UTC'), kind LowCardinality(String), lead_min UInt16,
