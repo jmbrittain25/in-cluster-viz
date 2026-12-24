@@ -18,7 +18,9 @@
     <ul id="results" hidden></ul>
   </div>
   <div id="counts" role="status"></div>
+  <span class="push"></span>
   <button id="scores-open" class="field" hidden>Tracker scores</button>
+  <button id="help-open" class="field" aria-label="How to read the map" title="How to read the map (?)">?</button>
 </header>
 
 <aside id="layers">
@@ -121,6 +123,28 @@
     <button class="primary">Load</button>
   </form>
   <p id="load-error" class="error" role="alert" hidden></p>
+</dialog>
+
+<dialog id="help-dialog">
+  <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+  <h2>How to read the map</h2>
+  <p>Colour says what something is. Fading says it is past, and dashes say it has yet to come.</p>
+  <dl>
+    <dt><svg viewBox="0 0 64 24"><g fill="var(--air)"><rect x="4" y="10" width="3" height="3" opacity=".25"/><rect x="18" y="13" width="3" height="3" opacity=".45"/><rect x="32" y="8" width="3" height="3" opacity=".7"/><rect x="46" y="11" width="3" height="3"/></g></svg></dt>
+    <dd><b>Measurement.</b> A dot, fainter with age, back to where <i>Look back</i> ends.</dd>
+    <dt><svg viewBox="0 0 64 24"><path d="M2 12h26" stroke="var(--air)" stroke-width="2" opacity=".6"/><path d="M36 12h26" stroke="var(--air)" stroke-width="1.500" stroke-dasharray="4 3"/><path d="M38 12 27 7l2.500 5-2.500 5z" fill="var(--air)"/></svg></dt>
+    <dd><b>Track.</b> The symbol is where it is at the selected time, by its last report. Behind it lies its past path. The dashed line is what the tracker predicted at that time, up to where <i>Look ahead</i> ends.</dd>
+    <dt><svg viewBox="0 0 64 24"><ellipse cx="18" cy="12" rx="13" ry="7" fill="none" stroke="var(--maritime)" stroke-width="1.300"/><ellipse cx="48" cy="12" rx="13" ry="9" fill="none" stroke="var(--maritime)" stroke-width="1.300" stroke-dasharray="3 3"/></svg></dt>
+    <dd><b>Uncertainty.</b> The object lies inside the ellipse with the chosen confidence. A dashed ellipse is for the end of a prediction.</dd>
+    <dt><svg viewBox="0 0 64 24"><path d="M4 5h22v14H4z" fill="var(--task)" fill-opacity=".25" stroke="var(--task)"/><path d="M38 5h22v14H38z" fill="none" stroke="var(--task)" stroke-dasharray="4 3"/></svg></dt>
+    <dd><b>Tasking.</b> Filled areas are being collected now. Dashed ones are planned within <i>Look ahead</i>.</dd>
+    <dt><svg viewBox="0 0 64 24"><circle cx="32" cy="12" r="10" fill="var(--satellite)" fill-opacity=".12" stroke="var(--satellite)" stroke-opacity=".6"/><path d="M25 11h4v2h-4zm10 0h4v2h-4zm-5-1h4v4h-4z" fill="var(--satellite)"/></svg></dt>
+    <dd><b>Satellite</b> and the area its sensor sees.</dd>
+    <dt><svg viewBox="0 0 64 24"><path d="m27 7 10 10m0-10L27 17" stroke="var(--truth)" stroke-width="1.600"/></svg></dt>
+    <dd><b>Truth,</b> in simulated recordings that hold it.</dd>
+  </dl>
+  <h3>Keys</h3>
+  <p><kbd>Space</kbd> play or pause · <kbd>←</kbd> <kbd>→</kbd> step through time, with <kbd>Shift</kbd> five times as far · <kbd>L</kbd> follow live data · <kbd>Esc</kbd> let go of the selection</p>
 </dialog>
 
 <dialog id="scores-dialog">

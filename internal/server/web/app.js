@@ -359,6 +359,7 @@ $('dataset').onclick = async () => {
   try { $('prefixes').replaceChildren(...(await (await api('api/recordings')).json()).map(p => el('option', { value: p }))); } catch (e) { console.error(e); }
 };
 $('load-form').onsubmit = e => { e.preventDefault(); load($('prefix').value.trim(), $('load-name').value.trim()); };
+$('help-open').onclick = () => $('help-dialog').showModal();
 $('scores-open').onclick = async () => {
   $('scores-dialog').showModal(); $('scores-body').textContent = 'Loading…';
   try { showScores($('scores-body'), await (await api(`api/scores/${S.ds}`)).json()); } catch (e) { $('scores-body').textContent = e.message; }
@@ -515,6 +516,7 @@ document.addEventListener('keydown', e => {
   if (e.target.closest('input:not([type=range]):not([type=checkbox]),select,dialog') || e.ctrlKey || e.metaKey) return;
   if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); togglePlay(); }
   if (e.key === 'l') goLive(true);
+  if (e.key === '?') $('help-dialog').showModal();
   if (e.key === 'Escape') select('');
 });
 map.on('moveend', () => { if (S.playing) return; settle(); });

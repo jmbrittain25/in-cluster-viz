@@ -49,7 +49,13 @@ button.on { border-color: var(--ink); }
 #counts:empty { display: none; }
 #counts b { color: var(--ink); font-weight: 600; }
 #counts span + span { margin-left: 12px; }
-#scores-open { margin-left: auto; background: var(--panel); }
+.push { margin-left: auto; }
+#scores-open, #help-open { background: var(--panel); }
+#help-dialog dl { display: grid; grid-template-columns: 64px 1fr; gap: 12px 16px; align-items: center; margin: 14px 0; }
+#help-dialog dd { margin: 0; color: var(--soft); }
+#help-dialog b { color: var(--ink); }
+#help-dialog svg { display: block; width: 64px; height: 24px; }
+kbd { padding: 1px 6px; font: inherit; font-size: 12px; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; }
 
 #layers { position: absolute; z-index: 900; top: 56px; left: 12px; width: 216px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; max-height: calc(100% - 230px); overflow: auto; }
 #layers-toggle { width: 100%; padding: 8px 12px; border: 0; background: none; text-align: left; font-weight: 600; }
@@ -140,11 +146,12 @@ details summary { cursor: pointer; color: var(--soft); margin: 14px 0 6px; }
 #toast { position: fixed; z-index: 2000; left: 50%; top: 64px; transform: translateX(-50%); padding: 8px 14px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
 [hidden] { display: none !important; }
 
+@media (max-width: 1360px) { #counts .less { display: none; } }
 @media (max-width: 1100px) {
-  #search { width: 180px; } #counts .less { display: none; } .span { width: 130px; }
+  #search { width: 180px; } .span { width: 130px; }
 }
 @media (max-width: 760px) {
   #time .bar { flex-wrap: wrap; } .grow { display: none; } #counts, #tasks-toggle, #fit { display: none; } .charts { grid-template-columns: 1fr; }
-  .search { flex: 1; } #search { width: 100%; } #dataset { width: 130px; }
+  .search { flex: 1; } #search { width: 100%; } #dataset { width: 104px; }
 }
 @media (min-resolution: 2dppx) { .leaflet-meas-pane img { image-rendering: pixelated; } }
