@@ -61,6 +61,7 @@ button.on { border-color: var(--ink); }
 .sw { border-radius: 3px; background: var(--c); }
 input[type=checkbox] { flex: none; width: 15px; height: 15px; margin: 0; accent-color: #cfd8e1; }
 .sub { margin-left: 23px; }
+#only { margin: 2px 0 6px; padding: 3px 8px; font-size: 12px; color: var(--ink); background: var(--raised); border: 1px solid var(--satellite); border-radius: 99px; cursor: pointer; }
 .pick { display: grid; gap: 3px; color: var(--soft); margin: 2px 0 4px; font-size: 12px; }
 .pick select { height: 28px; background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; font-size: 13px; width: 100%; }
 .ramp { height: 8px; border-radius: 2px; margin-top: 6px; background: linear-gradient(90deg, #1757ac, #2370cd, #338ced, #6aabf1, #9dc8f7, #cce3fd, #f4f9ff); }

@@ -13,7 +13,7 @@ const SCALES = {
 };
 
 const S = {
-  ds: '', set: null, sets: [], t: 0, back: 600, ahead: 1800, mode: 'type', conf: '0.95', sel: '', selTitle: '',
+  ds: '', set: null, sets: [], t: 0, back: 600, ahead: 1800, mode: 'type', conf: '0.95', sel: '', selTitle: '', sensor: '',
   layers: new Set(['measurements', 'tracks', 'trails', 'projections', 'satellites', 'tasks']),
   kinds: new Set(['ground', 'maritime', 'air']), live: false, playing: false, speed: 60,
 };
@@ -21,7 +21,7 @@ const S = {
 /* ---- address bar: a link reopens the same view ---- */
 
 const start = new URLSearchParams(location.hash.slice(1));
-for (const k of ['ds', 'mode', 'conf', 'sel']) if (start.get(k)) S[k] = start.get(k);
+for (const k of ['ds', 'mode', 'conf', 'sel', 'sensor']) if (start.get(k)) S[k] = start.get(k);
 for (const k of ['back', 'ahead', 'speed']) if (start.get(k)) S[k] = +start.get(k) || 0;
 for (const k of ['layers', 'kinds']) if (start.has(k)) S[k] = new Set(start.get(k).split(',').filter(Boolean));
 const saveState = () => {
@@ -29,6 +29,7 @@ const saveState = () => {
   const h = new URLSearchParams({ ds: S.ds, t: S.live ? 'live' : S.t, back: S.back, ahead: S.ahead, mode: S.mode, conf: S.conf,
     layers: [...S.layers].join(), kinds: [...S.kinds].join(), at: [map.getZoom(), c.lat.toFixed(4), c.lng.toFixed(4)].join() });
   if (S.sel) h.set('sel', S.sel);
+  if (S.sensor) h.set('sensor', S.sensor);
   history.replaceState(null, '', '#' + h.toString().replaceAll('%2C', ',').replaceAll('%3A', ':'));
 };
 
@@ -51,6 +52,7 @@ const query = (extra = {}) => {
   if (S.mode !== 'type') q.set('mode', S.mode);
   if (S.kinds.size < 3) q.set('kinds', [...S.kinds].join() || 'none');
   if (S.sel) q.set('sel', S.sel);
+  if (S.sensor) q.set('sensor', S.sensor);
   return q;
 };
 // area is the part of the map in view, in pixels, with a margin. It stays inside
@@ -102,6 +104,7 @@ function refreshTiles() {
   if (!S.layers.has('measurements') || !S.kinds.size) { tiles?.remove(); tiles = null; return Promise.resolve(); }
   const q = new URLSearchParams({ t: S.t, back: S.back, mode: S.mode });
   if (S.kinds.size < 3) q.set('kinds', [...S.kinds].join());
+  if (S.sensor) q.set('sensor', S.sensor);
   const url = `tiles/meas/${S.ds}/{z}/{x}/{y}.png?${q}`;
   if (tiles && tiles._url === url) return Promise.resolve();
   const next = pendingTiles = L.tileLayer(url, { ...tileOpts, pane: 'meas', opacity: 0, updateWhenZooming: false });
@@ -297,7 +300,7 @@ async function useDataset(name, keepTime) {
   document.querySelector('#dataset .dot').className = 'dot ' + set.status;
   $('live').hidden = set.status !== 'live'; $('truth-section').hidden = $('scores-open').hidden = !(set.truth > 0);
   if (!(set.truth > 0)) S.layers.delete('truth');
-  if (changed && !keepTime) { S.sel = ''; S.live = false; slider.lo = 0; }
+  if (changed && !keepTime) { S.sel = S.sensor = ''; S.live = false; slider.lo = 0; showLayers(); }
   bounds(); histogram(); clearInterval(histTimer); histTimer = setInterval(histogram, 60e3);
   if (!keepTime || !S.t) {
     if (set.status === 'live') return goLive(true), true;
@@ -368,6 +371,7 @@ function showLayers() {
   for (const b of document.querySelectorAll('[data-layer]')) b.checked = S.layers.has(b.dataset.layer);
   for (const b of document.querySelectorAll('[data-kind]')) b.checked = S.kinds.has(b.dataset.kind);
   $('mode').value = S.mode; $('conf').value = S.conf;
+  $('only').hidden = !S.sensor; $('only').textContent = `Only from ${S.sensor}  ×`;
   $('scale').hidden = S.mode === 'type';
   if (S.mode !== 'type') document.querySelectorAll('#scale .ends span').forEach((s, i) => s.textContent = SCALES[S.mode][i]);
 }
@@ -404,10 +408,21 @@ async function refreshDetails() {
     const does = el('div', { className: 'actions' });
     if (spot) does.append(el('button', { className: 'field', textContent: 'Go to it', onclick: flyTo }));
     if (e.start) does.append(el('button', { className: 'field', textContent: 'Go to its start', onclick: () => { goLive(false); setTime(slider.clamp(e.start + 1000)); } }));
+    if (S.sel.startsWith('satellite:')) {
+      const sat = S.sel.slice(10), only = S.sensor === sat;
+      does.append(el('button', { className: 'field', textContent: only ? 'Show all measurements' : 'Only its measurements', onclick: () => onlySensor(only ? '' : sat) }));
+    }
     if (does.children.length) box.append(does);
     $('details').hidden = false;
   } catch (e) { if (e.name !== 'AbortError') { S.sel = ''; $('details').hidden = true; } }
 }
+// onlySensor narrows the measurements to those of one satellite.
+function onlySensor(name) {
+  S.sensor = name;
+  if (name) S.layers.add('measurements');
+  showLayers(); S.playing || settle();
+}
+$('only').onclick = () => onlySensor('');
 document.querySelector('#details .close').onclick = () => select('');
 
 const lookup = async (ll, layers, signal) => (await api(`api/pick/${S.ds}?${new URLSearchParams({ ...Object.fromEntries(query({ layers })), lon: ll.lng, lat: ll.lat, z: map.getZoom() })}`, { signal })).json();
