@@ -171,7 +171,8 @@ measurements:
   columns: {t: when, lon: x, lat: y, alt: h, cov_xx: see, cov_xy: sen, cov_yy: snn, cov_zz: suu, type: class, sensor: src}
 ```
 
-A list of columns replaces the default list. The defaults are in
+Only a time, a place, and the names of tracks and objects are required; rows with
+an impossible time or place are left out and counted. A list of columns replaces the default list. The defaults are in
 `internal/store/load.go`.
 
 ## Kubernetes

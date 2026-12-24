@@ -318,7 +318,7 @@ function listSets() {
   const box = $('sets');
   box.replaceChildren(...S.sets.map(d => {
     const row = el('div', { className: 'set' + (d.name === S.ds ? ' current' : '') });
-    const text = { live: 'Live', loading: d.message || 'Loading', failed: 'Failed: ' + d.message, ready: '' }[d.status];
+    const text = { live: 'Live', loading: d.message || 'Loading', failed: 'Failed: ' + d.message, ready: d.message }[d.status];
     const facts = [text, d.measurements ? num(d.measurements) + ' measurements' : '', d.truth ? 'with truth' : '',
       d.measurements ? (d.status === 'live' ? `since ${when(d.from)} UTC` : `${when(d.from)} to ${when(d.to)} UTC`) : ''].filter(Boolean).join(' · ');
     const does = el('div', { className: 'do' });
