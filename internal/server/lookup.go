@@ -12,7 +12,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/render"
@@ -492,31 +495,40 @@ func (s *Server) listDatasets(w http.ResponseWriter, r *http.Request) error {
 // recordings lists the folders in the bucket that look like recordings.
 func (s *Server) recordings(w http.ResponseWriter, r *http.Request) error {
 	out := []string{}
+	var mu sync.Mutex
+	g, ctx := errgroup.WithContext(r.Context())
+	slots := make(gate, 8)
 	var walk func(prefix string, depth int) error
 	walk = func(prefix string, depth int) error {
-		subs, err := s.obj.Folders(r.Context(), prefix)
+		if err := slots.enter(ctx); err != nil {
+			return err
+		}
+		subs, err := s.obj.Folders(ctx, prefix)
+		slots.leave()
 		if err != nil {
 			return err
 		}
 		for _, f := range subs {
 			switch path.Base(f) {
 			case "measurements", "tracks", "truth":
+				mu.Lock()
 				out = append(out, strings.TrimSuffix(prefix, "/"))
+				mu.Unlock()
 				return nil
 			}
 		}
 		if depth < 3 {
 			for _, f := range subs {
-				if err := walk(f, depth+1); err != nil {
-					return err
-				}
+				g.Go(func() error { return walk(f, depth+1) })
 			}
 		}
 		return nil
 	}
-	if err := walk("", 0); err != nil {
+	g.Go(func() error { return walk("", 0) })
+	if err := g.Wait(); err != nil {
 		return err
 	}
+	slices.Sort(out)
 	return reply(w, out)
 }
 

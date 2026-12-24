@@ -350,8 +350,9 @@ function listSets() {
   listFound();
 }
 // The recordings in the bucket that are not loaded.
-let found = [];
+let found = []; // none yet: still looking
 function listFound() {
+  if (!found.length) return;
   const rest = found.filter(p => !S.sets.some(d => d.prefix === p));
   $('found').replaceChildren(...rest.map(p => el('div', { className: 'set' },
     el('strong', { textContent: p }),
@@ -384,9 +385,10 @@ async function pollSets() {
 }
 $('dataset').onclick = async () => {
   $('data-dialog').showModal(); listSets(); pollSets();
-  try { found = await (await api('api/recordings')).json(); } catch (e) { console.error(e); return; }
+  if (!found.length) $('found').textContent = 'Looking for recordings in the bucket…';
+  try { found = await (await api('api/recordings')).json(); } catch (e) { console.error(e); $('found').textContent = 'Could not look into the bucket. Type a folder below.'; return; }
   $('prefixes').replaceChildren(...found.map(p => el('option', { value: p })));
-  listFound();
+  found.length ? listFound() : $('found').textContent = 'There are no recordings in the bucket yet.';
 };
 $('load-form').onsubmit = e => { e.preventDefault(); load($('prefix').value.trim(), $('load-name').value.trim()); };
 $('help-open').onclick = () => $('help-dialog').showModal();

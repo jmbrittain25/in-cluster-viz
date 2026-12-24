@@ -36,6 +36,22 @@ Then choose the dataset menu at the top left, "Load a recording", and pick it.
 `docker compose down` stops everything and keeps the data; add `-v` to remove
 the data too.
 
+## A five-minute tour
+
+1. **Live.** Open http://localhost:8080 and zoom in anywhere. Counts at the top say
+   how much is in view.
+2. **The past.** Set *Look back* to an hour or more, then drag the bar at the bottom.
+3. **The future.** Set *Look ahead* to 30 minutes: dashed lines are projected tracks,
+   dashed areas are tasks to come. *Task timeline* lists them.
+4. **Uncertainty.** Zoom in on a few tracks and switch on *Uncertainty ellipses*.
+5. **A recording with truth.** Run `docker compose run --rm scenario`, which takes a
+   minute or so and simulates one hour. Open the menu at the top left, press *Load* beside
+   `scenarios/demo`, then *Open* it.
+6. **Was the prediction right?** In that recording, set *Look ahead* to 30 minutes and
+   switch on *Show what really happened*.
+7. **Is the tracker any good?** Open *Tracker scores*, scroll to *Where it went wrong*
+   and pick a line: the map goes to that track at that moment, with the truth in pink.
+
 ## Look around
 
 - **Time**: drag the bar at the bottom, press play, or use the arrow keys. *Look
