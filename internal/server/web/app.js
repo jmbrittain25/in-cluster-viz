@@ -147,8 +147,9 @@ let settling = 0, settled = 0;
 async function settle() {
   if (!S.set) return;
   const id = ++settling;
-  saveState(); refreshSummary(); refreshDetails(); refreshTasks();
+  saveState(); refreshDetails(); refreshTasks();
   await Promise.all([refreshTiles(), refreshOverlay()]);
+  if (id === settling) refreshSummary(); // the picture comes first, then the numbers
   settled = id;
   if (id === settling && !busy()) { frame?.remove(); frame = null; setRough(false); }
 }

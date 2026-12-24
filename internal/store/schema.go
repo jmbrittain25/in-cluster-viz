@@ -111,16 +111,18 @@ func schema(retentionDays int) []string {
 	}
 
 	ttl := fmt.Sprintf("TTL toDateTime(t) + INTERVAL %d DAY DELETE WHERE dataset = '%s'", retentionDays, Live)
+	totals := func(name string) string {
+		return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+			dataset LowCardinality(String), t DateTime('UTC') CODEC(Delta, ZSTD), cell UInt32 CODEC(Delta, ZSTD),
+			kind %s, cx SimpleAggregateFunction(any, UInt16), cy SimpleAggregateFunction(any, UInt16),
+			n SimpleAggregateFunction(sum, UInt64), last SimpleAggregateFunction(max, DateTime64(3, 'UTC')),
+			sigma SimpleAggregateFunction(sum, Float64), value SimpleAggregateFunction(sum, Float64)
+		) ENGINE = AggregatingMergeTree PARTITION BY (dataset, toDate(t)) ORDER BY (dataset, t, cell, kind)
+		%s SETTINGS index_granularity = 4096, old_parts_lifetime = 30`, name, kindEnum, ttl)
+	}
 	total := func(name, step string, level int) []string {
 		sh := 16 - level
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-				dataset LowCardinality(String), t DateTime('UTC') CODEC(Delta, ZSTD), cell UInt32 CODEC(Delta, ZSTD),
-				kind %s, cx SimpleAggregateFunction(any, UInt16), cy SimpleAggregateFunction(any, UInt16),
-				n SimpleAggregateFunction(sum, UInt64), last SimpleAggregateFunction(max, DateTime64(3, 'UTC')),
-				sigma SimpleAggregateFunction(sum, Float64), value SimpleAggregateFunction(sum, Float64)
-			) ENGINE = AggregatingMergeTree PARTITION BY (dataset, toDate(t)) ORDER BY (dataset, t, cell, kind)
-			%s SETTINGS index_granularity = 4096, old_parts_lifetime = 30`, name, kindEnum, ttl),
+		return []string{totals(name),
 			fmt.Sprintf(`CREATE MATERIALIZED VIEW IF NOT EXISTS %[1]s_mv TO %[1]s AS
 				SELECT dataset, %[2]s(measurements.t) AS t, bitShiftRight(measurements.cell, %[3]d)::UInt32 AS cell, kind,
 					any(bitShiftRight(mx, %[4]d))::UInt16 AS cx, any(bitShiftRight(my, %[4]d))::UInt16 AS cy,
@@ -128,6 +130,13 @@ func schema(retentionDays int) []string {
 				FROM measurements GROUP BY dataset, t, cell, kind`, name, step, 2*sh, 32-level, SigmaSQL),
 		}
 	}
+	// Six-hour totals add up hourly ones as those are written, which costs far
+	// less than going through the measurements again.
+	sixHours := []string{strings.Replace(totals("cells_six_hours"), "TTL toDateTime(t)", "TTL toDateTime(t) + INTERVAL 6 HOUR", 1),
+		`CREATE MATERIALIZED VIEW IF NOT EXISTS cells_six_hours_mv TO cells_six_hours AS
+			SELECT dataset, toStartOfInterval(h.t, INTERVAL 6 HOUR, 'UTC') AS t, cell, kind, any(h.cx) AS cx, any(h.cy) AS cy,
+				sum(h.n) AS n, max(h.last) AS last, sum(h.sigma) AS sigma, sum(h.value) AS value
+			FROM cells_hour AS h GROUP BY dataset, t, cell, kind`}
 
 	out := []string{
 		`CREATE TABLE IF NOT EXISTS measurements_in (
@@ -214,6 +223,7 @@ func schema(retentionDays int) []string {
 	}
 	out = append(out, total("cells_minute", "toStartOfMinute", MinuteLevel)...)
 	out = append(out, total("cells_hour", "toStartOfHour", MinuteLevel)...)
+	out = append(out, sixHours...)
 	out = append(out, total("cells_hour_coarse", "toStartOfHour", CoarseLevel)...)
 	out = append(out, total("cells_hour_fine", "toStartOfHour", FineLevel)...)
 	return out

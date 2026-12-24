@@ -144,7 +144,7 @@ func ceil(t time.Time, d time.Duration) time.Time {
 }
 
 // pieces builds a UNION over the cheapest tables that answer a window exactly:
-// whole hours and minutes from the totals, ragged ends from raw rows. Every
+// whole hours and minutes (and six hours at a time) from the totals, ragged ends from raw rows. Every
 // piece yields p (pixel index), kind, n, last, sigma and value.
 func pieces(dataset string, v View, w Window, f Filter) string {
 	cover := v.cover()
@@ -184,6 +184,7 @@ func pieces(dataset string, v View, w Window, f Filter) string {
 			p, table, ds, from.Unix(), to.Unix(), coverSQL(cover, 2*(cellBits-level)), where, f.kindSQL()))
 	}
 	h0, h1 := ceil(w.From, time.Hour), w.To.Truncate(time.Hour)
+	s0, s1 := ceil(w.From, 6*time.Hour), w.To.Truncate(6*time.Hour)
 	m0, m1 := ceil(w.From, time.Minute), w.To.Truncate(time.Minute)
 	switch {
 	case f.Sensor != "" || v.Level > FineLevel || !m0.Before(m1):
@@ -200,9 +201,14 @@ func pieces(dataset string, v View, w Window, f Filter) string {
 		raw(w.From, m0)
 		if h0.Before(h1) {
 			totals("cells_minute", MinuteLevel, m0, h0)
-			if v.Level <= CoarseLevel {
+			switch {
+			case v.Level <= CoarseLevel:
 				totals("cells_hour_coarse", CoarseLevel, h0, h1)
-			} else {
+			case s0.Before(s1):
+				totals("cells_hour", MinuteLevel, h0, s0)
+				totals("cells_six_hours", MinuteLevel, s0, s1)
+				totals("cells_hour", MinuteLevel, s1, h1)
+			default:
 				totals("cells_hour", MinuteLevel, h0, h1)
 			}
 			totals("cells_minute", MinuteLevel, h1, m1)

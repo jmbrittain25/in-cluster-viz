@@ -49,7 +49,7 @@ measurements:
 `
 
 // A recording in someone else's layout loads through mapping.yaml, and the
-// three ways of counting (raw rows, minute totals, hour totals) agree.
+// three ways of counting (raw rows, totals by minute, hour and six hours) agree.
 func TestMappedRecording(t *testing.T) {
 	ctx, st, obj := services(t)
 	const name, prefix = "integration-test", "tests/integration"
@@ -61,7 +61,7 @@ func TestMappedRecording(t *testing.T) {
 	var rows []row
 	for i := 0; i < 20000; i++ {
 		f := float64(i)
-		r := row{float64(from.Unix()) + f*0.7, math.Mod(f*7.3, 360) - 180, math.Mod(f*1.7, 160) - 80}
+		r := row{float64(from.Unix()) + f*3.7, math.Mod(f*7.3, 360) - 180, math.Mod(f*1.7, 160) - 80}
 		rows = append(rows, r)
 		kind := [3]string{"ground", "maritime", "air"}[i%3]
 		for k, v := range []string{num(r.t), num(r.lon * geo.Deg), num(r.lat * geo.Deg), "0.5", "0.04", "0.01", "0.09", "0.01", kind, "12.5", "S" + num(float64(i%4))} {
@@ -93,6 +93,7 @@ func TestMappedRecording(t *testing.T) {
 		for _, w := range []Window{
 			{from, from.Add(4 * time.Hour)},
 			{from.Add(17*time.Minute + 3*time.Second), from.Add(3*time.Hour + 5*time.Second)},
+			{from.Add(17*time.Minute + 3*time.Second), from.Add(19*time.Hour + 5*time.Second)},
 			{from.Add(100 * time.Second), from.Add(110 * time.Second)},
 		} {
 			for _, f := range []Filter{{}, {Kinds: []wire.Kind{wire.Air, wire.Ground}}} {
@@ -121,7 +122,7 @@ func TestMappedRecording(t *testing.T) {
 		}
 	}
 
-	ms, err := st.Measurements(ctx, name, View{Level: 10, W: 1024, H: 1024}, Window{from, from.Add(time.Second)}, Filter{}, 10, false)
+	ms, err := st.Measurements(ctx, name, View{Level: 10, W: 1024, H: 1024}, Window{from, from.Add(time.Minute)}, Filter{}, 10, false)
 	if err != nil || len(ms) == 0 {
 		t.Fatal(ms, err)
 	}
