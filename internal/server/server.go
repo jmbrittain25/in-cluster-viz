@@ -574,8 +574,8 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 		}
 		sc.Trails = append(keep, one...)
 	}
-	join(sc)
 	sc.Actual = actual
+	join(sc)
 	// The database answers in any order. Always draw in the same one, or lines
 	// that cross would flicker each time a live map is drawn again.
 	for _, ts := range [][]store.Trail{sc.Trails, sc.Actual, sc.TruthTrails} {
@@ -586,7 +586,8 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	return nil
 }
 
-// join carries each trail on from its last report to where the track is now.
+// join carries each trail on from its last report to where the track is now, and
+// what really came next starts from there.
 func join(sc *render.Scene) {
 	at := map[string]*store.Track{}
 	for i := range sc.Tracks {
@@ -596,6 +597,12 @@ func join(sc *render.Scene) {
 		if t := at[sc.Trails[i].ID]; t != nil {
 			r := &sc.Trails[i]
 			r.T, r.Lon, r.Lat = append(r.T, sc.At.UnixMilli()), append(r.Lon, t.Lon), append(r.Lat, t.Lat)
+		}
+	}
+	for i := range sc.Actual {
+		if t := at[sc.Actual[i].ID]; t != nil {
+			r := &sc.Actual[i]
+			r.T, r.Lon, r.Lat = slices.Insert(r.T, 0, sc.At.UnixMilli()), slices.Insert(r.Lon, 0, t.Lon), slices.Insert(r.Lat, 0, t.Lat)
 		}
 	}
 	truth := map[string]*render.Object{}

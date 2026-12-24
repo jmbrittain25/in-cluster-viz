@@ -75,7 +75,8 @@ type frame struct {
 	zoom  float64
 	near  geo.Box // the view and a little around it
 
-	labels []label // to write at the end
+	labels []label                // to write at the end
+	marked map[string][]time.Time // when each track's projected states are marked
 }
 
 // around is the view with room for the width of a line or a small mark.
@@ -234,11 +235,6 @@ func Overlay(c *raster.Canvas, v store.View, s *Scene) {
 	for i := range s.Trails {
 		t := &s.Trails[i]
 		f.trail(t, s, KindColor[t.Kind], 1.2, s.SelKind == "track" && s.SelID == t.ID)
-	}
-	for i := range s.Actual {
-		t := &s.Actual[i]
-		pts := f.path(len(t.Lon), func(i int) (float64, float64) { return t.Lon[i], t.Lat[i] })
-		f.line(pts, raster.Stroke{Width: 1, Color: KindColor[t.Kind], Alpha: 0.6})
 	}
 	for i := range s.Ellipses {
 		m := &s.Ellipses[i]
@@ -552,6 +548,7 @@ func (f *frame) tracks(s *Scene) {
 			f.projection(t, s, until, col, sel)
 		}
 	}
+	f.actual(s)
 	if !s.Icons {
 		return
 	}
@@ -570,6 +567,33 @@ func (f *frame) tracks(s *Scene) {
 				f.label(label{text: t.ID, x: x + z + 5, y: y + 4, size: 11, col: Ink, rank: first(sel, byTrack)})
 			}
 		})
+	}
+}
+
+// actual draws where tracks really went after the selected time, in a paler
+// line than the past. Its dots are at the times of the hollow projected ones.
+func (f *frame) actual(s *Scene) {
+	for i := range s.Actual {
+		t := &s.Actual[i]
+		c := KindColor[t.Kind]
+		pale := func(v uint8) uint8 { return uint8((int(v) + 2*255) / 3) }
+		col := raster.RGB{R: pale(c.R), G: pale(c.G), B: pale(c.B)}
+		st := raster.Stroke{Width: 1, Color: col, Alpha: 0.75}
+		if s.SelKind == "track" && s.SelID == t.ID {
+			st.Width, st.Alpha = 1.7, 1
+		}
+		f.line(f.path(len(t.Lon), func(i int) (float64, float64) { return t.Lon[i], t.Lat[i] }), st)
+		for _, at := range f.marked[t.ID] {
+			ms := at.UnixMilli()
+			j, _ := slices.BinarySearch(t.T, ms)
+			if j == 0 || j == len(t.T) {
+				continue // not seen by then, or not any more
+			}
+			part := float64(ms-t.T[j-1]) / float64(t.T[j]-t.T[j-1])
+			lon := t.Lon[j-1] + math.Remainder(t.Lon[j]-t.Lon[j-1], 360)*part
+			lat := t.Lat[j-1] + (t.Lat[j]-t.Lat[j-1])*part
+			f.at(lon, lat, 5, func(x, y float64) { f.c.Disc(x, y, 2.4, col, 1) })
+		}
 	}
 }
 
@@ -622,6 +646,12 @@ func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster
 		// Mark states only where there is room to tell them apart.
 		if x, y := f.xy(p.Lon, p.Lat); (f.zoom >= 5 || sel) && math.Hypot(x-lx, y-ly) > 14 {
 			lx, ly = x, y
+			if len(s.Actual) > 0 {
+				if f.marked == nil {
+					f.marked = map[string][]time.Time{}
+				}
+				f.marked[t.ID] = append(f.marked[t.ID], p.T)
+			}
 			f.at(p.Lon, p.Lat, 5, func(x, y float64) {
 				f.c.Line(raster.EllipsePoints(x, y, 2.4, 2.4, 0, 12), raster.Stroke{Width: 1.1, Color: col, Alpha: 0.95})
 			})

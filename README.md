@@ -42,7 +42,8 @@ the data too.
   expected tasking.
 - **Past and future**: the past fades with age. The future is dashed or hollow.
   Looking ahead from a past moment shows what was predicted then. *Show what
-  really happened* draws what followed, for comparison.
+  really happened* adds a pale line for what followed, with dots at the times of
+  the hollow predicted ones.
 - **Click** anything for its details. Click a track or a satellite to see its
   whole path.
 - **Uncertainty ellipses** show the horizontal part of each covariance. Those of
