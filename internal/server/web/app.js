@@ -355,6 +355,7 @@ function goLive(on) {
   if (!was) slider.fit();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.live) goLive(true); });
+addEventListener('hashchange', () => location.reload()); // a link to another view, pasted into this page
 
 function bounds() {
   const lo = Date.parse(S.set.from), end = S.live || S.set.status === 'live' ? now() : Date.parse(S.set.to);
