@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/basemap"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
@@ -56,8 +57,10 @@ type Server struct {
 	obj     *objstore.Store
 	tiles   *cache
 	batch   *batcher
-	draw    gate // limits concurrent drawing to the cores there are
-	gather  gate // limits how many pictures hold their data at once
+	draw    gate                // limits concurrent drawing to the cores there are
+	gather  gate                // limits how many pictures hold their data at once
+	paper   *semaphore.Weighted // bytes that pictures being drawn may take together
+	most    int64               // all of paper
 	loading atomic.Pointer[string]
 	base    context.Context
 	After   func(ctx context.Context, dataset string) error // runs once a dataset has loaded
@@ -68,10 +71,12 @@ func New(ctx context.Context, st *store.Store, obj *objstore.Store, stale time.D
 	// gather data together. Each needs up to 60 MB or so until it is drawn.
 	cores := runtime.GOMAXPROCS(0)
 	gather := gate(make(chan struct{}, max(cores, min(4*cores, memory.Share(4<<30)>>25))))
+	paper := int64(memory.Share(1 << 30))
 	return &Server{
 		d:     &data{st: st, stale: stale, plans: map[string]*plan{}, cache: newCache(memory.Share(512 << 20))},
 		batch: &batcher{st: st, base: ctx, gather: gather, open: map[string]*batch{}},
 		st:    st, obj: obj, tiles: newCache(memory.Share(256 << 20)), draw: make(gate, cores), gather: gather, base: ctx,
+		paper: semaphore.NewWeighted(paper), most: paper,
 	}
 }
 
@@ -152,8 +157,14 @@ func sendPNG(w http.ResponseWriter, b []byte, cache string) error {
 	return nil
 }
 
-// drawing waits for a free core, or for the browser to give up.
-func (s *Server) drawing(ctx context.Context, f func()) error {
+// drawing runs f, which draws a picture of so many pixels, once there is memory
+// for it and a free core, unless the browser gives up first.
+func (s *Server) drawing(ctx context.Context, pixels int, f func()) error {
+	need := min(int64(pixels)*raster.BytesPerPixel, s.most)
+	if err := s.paper.Acquire(ctx, need); err != nil {
+		return err
+	}
+	defer s.paper.Release(need)
 	if err := s.draw.enter(ctx); err != nil {
 		return err
 	}
@@ -207,7 +218,7 @@ func (s *Server) baseTile(w http.ResponseWriter, r *http.Request) error {
 		return sendPNG(w, b.([]byte), "public, max-age=86400")
 	}
 	var b []byte
-	err = s.drawing(r.Context(), func() {
+	err = s.drawing(r.Context(), tileSize*tileSize*k*k, func() {
 		c := raster.NewSharp(tileSize, tileSize, k)
 		size := 1 / float64(int(1)<<z)
 		basemap.Draw(c, float64(x)*size, float64(y)*size, size)
@@ -327,7 +338,7 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 		}
 		b := blank
 		if len(p.P) > 0 {
-			err = s.drawing(r.Context(), func() {
+			err = s.drawing(r.Context(), tileSize*tileSize, func() {
 				c := raster.New(tileSize, tileSize)
 				render.Pixels(c, p, q.mode, size, ox, -pad, repeat, 1)
 				b = c.PNG(false)
@@ -356,7 +367,7 @@ func view(r *http.Request) (store.View, error) {
 		return store.View{}, badRequest("z, x, y, w and h must be whole numbers")
 	}
 	const far = 1 << 40
-	if z < 0 || z > 19 || w < 1 || h < 1 || w > 4096 || h > 4096 || x < -far || x > far || y < -far || y > far {
+	if z < 0 || z > 19 || w < 1 || h < 1 || w > 8192 || h > 8192 || w*h > 4096*4096 || x < -far || x > far || y < -far || y > far {
 		return store.View{}, badRequest("picture area out of range")
 	}
 	return store.View{Level: uint(z + 8), X0: x, Y0: y, W: w, H: h}, nil
@@ -401,11 +412,11 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var b []byte
-	if err := s.drawing(r.Context(), func() {
-		k := sharp(r)
-		if pix != nil {
-			k = 1 // a rough picture that is only up for a moment
-		}
+	k := sharp(r)
+	if pix != nil || v.W*v.H > 3840*2400 {
+		k = 1 // only up for a moment, or too large to draw four times the pixels
+	}
+	if err := s.drawing(r.Context(), v.W*v.H*k*k, func() {
 		c := raster.NewSharp(v.W, v.H, k)
 		if pix != nil {
 			repeat := 0

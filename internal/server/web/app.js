@@ -64,7 +64,8 @@ const area = pad => {
   const b = map.getPixelBounds(), z = map.getZoom(), world = 256 * 2 ** z;
   const x = Math.floor(b.min.x) - pad, y = Math.min(world - 1, Math.max(0, Math.floor(b.min.y) - pad));
   const end = Math.max(y + 1, Math.min(world, Math.ceil(b.max.y) + pad));
-  return { z, x, y, w: Math.min(4096, Math.ceil(b.max.x - b.min.x) + 2 * pad), h: Math.min(4096, end - y) };
+  const w = Math.min(8192, Math.ceil(b.max.x - b.min.x) + 2 * pad); // the server's limits
+  return { z, x, y, w, h: Math.min(8192, Math.floor(4096 * 4096 / w), end - y) };
 };
 
 async function api(path, opts) {

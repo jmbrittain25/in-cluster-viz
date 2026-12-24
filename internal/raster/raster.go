@@ -38,6 +38,10 @@ func New(w, h int) *Canvas {
 	return NewSharp(w, h, 1)
 }
 
+// BytesPerPixel is about what a canvas takes at most until it is sent: colour,
+// two masks, and the palette index of its PNG.
+const BytesPerPixel = 7
+
 // NewSharp makes a canvas with k pixels to the unit, for screens that pack
 // their pixels closer.
 func NewSharp(w, h, k int) *Canvas {
