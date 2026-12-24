@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"embed"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -326,10 +328,10 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 	return sendPNG(w, b, control)
 }
 
-// measTiles draws all the tiles of a view before they are asked for. Browsers
-// open six connections at a time to a server, so without it the tiles of a large
-// screen would come in rounds, each with a query of its own. It ends once all are
-// drawn, or when the browser moves on.
+// measTiles sends all the tiles of a view in one answer, each as soon as it is
+// drawn: x, y and the size of the picture as 32-bit numbers, then the picture.
+// Browsers open six connections at a time to a server, so one by one the tiles
+// of a large screen would come in rounds, each with a query of its own.
 func (s *Server) measTiles(w http.ResponseWriter, r *http.Request) error {
 	q, err := s.parse(r)
 	if err != nil {
@@ -352,17 +354,40 @@ func (s *Server) measTiles(w http.ResponseWriter, r *http.Request) error {
 	if cols < 1 || cols > 32 || y1-y0 >= 32 || cols*(y1-y0+1) > 128 {
 		return badRequest("too many tiles")
 	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	var mu sync.Mutex
+	out := http.NewResponseController(w)
 	g, ctx := errgroup.WithContext(r.Context())
 	for i := range cols {
+		x := (x0 + i) % (1 << z)
 		for y := y0; y <= y1; y++ {
-			g.Go(func() error { _, err := s.tile(ctx, q, z, (x0+i)%(1<<z), y); return err })
+			g.Go(func() error {
+				b, err := s.tile(ctx, q, z, x, y)
+				if err != nil {
+					return err
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				var head [12]byte
+				for i, v := range []int{x, y, len(b)} {
+					binary.BigEndian.PutUint32(head[4*i:], uint32(v))
+				}
+				if _, err := w.Write(head[:]); err != nil {
+					return err
+				}
+				if _, err := w.Write(b); err != nil {
+					return err
+				}
+				return out.Flush()
+			})
 		}
 	}
-	if err := g.Wait(); err != nil {
-		return err
+	// What went out already cannot be taken back. The page asks for the tiles
+	// that are missing one by one, and hears what is wrong there.
+	if err := g.Wait(); err != nil && r.Context().Err() == nil {
+		slog.Error("request failed", "path", r.URL.Path, "query", r.URL.RawQuery, "err", err)
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

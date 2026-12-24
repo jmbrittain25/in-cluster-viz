@@ -113,18 +113,51 @@ async function picture(pane, a, q, signal) {
 
 let tiles, pendingTiles, over, frame, overAbort, tilesAbort;
 
-// announce tells the server which tiles will be asked for, so that it can make
-// them together. A browser asks for no more than six at a time.
-function announce(q) {
+// allTiles asks for every tile in view at once. A browser asks for no more than
+// six at a time, and each round costs the server a query. It gives a promise for
+// each tile: its picture, or nothing if that did not arrive.
+function allTiles(q) {
   tilesAbort?.abort();
-  tilesAbort = new AbortController();
-  const b = map.getPixelBounds(), z = map.getZoom() - 1, n = 2 ** z, size = 512;
-  if (z < 0) return;
-  const x0 = Math.floor(b.min.x / size), x1 = Math.min(x0 + n - 1, Math.ceil(b.max.x / size) - 1), wrap = x => ((x % n) + n) % n;
+  const { signal } = tilesAbort = new AbortController();
+  const b = map.getPixelBounds(), z = map.getZoom() - 1, n = 2 ** z, size = 512, wrap = x => ((x % n) + n) % n;
+  const x0 = Math.floor(b.min.x / size), x1 = Math.min(x0 + n - 1, Math.ceil(b.max.x / size) - 1);
   const y0 = Math.max(0, Math.floor(b.min.y / size)), y1 = Math.min(n - 1, Math.ceil(b.max.y / size) - 1);
-  if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 6) return;
-  fetch(`api/tiles/${S.ds}?${q}&z=${z}&x0=${wrap(x0)}&x1=${wrap(x1)}&y0=${y0}&y1=${y1}`, { signal: tilesAbort.signal }).catch(() => {});
+  const early = new Map(), arrived = new Map();
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) early.set(`${wrap(x)}/${y}`, new Promise(r => arrived.set(`${wrap(x)}/${y}`, r)));
+  (async () => {
+    const r = await fetch(`api/tiles/${S.ds}?${q}&z=${z}&x0=${wrap(x0)}&x1=${wrap(x1)}&y0=${y0}&y1=${y1}`, { signal });
+    if (!r.ok) return;
+    const from = r.body.getReader();
+    let have = new Uint8Array(0);
+    for (;;) {
+      const { done, value } = await from.read();
+      if (done) return;
+      const all = new Uint8Array(have.length + value.length);
+      all.set(have); all.set(value, have.length); have = all;
+      while (have.length >= 12) {
+        const head = new DataView(have.buffer, have.byteOffset), end = 12 + head.getUint32(8);
+        if (have.length < end) break;
+        arrived.get(`${head.getUint32(0)}/${head.getUint32(4)}`)?.(new Blob([have.subarray(12, end)], { type: 'image/png' }));
+        have = have.subarray(end);
+      }
+    }
+  })().catch(() => {}).finally(() => { if (!signal.aborted) for (const r of arrived.values()) r(); });
+  return early;
 }
+const MeasTiles = L.TileLayer.extend({
+  createTile(at, done) {
+    const early = this.options.early.get(`${at.x}/${at.y}`);
+    if (!early) return L.TileLayer.prototype.createTile.call(this, at, done);
+    const img = el('img', { alt: '' });
+    early.then(picture => {
+      const url = picture ? URL.createObjectURL(picture) : this.getTileUrl(at);
+      const end = err => { if (picture) URL.revokeObjectURL(url); done(err, img); };
+      img.onload = () => end(null); img.onerror = () => end(new Error('Failed to fetch'));
+      img.src = url;
+    });
+    return img;
+  },
+});
 
 // Measurements at full detail: a new layer loads unseen, then takes over.
 function refreshTiles() {
@@ -135,8 +168,7 @@ function refreshTiles() {
   if (S.sensor) q.set('sensor', S.sensor);
   const url = `tiles/meas/${S.ds}/{z}/{x}/{y}.png?${q}`;
   if (tiles && tiles._url === url && !tiles.holes) return Promise.resolve();
-  announce(q);
-  const next = pendingTiles = L.tileLayer(url, { ...tileOpts, pane: 'meas', opacity: 0, updateWhenZooming: false });
+  const next = pendingTiles = new MeasTiles(url, { early: allTiles(q), ...tileOpts, pane: 'meas', opacity: 0, updateWhenZooming: false });
   next.on('tileerror', () => { next.holes = true; trouble(new Error('Failed to fetch')); });
   return new Promise(done => {
     next.on('load', () => {
