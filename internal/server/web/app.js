@@ -122,8 +122,8 @@ function allTiles(q) {
   const b = map.getPixelBounds(), z = map.getZoom() - 1, n = 2 ** z, size = 512, wrap = x => ((x % n) + n) % n;
   const x0 = Math.floor(b.min.x / size), x1 = Math.min(x0 + n - 1, Math.ceil(b.max.x / size) - 1);
   const y0 = Math.max(0, Math.floor(b.min.y / size)), y1 = Math.min(n - 1, Math.ceil(b.max.y / size) - 1);
-  const early = new Map(), arrived = new Map();
-  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) early.set(`${wrap(x)}/${y}`, new Promise(r => arrived.set(`${wrap(x)}/${y}`, r)));
+  const early = new Map(), arrived = new Map(), name = (x, y) => `${z}/${x}/${y}`;
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) early.set(name(wrap(x), y), new Promise(r => arrived.set(name(wrap(x), y), r)));
   (async () => {
     const r = await fetch(`api/tiles/${S.ds}?${q}&z=${z}&x0=${wrap(x0)}&x1=${wrap(x1)}&y0=${y0}&y1=${y1}`, { signal });
     if (!r.ok) return;
@@ -137,7 +137,7 @@ function allTiles(q) {
       while (have.length >= 12) {
         const head = new DataView(have.buffer, have.byteOffset), end = 12 + head.getUint32(8);
         if (have.length < end) break;
-        arrived.get(`${head.getUint32(0)}/${head.getUint32(4)}`)?.(new Blob([have.subarray(12, end)], { type: 'image/png' }));
+        arrived.get(name(head.getUint32(0), head.getUint32(4)))?.(new Blob([have.subarray(12, end)], { type: 'image/png' }));
         have = have.subarray(end);
       }
     }
@@ -146,7 +146,7 @@ function allTiles(q) {
 }
 const MeasTiles = L.TileLayer.extend({
   createTile(at, done) {
-    const early = this.options.early.get(`${at.x}/${at.y}`);
+    const early = this.options.early.get(`${at.z - 1}/${at.x}/${at.y}`);
     if (!early) return L.TileLayer.prototype.createTile.call(this, at, done);
     const img = el('img', { alt: '' });
     early.then(picture => {
