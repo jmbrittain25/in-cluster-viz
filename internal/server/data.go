@@ -7,6 +7,7 @@ import (
 	"sort"
 	"sync"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sync/errgroup"
 
@@ -185,8 +186,31 @@ func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time, o
 		if set.Status != "ready" {
 			ttl = 2 * time.Second
 		}
-		return keep, 176 * cap(keep), ttl, nil
+		return keep, cap(keep)*int(unsafe.Sizeof(store.Track{})) + own(keep, at), ttl, nil
 	})
+}
+
+// own gives tracks their own copy of the projections still ahead, or at
+// least the last one, and returns its size. A slice of the reports they came from would keep all of
+// those in memory, many times what the cache counts.
+func own(ts []store.Track, at time.Time) int {
+	n := 0
+	for i := range ts {
+		t := &ts[i]
+		k := 0
+		for k < len(t.Projected)-1 && !t.Projected[k].T.After(at) {
+			k++
+		}
+		t.Projected = t.Projected[k:]
+		n += len(t.Projected)
+	}
+	all := make([]store.Projection, 0, n)
+	for i := range ts {
+		from := len(all)
+		all = append(all, ts[i].Projected...)
+		ts[i].Projected = all[from:len(all):len(all)]
+	}
+	return n * int(unsafe.Sizeof(store.Projection{}))
 }
 
 // newest picks each track's latest report known at a moment. Reports come from
