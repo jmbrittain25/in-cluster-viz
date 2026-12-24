@@ -623,7 +623,7 @@ func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster
 			continue
 		}
 		if p.T.After(until) {
-			q := Between(prev, p, until)
+			q := prev.Toward(p, until)
 			lons, lats = append(lons, q.Lon), append(lats, q.Lat)
 			if s.TrackEllipses || sel {
 				marks = append(marks, q)
@@ -671,19 +671,6 @@ func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster
 				raster.Stroke{Width: 1, Color: col, Alpha: 0.5, Dash: []float64{3, 3}}, 3)
 		}
 	}
-}
-
-// Between interpolates two states of one track at a time between them.
-func Between(a, b store.Projection, at time.Time) store.Projection {
-	span := b.T.Sub(a.T).Seconds()
-	if span <= 0 {
-		return a
-	}
-	k := at.Sub(a.T).Seconds() / span
-	d := geo.Distance(a.Lon, a.Lat, b.Lon, b.Lat)
-	lon, lat, _ := geo.GreatCircle(a.Lon, a.Lat, geo.Bearing(a.Lon, a.Lat, b.Lon, b.Lat), d*k)
-	m := func(x, y float32) float32 { return x + (y-x)*float32(k) }
-	return store.Projection{T: at, Lon: lon, Lat: lat, Alt: m(a.Alt, b.Alt), EE: m(a.EE, b.EE), EN: m(a.EN, b.EN), NN: m(a.NN, b.NN)}
 }
 
 // icon draws a track: a dart for aircraft, a diamond for ships, a square for

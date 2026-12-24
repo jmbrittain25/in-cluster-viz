@@ -88,6 +88,9 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 			return nil, fmt.Errorf("schema: %w\n%s", err, q)
 		}
 	}
+	if err := renewTracksView(ctx, conn); err != nil {
+		return nil, fmt.Errorf("schema: %w", err)
+	}
 	fast, err := chpool.New(ctx, chpool.Options{
 		ClientOptions: ch.Options{Address: strings.Split(cfg.Addr, ",")[0], Database: cfg.Database, User: cfg.User, Password: cfg.Password,
 			Logger: zap.NewNop(), Compression: ch.CompressionDisabled, Dialer: dialer, DialTimeout: patience + time.Second,
@@ -98,6 +101,20 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		return nil, err
 	}
 	return &Store{conn, fast, time.Duration(cfg.RetentionDays) * 24 * time.Hour}, nil
+}
+
+// renewTracksView gives a database from an earlier version the view of this one.
+func renewTracksView(ctx context.Context, conn driver.Conn) error {
+	var old uint64
+	if err := conn.QueryRow(ctx, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'tracks_mv' AND NOT has(splitByNonAlpha(create_table_query), 'gee')").Scan(&old); err != nil || old == 0 {
+		return err
+	}
+	for _, q := range schema() {
+		if rest, ok := strings.CutPrefix(q, tracksView); ok {
+			return conn.Exec(ctx, "ALTER TABLE tracks_mv MODIFY QUERY "+rest)
+		}
+	}
+	return nil
 }
 
 // ask runs a query for data. After ClickHouse restarts, each connection still

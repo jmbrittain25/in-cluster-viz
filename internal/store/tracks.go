@@ -12,6 +12,7 @@ import (
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/akhenakh/sgp4"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/orbit"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
@@ -35,7 +36,41 @@ type Track struct {
 	EE, EN, NN    float32
 	UU            float32
 	VEE, VEN, VNN float32
+	GEE, GEN, GNN float32 // how position and velocity errors go together, see Grown
 	Projected     []Projection
+}
+
+// Toward gives the state at a moment between two states of one track.
+func (a Projection) Toward(b Projection, at time.Time) Projection {
+	span := b.T.Sub(a.T).Seconds()
+	if span <= 0 {
+		return a
+	}
+	k := at.Sub(a.T).Seconds() / span
+	lon, lat := between(a.Lon, a.Lat, b.Lon, b.Lat, k)
+	m := func(x, y float32) float32 { return x + (y-x)*float32(k) }
+	return Projection{T: at, Lon: lon, Lat: lat, Alt: m(a.Alt, b.Alt), EE: m(a.EE, b.EE), EN: m(a.EN, b.EN), NN: m(a.NN, b.NN)}
+}
+
+// between gives the place at a part k of the way between two others.
+func between(lon1, lat1, lon2, lat2, k float64) (lon, lat float64) {
+	lon, lat, _ = geo.GreatCircle(lon1, lat1, geo.Bearing(lon1, lat1, lon2, lat2), geo.Distance(lon1, lat1, lon2, lat2)*k)
+	return lon, lat
+}
+
+// Grown is one element of the position covariance dt seconds after a report. It
+// was p there and is next at the first projection, span seconds after it. In
+// between it follows the motion: velocity errors add up over time (vel), as do
+// those that go together with a position error (cross). What the tracker allows
+// for on top, such as for turns, grows as time cubed. A straight line between
+// the two covariances would be far too wide. Without a projection, span is 0.
+func Grown(p, cross, vel, next, dt, span float64) float64 {
+	still := func(t float64) float64 { return p + cross*t + vel*t*t }
+	if span <= 0 {
+		return still(dt)
+	}
+	f := dt / span
+	return still(dt) + (next-still(span))*f*f*f
 }
 
 func buckets(from, to time.Time) string {
@@ -66,14 +101,14 @@ func (s *Store) reports(ctx context.Context, where string) ([]Track, error) {
 		kind                proto.ColUInt8
 		t, issued           proto.ColInt64
 		lon, lat            proto.ColFloat64
-		f                   [11]proto.ColFloat32
+		f                   [14]proto.ColFloat32
 		pt                  list[int64, proto.ColInt64, *proto.ColInt64]
 		plon, plat          list[float64, proto.ColFloat64, *proto.ColFloat64]
 		palt, pee, pen, pnn list[float32, proto.ColFloat32, *proto.ColFloat32]
 	)
 	cols := []string{"track", "toUInt8(kind)", "toUnixTimestamp64Milli(t)", "toUnixTimestamp64Milli(issued)", "lon", "lat"}
 	data := []proto.ColResult{&id, &kind, &t, &issued, &lon, &lat}
-	for i, c := range []string{"alt", "ve", "vn", "vu", "cee", "cen", "cnn", "cuu", "vee", "ven", "vnn"} {
+	for i, c := range []string{"alt", "ve", "vn", "vu", "cee", "cen", "cnn", "cuu", "vee", "ven", "vnn", "gee", "gen", "gnn"} {
 		cols, data = append(cols, c), append(data, &f[i])
 	}
 	cols = append(cols, "arrayMap(x -> toUnixTimestamp64Milli(x), proj_t)", "proj_lon", "proj_lat", "proj_alt", "pee", "pen", "pnn")
@@ -92,7 +127,8 @@ func (s *Store) reports(ctx context.Context, where string) ([]Track, error) {
 			all := make([]Projection, 0, len(pt.data)) // one piece of memory for the whole block
 			for i := 0; i < id.Rows(); i++ {
 				r := Track{ID: id.Row(i), Kind: wire.Kind(kind[i]), T: time.UnixMilli(t[i]).UTC(), Issued: time.UnixMilli(issued[i]).UTC(), Lon: lon[i], Lat: lat[i],
-					Alt: f[0][i], VE: f[1][i], VN: f[2][i], VU: f[3][i], EE: f[4][i], EN: f[5][i], NN: f[6][i], UU: f[7][i], VEE: f[8][i], VEN: f[9][i], VNN: f[10][i]}
+					Alt: f[0][i], VE: f[1][i], VN: f[2][i], VU: f[3][i], EE: f[4][i], EN: f[5][i], NN: f[6][i], UU: f[7][i], VEE: f[8][i], VEN: f[9][i], VNN: f[10][i],
+					GEE: f[11][i], GEN: f[12][i], GNN: f[13][i]}
 				if n := len(out); n > 0 && out[n-1].ID == r.ID {
 					r.ID = out[n-1].ID // one string for a track, not one for each report
 				}

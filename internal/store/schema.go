@@ -77,6 +77,9 @@ func kindSQL(col string) string {
 	return fmt.Sprintf("CAST(if(lower(%[1]s) IN ('ground','maritime','air'), lower(%[1]s), 'unknown') AS %[2]s)", col, kindEnum)
 }
 
+// tracksView starts the statement that makes the view behind tracks_in.
+const tracksView = "CREATE MATERIALIZED VIEW IF NOT EXISTS tracks_mv TO tracks AS"
+
 func schema() []string {
 	covIn := [6]string{"xx", "xy", "xz", "yy", "yz", "zz"}
 	names := [6]string{"cee", "cen", "ceu", "cnn", "cnu", "cuu"}
@@ -105,6 +108,12 @@ func schema() []string {
 	}
 	for i, r := range rotated("lon", "lat", at("cov", vel, "")) {
 		trackCols = append(trackCols, r+" AS v"+names[i][1:])
+	}
+	// Position and velocity errors that go together make the position less
+	// certain with time. What counts is their block plus its transpose.
+	cross := [6]string{"2 * cov[4]", "(cov[5] + cov[9])", "(cov[6] + cov[13])", "2 * cov[10]", "(cov[11] + cov[14])", "2 * cov[15]"}
+	for i, r := range rotated("lon", "lat", cross) {
+		trackCols = append(trackCols, r+" AS g"+names[i][1:])
 	}
 	for i, r := range rotated("proj_lon[i]", "proj_lat[i]", at("proj_cov", pos, "(i - 1) * 21 + ")) {
 		trackCols = append(trackCols, fmt.Sprintf("arrayMap(i -> %s, arrayEnumerate(proj_t)) AS p%s", r, names[i][1:]))
@@ -175,13 +184,16 @@ func schema() []string {
 			kind ` + kindEnum + `, lon Float64, lat Float64, alt Float32, ve Float32, vn Float32, vu Float32,
 			cee Float32, cen Float32, ceu Float32, cnn Float32, cnu Float32, cuu Float32,
 			vee Float32, ven Float32, veu Float32, vnn Float32, vnu Float32, vuu Float32,
+			gee Float32, gen Float32, geu Float32, gnn Float32, gnu Float32, guu Float32,
 			proj_t Array(DateTime64(3, 'UTC')), proj_lon Array(Float64), proj_lat Array(Float64), proj_alt Array(Float32),
 			pee Array(Float32), pen Array(Float32), peu Array(Float32), pnn Array(Float32), pnu Array(Float32), puu Array(Float32),
 			INDEX by_track track TYPE bloom_filter GRANULARITY 1
 		) ENGINE = MergeTree PARTITION BY (dataset, toDate(t))
 		ORDER BY (dataset, toStartOfTenMinutes(t), track, t)
 		SETTINGS index_granularity = 1024, old_parts_lifetime = 30`,
-		`CREATE MATERIALIZED VIEW IF NOT EXISTS tracks_mv TO tracks AS
+		`ALTER TABLE tracks ADD COLUMN IF NOT EXISTS gee Float32, ADD COLUMN IF NOT EXISTS gen Float32, ADD COLUMN IF NOT EXISTS geu Float32,
+			ADD COLUMN IF NOT EXISTS gnn Float32, ADD COLUMN IF NOT EXISTS gnu Float32, ADD COLUMN IF NOT EXISTS guu Float32`,
+		tracksView + `
 			SELECT dataset, track, t, issued, ` + kindSQL("tracks_in.kind") + ` AS kind, lon, lat, alt,
 				` + strings.Join(trackCols, ",\n") + `,
 				proj_t, proj_lon, proj_lat, proj_alt

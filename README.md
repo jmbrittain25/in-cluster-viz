@@ -179,6 +179,10 @@ seconds.
  "projected":[{"t":1767323100000,"lon":1.3,"lat":3.5,"alt":9000,"vel":[1,2,3],"cov":[ /* 21 */ ]}]}
 ```
 
+Between two reports a track moves along its projected states, and its uncertainty
+grows from the 6x6 covariance to that of the next projected state. The map and the
+tracker scores do the same.
+
 `type` is `ground`, `maritime` or `air`. The orbits topic takes OMM as JSON, or
 TLE text. A task is one version of a plan; send it again with a later `updated`
 when it changes, or with `"status":"cancelled"`. A service that always returns

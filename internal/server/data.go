@@ -447,7 +447,7 @@ func (d *data) reports(ctx context.Context, set *store.Dataset, block time.Time)
 		}
 		size := 0
 		for i := range rs {
-			size += 260 + 64*len(rs[i].Projected)
+			size += 272 + 64*len(rs[i].Projected)
 		}
 		return rs, size, ttl, nil
 	})
@@ -470,25 +470,31 @@ func moveTo(t *store.Track, at time.Time) {
 			prev = p
 			continue
 		}
-		q := render.Between(prev, p, at)
+		q := prev.Toward(p, at)
 		if prev.T.Equal(t.T) {
-			// Uncertainty grows slowly at first, so a straight line between the
-			// two covariances would be far too wide. Grow it from the velocity
-			// covariance, and spread what is left over as cubed time.
-			dt, k := float32(at.Sub(t.T).Seconds()), float32(p.T.Sub(t.T).Seconds())
-			grow := func(p0, v, p1 float32) float32 {
-				f := dt / k
-				return p0 + v*dt*dt + (p1-p0-v*k*k)*f*f*f
-			}
-			q.EE, q.EN, q.NN = grow(t.EE, t.VEE, p.EE), grow(t.EN, t.VEN, p.EN), grow(t.NN, t.VNN, p.NN)
+			grow(t, &q, p, p.T.Sub(t.T))
 		}
 		t.Lon, t.Lat, t.Alt, t.EE, t.EN, t.NN = q.Lon, q.Lat, q.Alt, q.EE, q.EN, q.NN
 		return
 	}
 	if dt := at.Sub(prev.T).Seconds(); dt > 0 {
+		if prev.T.Equal(t.T) {
+			prev.T = at
+			grow(t, &prev, prev, 0)
+		}
 		t.Lon, t.Lat = geo.Step(prev.Lon, prev.Lat, float64(t.VE)*dt, float64(t.VN)*dt)
 		t.Alt, t.EE, t.EN, t.NN = prev.Alt, prev.EE, prev.EN, prev.NN
 	}
+}
+
+// grow sets the uncertainty at a moment q between a report and next, its first
+// projection, which comes so long after it, or is 0 if it has none.
+func grow(t *store.Track, q *store.Projection, next store.Projection, span time.Duration) {
+	dt, k := q.T.Sub(t.T).Seconds(), span.Seconds()
+	f := func(p, cross, vel, next float32) float32 {
+		return float32(store.Grown(float64(p), float64(cross), float64(vel), float64(next), dt, k))
+	}
+	q.EE, q.EN, q.NN = f(t.EE, t.GEE, t.VEE, next.EE), f(t.EN, t.GEN, t.VEN, next.EN), f(t.NN, t.GNN, t.VNN, next.NN)
 }
 
 // truthAt returns true positions at a moment. Truth is sampled every so often;
