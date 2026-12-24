@@ -38,6 +38,12 @@ services:
   archive:
     <<: *app
     command: ["viz", "archive"]
+  receive: # live data over HTTP, for sources without Kafka
+    <<: *app
+    command: ["viz", "receive"]
+    ports: ["127.0.0.1:${RECEIVE_PORT:-8070}:8070"]
+    depends_on:
+      kafka: {condition: service_healthy}
 
   # ---- stand-ins for the systems around it ----
   tasker:

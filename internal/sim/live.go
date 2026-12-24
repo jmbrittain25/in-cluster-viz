@@ -273,7 +273,7 @@ func LiveTracker(ctx context.Context, cfg Config, brokers []string) error {
 		})
 		fs.EachRecord(func(r *kgo.Record) {
 			var m wire.Measurement
-			if json.Unmarshal(r.Value, &m) != nil || m.T <= done || strings.HasPrefix(m.Sensor, loadSensor) {
+			if json.Unmarshal(r.Value, &m) != nil || m.Check(r.Timestamp) != nil || m.T <= done || strings.HasPrefix(m.Sensor, loadSensor) {
 				return
 			}
 			newest = max(newest, m.T)

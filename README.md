@@ -66,6 +66,7 @@ the data too.
 |---|---|
 | `viz serve` | The page, map tiles, overlays, lookups. Keeps no state; run as many as needed. |
 | `viz ingest` | Kafka and the tasking service into ClickHouse. Commits only what is stored. |
+| `viz receive` | Live data over HTTP, put on the same Kafka topics. For sources that do not speak Kafka. |
 | `viz archive` | The same live data into S3, a folder a day, in the layout recordings use. |
 | `viz load` | A recording from S3 into ClickHouse. The page does this too. |
 | `viz score` | Compares tracks with truth. Runs by itself after a load. |
@@ -138,6 +139,20 @@ when it changes, or with `"status":"cancelled"`:
 ```json
 {"id":"T-12","name":"Hamburg area","polygon":[[9,53],[11,53],[11,54]],"start":"2026-01-02T03:00:00Z","end":"2026-01-02T04:00:00Z","satellite":"SIM-001","priority":2,"status":"planned","version":1,"updated":"2026-01-01T03:00:00Z"}
 ```
+
+Reports more than 30 days old or an hour ahead are rejected, and `viz ingest`
+logs an example of what was wrong.
+
+Without Kafka on the sending side, post the same messages over HTTP, as a JSON
+array or one per line:
+
+```sh
+curl localhost:8070/measurements --data-binary @measurements.jsonl   # or /tracks, /orbits
+{"accepted":5000,"rejected":0}
+```
+
+It answers once Kafka has the data. A 503 means that some of it was not stored:
+send it again.
 
 ### Recordings in your own format
 

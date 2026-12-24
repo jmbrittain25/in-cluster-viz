@@ -110,6 +110,50 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
 ---
+# Live data over HTTP, for sources that do not speak Kafka. It has no sign-in:
+# keep it inside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: receive
+spec:
+  selector: {app: receive}
+  ports: [{port: 80, targetPort: 8070}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: receive
+  labels: {app: receive}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: receive}
+  template:
+    metadata:
+      labels: {app: receive}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: receive
+          image: in-cluster-viz
+          args: [viz, receive]
+          ports: [{containerPort: 8070}]
+          envFrom:
+            - configMapRef: {name: viz}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8070}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
 # The same live data into S3, one folder a day, to replay later.
 apiVersion: apps/v1
 kind: Deployment

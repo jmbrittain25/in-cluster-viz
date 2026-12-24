@@ -44,6 +44,7 @@ type batch struct {
 	tracks []wire.Track
 	orbits []*orbit.Elements
 	bad    int
+	why    error // the last reason to reject a message
 }
 
 // read polls until it has enough or a second has passed.
@@ -77,6 +78,9 @@ func read(ctx context.Context, cl *kgo.Client, enough int) (*batch, bool) {
 				b.tracks = append(b.tracks, o.tracks...)
 				b.orbits = append(b.orbits, o.orbits...)
 				b.bad += o.bad
+				if o.why != nil {
+					b.why = o.why
+				}
 				mu.Unlock()
 			}()
 		})
@@ -88,33 +92,41 @@ func read(ctx context.Context, cl *kgo.Client, enough int) (*batch, bool) {
 }
 
 func decode(topic string, rs []*kgo.Record) (b batch) {
+	reject := func(err error) {
+		b.bad++
+		b.why = err
+	}
 	for _, r := range rs {
 		switch topic {
 		case wire.TopicMeasurements:
 			var m wire.Measurement
-			if json.Unmarshal(r.Value, &m) != nil || m.T <= 0 || !(m.Lat >= -90 && m.Lat <= 90) {
-				b.bad++
-				continue
+			if err := json.Unmarshal(r.Value, &m); err != nil {
+				reject(err)
+			} else if err := m.Check(r.Timestamp); err != nil {
+				reject(err)
+			} else {
+				b.meas = append(b.meas, m)
 			}
-			b.meas = append(b.meas, m)
 		case wire.TopicTracks:
 			var t wire.Track
-			if json.Unmarshal(r.Value, &t) != nil || t.ID == "" || t.T <= 0 {
-				b.bad++
-				continue
+			if err := json.Unmarshal(r.Value, &t); err != nil {
+				reject(err)
+			} else if err := t.Check(r.Timestamp); err != nil {
+				reject(err)
+			} else {
+				if t.Issued == 0 {
+					t.Issued = t.T
+				}
+				b.tracks = append(b.tracks, t)
 			}
-			if t.Issued == 0 {
-				t.Issued = t.T
-			}
-			b.tracks = append(b.tracks, t)
 		case wire.TopicOrbits:
 			omms, err := orbit.Parse(r.Value)
 			if err != nil {
-				b.bad++
+				reject(err)
 			}
 			for _, o := range omms {
 				if e, err := element(o, r.Timestamp); err != nil {
-					b.bad++
+					reject(err)
 				} else {
 					b.orbits = append(b.orbits, e)
 				}
@@ -208,6 +220,9 @@ func Run(ctx context.Context, cfg Config, st *store.Store) (err error) {
 		cl.AllowRebalance()
 		busy += time.Since(begun)
 		rows += len(b.meas)
+		if bad == 0 && b.bad > 0 {
+			slog.Warn("rejected messages that cannot be right", "count", b.bad, "for_example", b.why)
+		}
 		bad += b.bad
 		if d := time.Since(said); d > 30*time.Second {
 			if len(b.meas) == 0 {

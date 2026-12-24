@@ -32,7 +32,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: viz serve|ingest|archive|load|score [flags]")
+		fmt.Fprintln(os.Stderr, "usage: viz serve|ingest|receive|archive|load|score [flags]")
 		os.Exit(2)
 	}
 	memory.Respect()
@@ -85,6 +85,10 @@ func run(ctx context.Context, cmd string, args []string) error {
 		}
 		defer st.Close()
 		return ingest.Run(ctx, live, st)
+	case "receive":
+		addr := fs.String("addr", env("VIZ_RECEIVE_ADDR", ":8070"), "listen address")
+		fs.Parse(args)
+		return ingest.Receive(ctx, live.Brokers, *addr)
 	case "archive":
 		prefix := fs.String("prefix", "archive/live", "where in the bucket to write")
 		every := fs.Duration("every", 5*time.Minute, "how often to finish files")
