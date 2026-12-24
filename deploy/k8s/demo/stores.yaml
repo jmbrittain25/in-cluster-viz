@@ -84,7 +84,7 @@ spec:
             - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1"}
             - {name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1"}
             - {name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1"}
-            - {name: KAFKA_LOG_RETENTION_BYTES, value: "2000000000"}
+            - {name: KAFKA_LOG_RETENTION_BYTES, value: "2000000000"} # for each of 17 partitions
             - {name: KAFKA_LOG_RETENTION_HOURS, value: "6"}
             - {name: KAFKA_LOG_DIRS, value: /data/logs}
           ports:
@@ -101,7 +101,7 @@ spec:
     - metadata: {name: data}
       spec:
         accessModes: [ReadWriteOnce]
-        resources: {requests: {storage: 40Gi}}
+        resources: {requests: {storage: 50Gi}}
 ---
 apiVersion: v1
 kind: Service

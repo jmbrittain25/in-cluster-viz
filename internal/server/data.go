@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/orbit"
 	"github.com/jmbrittain25/in-cluster-viz/internal/render"
@@ -217,7 +219,7 @@ func (d *data) newest(ctx context.Context, set *store.Dataset, at time.Time) ([]
 // trails traces every track over a window from the cached reports.
 func (d *data) trails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind, step time.Duration) ([]store.Trail, error) {
 	if w.To.Sub(w.From) > cachedTrail {
-		return d.st.Trails(ctx, "tracks", "", set.Name, w, kinds, step)
+		return d.longTrails(ctx, set, w, kinds)
 	}
 	want := func(k wire.Kind) bool { return len(kinds) == 0 || slices.Contains(kinds, k) }
 	from, to, gap := w.From.UnixMilli(), w.To.UnixMilli(), max(1, step.Milliseconds())
@@ -252,6 +254,72 @@ func (d *data) trails(ctx context.Context, set *store.Dataset, w store.Window, k
 		}
 	}
 	return out, nil
+}
+
+// longTrails joins paths kept by the hour, with a point every few minutes.
+func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Window, kinds []wire.Kind) ([]store.Trail, error) {
+	first := w.From.Truncate(time.Hour)
+	hours := make([][]store.Trail, int(w.To.Sub(first)/time.Hour)+1)
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(4)
+	for i := range hours {
+		g.Go(func() (err error) {
+			hours[i], err = d.trailHour(gctx, set, first.Add(time.Duration(i)*time.Hour))
+			return
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	from, to := w.From.UnixMilli(), w.To.UnixMilli()
+	index := map[string]int{}
+	var out []store.Trail
+	for _, h := range hours {
+		for _, t := range h {
+			if len(kinds) > 0 && !slices.Contains(kinds, t.Kind) {
+				continue
+			}
+			a, _ := slices.BinarySearch(t.T, from)
+			b, _ := slices.BinarySearch(t.T, to+1)
+			if a == b {
+				continue
+			}
+			k, ok := index[t.ID]
+			if !ok {
+				k = len(out)
+				index[t.ID] = k
+				n := len(hours) * 16
+				out = append(out, store.Trail{ID: t.ID, Kind: t.Kind, T: make([]int64, 0, n), Lon: make([]float64, 0, n), Lat: make([]float64, 0, n)})
+			}
+			o := &out[k]
+			o.T, o.Lon, o.Lat = append(o.T, t.T[a:b]...), append(o.Lon, t.Lon[a:b]...), append(o.Lat, t.Lat[a:b]...)
+		}
+	}
+	return out, nil
+}
+
+func (d *data) trailHour(ctx context.Context, set *store.Dataset, hour time.Time) ([]store.Trail, error) {
+	key := fmt.Sprintf("trails|%s|%d|%d", set.Name, set.Created.UnixMilli(), hour.Unix())
+	if set.Status != "live" {
+		key += fmt.Sprint("|", set.Tracks)
+	}
+	if v, ok := d.cache.get(key); ok {
+		return v.([]store.Trail), nil
+	}
+	ts, err := d.st.Trails(ctx, "tracks", "", set.Name, store.Window{From: hour, To: hour.Add(time.Hour - time.Millisecond)}, nil, 4*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	ttl := time.Duration(0)
+	if set.Status == "loading" || (set.Status == "live" && time.Since(hour) < 62*time.Minute) {
+		ttl = 20 * time.Second // the last few minutes come from where the track is now
+	}
+	size := 0
+	for i := range ts {
+		size += 120 + 24*len(ts[i].T)
+	}
+	d.cache.put(key, ts, size, ttl)
+	return ts, nil
 }
 
 func (d *data) reports(ctx context.Context, set *store.Dataset, block time.Time) ([]store.Track, error) {

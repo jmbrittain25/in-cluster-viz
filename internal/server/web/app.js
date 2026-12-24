@@ -337,7 +337,9 @@ async function load(prefix, name) {
 let setsTimer;
 async function pollSets() {
   clearTimeout(setsTimer);
-  try { await datasets(); } catch (e) { return trouble(e); }
+  const was = Object.fromEntries((S.sets || []).map(s => [s.name, s.status]));
+  try { await datasets(); } catch (e) { trouble(e); setsTimer = setTimeout(pollSets, 5000); return; }
+  for (const s of S.sets) if (was[s.name] === 'loading' && s.status !== 'loading') toast(s.status === 'ready' ? `${s.name} is ready.` : `${s.name} did not load. ${s.message}`);
   if ($('data-dialog').open) listSets();
   const mine = S.sets.find(s => s.name === S.ds);
   if (mine && S.set && mine.status !== 'live' && (mine.measurements !== S.set.measurements || mine.status !== S.set.status)) useDataset(S.ds, true);
