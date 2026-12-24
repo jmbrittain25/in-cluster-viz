@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -41,6 +43,8 @@ type data struct {
 	sets  []store.Dataset
 	setAt time.Time
 	cache *cache // tracks and other query results
+
+	warming atomic.Bool // past paths are being fetched ahead of need
 }
 
 func (d *data) datasets(ctx context.Context) ([]store.Dataset, error) {
@@ -393,6 +397,28 @@ func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Windo
 		}
 	}
 	return out, nil
+}
+
+// warm gets the past paths of a window into memory, unless that is being done
+// for someone already. While time is dragged only the last hour of them shows;
+// the rest should not have to be waited for afterwards.
+func (d *data) warm(ctx context.Context, set *store.Dataset, w store.Window) {
+	if !d.warming.CompareAndSwap(false, true) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	go func() {
+		defer d.warming.Store(false)
+		defer cancel()
+		g, ctx := errgroup.WithContext(ctx)
+		g.SetLimit(2)
+		for h := w.From.Truncate(time.Hour); !h.After(w.To); h = h.Add(time.Hour) {
+			g.Go(func() error { _, err := d.trailHour(ctx, set, h); return err })
+		}
+		if err := g.Wait(); err != nil {
+			slog.Warn("past paths", "err", err)
+		}
+	}()
 }
 
 func blockKey(set *store.Dataset, block time.Time) string {

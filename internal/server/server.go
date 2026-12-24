@@ -574,6 +574,9 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	}
 	back := min(q.back, maxTrail)
 	if q.layers["meas"] {
+		if back > time.Hour && q.layers["tracks"] && q.layers["trails"] {
+			s.d.warm(ctx, q.set, store.Window{From: q.at.Add(-back), To: q.at})
+		}
 		back = min(back, time.Hour) // the rough picture while time is dragged
 	}
 	if q.layers["tracks"] || q.selKind == "track" {
