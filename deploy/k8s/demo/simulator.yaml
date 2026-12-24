@@ -1,0 +1,128 @@
+# Stand-ins for the systems around the viz tool.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tasker
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: tasker}
+  template:
+    metadata:
+      labels: {app: tasker}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: tasker
+          image: in-cluster-viz
+          args: [sim, tasker]
+          envFrom:
+            - configMapRef: {name: viz}
+            - secretRef: {name: viz}
+          ports:
+            - {name: http, containerPort: 8090}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tasker
+spec:
+  selector: {app: tasker}
+  ports:
+    - {name: http, port: 8090}
+---
+# The hidden truth goes only to S3, next to the archive of live data.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: world
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: world}
+  template:
+    metadata:
+      labels: {app: world}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: world
+          image: in-cluster-viz
+          args: [sim, world, -truth-prefix, archive/live]
+          envFrom:
+            - configMapRef: {name: viz}
+            - secretRef: {name: viz}
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tracker
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: tracker}
+  template:
+    metadata:
+      labels: {app: tracker}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: tracker
+          image: in-cluster-viz
+          args: [sim, tracker]
+          envFrom:
+            - configMapRef: {name: viz}
+            - secretRef: {name: viz}
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+# An offline recording to open under "Load a recording". Delete the job and
+# apply again to make another.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: scenario
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: scenario
+          image: in-cluster-viz
+          args: [sim, scenario, -duration, 1h, -prefix, scenarios/demo]
+          envFrom:
+            - configMapRef: {name: viz}
+            - secretRef: {name: viz}
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}

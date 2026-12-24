@@ -19,8 +19,53 @@ x-app: &app
   build: .
   environment: *env
   restart: unless-stopped
+  depends_on: &ready
+    clickhouse: {condition: service_healthy}
+    kafka: {condition: service_healthy}
+    s3: {condition: service_started}
 
 services:
+  # ---- the viz tool ----
+  viz:
+    <<: *app
+    command: ["viz", "serve"]
+    ports: ["127.0.0.1:${VIZ_PORT:-8080}:8080"]
+  ingest:
+    <<: *app
+    command: ["viz", "ingest"]
+  archive:
+    <<: *app
+    command: ["viz", "archive"]
+
+  # ---- stand-ins for the systems around it ----
+  tasker:
+    <<: *app
+    command: ["sim", "tasker"]
+  world:
+    <<: *app
+    # The hidden truth goes only to S3, next to the archive of live data.
+    command: ["sim", "world", "-truth-prefix", "archive/live"]
+  tracker:
+    <<: *app
+    command: ["sim", "tracker"]
+
+  # Run on demand, for example:
+  #   docker compose run --rm scenario -duration 6h -prefix scenarios/six-hours
+  scenario:
+    <<: *app
+    restart: "no"
+    profiles: [tools]
+    entrypoint: ["sim", "scenario"]
+    command: ["-duration", "1h", "-prefix", "scenarios/demo"]
+  # Send 100,000 measurements a second for a minute, on top of everything else.
+  load-test:
+    <<: *app
+    restart: "no"
+    profiles: [tools]
+    entrypoint: ["sim", "load"]
+    command: ["-rate", "100000", "-duration", "1m"]
+
+  # ---- storage and messaging ----
   clickhouse:
     image: clickhouse/clickhouse-server:26.12.5.12
     environment:

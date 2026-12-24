@@ -1,0 +1,27 @@
+# Everything in one namespace, with simulated data and small single-copy
+# versions of ClickHouse, Kafka and S3. For trying it out, not for keeping data.
+#
+#   kubectl apply -k deploy/k8s/demo
+#   kubectl -n viz port-forward svc/viz 8080:80
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: viz
+resources:
+  - namespace.yaml
+  - ../viz
+  - stores.yaml
+  - simulator.yaml
+configMapGenerator:
+  - name: clickhouse-config
+    files: [viz.xml]
+secretGenerator:
+  - name: viz
+    literals:
+      - CLICKHOUSE_USER=viz
+      - CLICKHOUSE_PASSWORD=viz
+      - AWS_ACCESS_KEY_ID=vizlocal
+      - AWS_SECRET_ACCESS_KEY=vizlocal-secret
+patches:
+  - target: {kind: Deployment, name: viz}
+    patch: |
+      - {op: replace, path: /spec/template/spec/containers/0/resources/requests/cpu, value: 250m}

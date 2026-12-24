@@ -3,6 +3,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -61,6 +62,9 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	for wait := time.Second; ; wait = min(wait*2, 10*time.Second) {
 		if err = conn.Ping(ctx); err == nil {
 			break
+		}
+		if ex := (*clickhouse.Exception)(nil); errors.As(err, &ex) && ex.Code == 516 {
+			return nil, err // a wrong password will not come right by waiting
 		}
 		slog.Warn("waiting for ClickHouse", "err", err)
 		select {

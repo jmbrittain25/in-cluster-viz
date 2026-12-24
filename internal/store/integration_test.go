@@ -1,0 +1,131 @@
+package store
+
+import (
+	"context"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
+	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
+)
+
+// These tests need ClickHouse and S3: docker compose up -d clickhouse s3, then
+// VIZ_INTEGRATION=1 go test ./internal/store
+func services(t *testing.T) (context.Context, *Store, *objstore.Store) {
+	if os.Getenv("VIZ_INTEGRATION") == "" {
+		t.Skip("set VIZ_INTEGRATION=1 to run")
+	}
+	ctx := t.Context()
+	st, err := Open(ctx, FromEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, err := objstore.Open(objstore.FromEnv())
+	if err == nil {
+		err = obj.EnsureBucket(ctx)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ctx, st, obj
+}
+
+func num(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+
+const mapped = `
+measurements:
+  folder: detections
+  format: CSVWithNames
+  time: s
+  angle: rad
+  length: km
+  frame: enu
+  columns: {t: when, lon: x, lat: y, alt: h, cov_xx: see, cov_xy: sen, cov_yy: snn, cov_zz: suu, type: class, value: snr, sensor: src}
+`
+
+// A recording in someone else's layout loads through mapping.yaml, and the
+// three ways of counting (raw rows, minute totals, hour totals) agree.
+func TestMappedRecording(t *testing.T) {
+	ctx, st, obj := services(t)
+	const name, prefix = "integration-test", "tests/integration"
+	t.Cleanup(func() { st.Delete(context.WithoutCancel(ctx), name) })
+	from := time.Date(2026, 3, 1, 22, 13, 20, 0, time.UTC)
+	var csv strings.Builder
+	csv.WriteString("when,x,y,h,see,sen,snn,suu,class,snr,src\n")
+	type row struct{ t, lon, lat float64 }
+	var rows []row
+	for i := 0; i < 20000; i++ {
+		f := float64(i)
+		r := row{float64(from.Unix()) + f*0.7, math.Mod(f*7.3, 360) - 180, math.Mod(f*1.7, 160) - 80}
+		rows = append(rows, r)
+		kind := [3]string{"ground", "maritime", "air"}[i%3]
+		for k, v := range []string{num(r.t), num(r.lon * geo.Deg), num(r.lat * geo.Deg), "0.5", "0.04", "0.01", "0.09", "0.01", kind, "12.5", "S" + num(float64(i%4))} {
+			if k > 0 {
+				csv.WriteByte(',')
+			}
+			csv.WriteString(v)
+		}
+		csv.WriteByte('\n')
+	}
+	for k, b := range map[string]string{"/mapping.yaml": mapped, "/detections/a.csv": csv.String()} {
+		if err := obj.Put(ctx, prefix+k, []byte(b)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Load(ctx, obj, name, prefix, true); err != nil {
+		t.Fatal(err)
+	}
+	// Loading again must not add the same file twice.
+	if err := st.Load(ctx, obj, name, prefix, false); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, v := range []View{
+		{Level: 10, W: 1024, H: 1024},
+		{Level: 11, X0: 1500, Y0: 300, W: 1200, H: 900}, // over the date line
+		{Level: 14, X0: 8000, Y0: 5000, W: 700, H: 700},
+	} {
+		for _, w := range []Window{
+			{from, from.Add(4 * time.Hour)},
+			{from.Add(17*time.Minute + 3*time.Second), from.Add(3*time.Hour + 5*time.Second)},
+			{from.Add(100 * time.Second), from.Add(110 * time.Second)},
+		} {
+			for _, f := range []Filter{{}, {Kinds: []wire.Kind{wire.Air, wire.Ground}}} {
+				want := uint64(0)
+				world := float64(v.World())
+				for i, r := range rows {
+					ms := int64(math.Round(r.t * 1000))
+					if ms < w.From.UnixMilli() || ms >= w.To.UnixMilli() || (len(f.Kinds) > 0 && i%3 == 1) {
+						continue
+					}
+					x := math.Mod(math.Floor(geo.MercX(r.lon)*world)-float64(v.X0)+2*world, world)
+					y := math.Floor(geo.MercY(r.lat)*world) - float64(v.Y0)
+					if x < float64(v.W) && y >= 0 && y < float64(v.H) {
+						want++
+					}
+				}
+				got, err := st.Count(ctx, name, v, w, f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// A point on a pixel edge may round either way.
+				if d := math.Abs(float64(got) - float64(want)); d > 2 {
+					t.Errorf("%+v %v: counted %d, expected %d", v, w, got, want)
+				}
+			}
+		}
+	}
+
+	ms, err := st.Measurements(ctx, name, View{Level: 10, W: 1024, H: 1024}, Window{from, from.Add(time.Second)}, Filter{}, 10, false)
+	if err != nil || len(ms) == 0 {
+		t.Fatal(ms, err)
+	}
+	if m := ms[0]; m.Alt != 500 || math.Abs(float64(m.EE)-4e4) > 50 || math.Abs(float64(m.EN)-1e4) > 50 || math.Abs(float64(m.NN)-9e4) > 50 || m.Value != 12.5 {
+		t.Errorf("units or axes: %+v", m)
+	}
+}

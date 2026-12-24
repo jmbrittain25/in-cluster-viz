@@ -1,0 +1,18 @@
+# The viz tool on its own, for a cluster that already has Kafka, ClickHouse and
+# an S3 service. Set where they are in config.env, and create the secret:
+#
+#   kubectl -n viz create secret generic viz \
+#     --from-literal=CLICKHOUSE_USER=... --from-literal=CLICKHOUSE_PASSWORD=... \
+#     --from-literal=AWS_ACCESS_KEY_ID=... --from-literal=AWS_SECRET_ACCESS_KEY=...
+#   kubectl apply -k deploy/k8s/viz
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: viz
+resources:
+  - viz.yaml
+configMapGenerator:
+  - name: viz
+    envs: [config.env]
+images:
+  - name: in-cluster-viz
+    newTag: dev

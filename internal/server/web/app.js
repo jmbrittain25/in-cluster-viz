@@ -151,24 +151,29 @@ const busy = () => S.playing || moving;
 
 /* ---- while time is moving: one rough picture for the whole screen ---- */
 
-let moving = false, wanted = false, inFlight = false, idle;
-async function rough(t) {
-  const q = query({ t });
+let moving = false, idle, frames = 0;
+let asked = 0, shownAsk = 0, waiting = 0, behind = false;
+async function rough() {
+  const n = ++asked, q = query(), zoom = map.getZoom();
   if (S.layers.has('measurements') && S.kinds.size) q.set('layers', q.get('layers') + ',meas');
-  const next = await picture('frame', area(0), q);
-  if (!busy() || next.dead) return;
-  next.addTo(map); frame?.remove(); frame = next; setRough(true); frames++;
+  waiting++;
+  try {
+    const next = await picture('frame', area(0), q);
+    // Two are on the way at once and may arrive in either order.
+    if (!busy() || S.playing || n < shownAsk || zoom !== map.getZoom()) return;
+    shownAsk = n;
+    next.addTo(map); frame?.remove(); frame = next; setRough(true); frames++;
+  } catch (e) { trouble(e); behind = false; } finally {
+    waiting--;
+    if (behind && moving) { behind = false; rough(); }
+  }
 }
-let frames = 0;
-async function scrub() {
+// scrub asks for a picture of the newest time, never more than two at once.
+function scrub() {
   moving = true; settling++;
   clearTimeout(idle);
   idle = setTimeout(() => { moving = false; settle(); }, 250);
-  wanted = true;
-  if (inFlight) return;
-  inFlight = true;
-  while (wanted && moving) { wanted = false; try { await rough(S.t); } catch (e) { trouble(e); break; } }
-  inFlight = false;
+  if (waiting >= 2) behind = true; else rough();
 }
 
 // play asks for pictures ahead of need, and shows them in order at an even pace.
@@ -238,16 +243,23 @@ function goLive(on) {
   if (on && S.set?.status !== 'live') return;
   const was = S.live;
   S.live = on; $('live').classList.toggle('on', on);
-  clearInterval(liveTimer);
+  clearTimeout(liveTimer);
   if (!on) return;
   if (S.playing) togglePlay(false);
-  const tick = () => {
+  const tick = async () => {
+    clearTimeout(liveTimer);
     if (document.hidden) return;
+    const began = Date.now();
     // Two seconds back, on an even second: arrived, and shared between users.
     const now = Math.floor((Date.now() - 2000) / 2000) * 2000;
-    bounds(); setTime(now, true); settle();
+    bounds(); setTime(now, true);
+    await settle();
+    // On to the next even second, or a slower pace if the server needs it.
+    const due = Math.max(2000, (Date.now() - began) * 2);
+    clearTimeout(liveTimer);
+    if (S.live) liveTimer = setTimeout(tick, began + due - began % 2000 - Date.now() + 50);
   };
-  tick(); liveTimer = setInterval(tick, 4000);
+  tick();
   if (!was) slider.fit();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.live) goLive(true); });
@@ -496,3 +508,6 @@ try {
 } catch (e) { trouble(e); }
 
 window.viz = { S, map, stats: () => ({ frames }), slider, settle }; // for tests and the console
+
+// For browser tests and the console.
+window.viz = { state: S, map, get frames() { return frames; }, get settled() { return !busy() && !frame && !pendingTiles; } };

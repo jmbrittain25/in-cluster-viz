@@ -1,6 +1,9 @@
 package raster
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"math/rand"
 	"testing"
 )
@@ -31,6 +34,34 @@ func TestDashLeavesGaps(t *testing.T) {
 	c.Line([]Point{{0, 5}, {100, 5}}, Stroke{Width: 2, Color: Hex(0xffffff), Alpha: 1, Dash: []float64{10, 10}})
 	if alphaAt(c, 5, 5) != 255 || alphaAt(c, 15, 5) != 0 || alphaAt(c, 25, 5) != 255 {
 		t.Error("dash pattern wrong")
+	}
+}
+
+func TestPNGRoundTrip(t *testing.T) {
+	for _, opaque := range []bool{true, false} {
+		c := New(64, 40)
+		if opaque {
+			c.Fill(Hex(0x212a33))
+		}
+		c.Disc(20, 20, 8, Hex(0xe76624), 1)
+		c.Line([]Point{{0, 0}, {63, 39}}, Stroke{Width: 2, Color: Hex(0x338ced), Alpha: 0.5})
+		want := image.NewNRGBA(image.Rect(0, 0, c.W, c.H))
+		src := &image.RGBA{Pix: bytes.Clone(c.Pix), Stride: c.W * 4, Rect: want.Rect}
+		img, err := png.Decode(bytes.NewReader(c.PNG()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := 0; y < c.H; y++ {
+			for x := 0; x < c.W; x++ {
+				r, g, b, a := img.At(x, y).RGBA()
+				p := src.RGBAAt(x, y)
+				for i, d := range [4]int{int(r>>8) - int(p.R), int(g>>8) - int(p.G), int(b>>8) - int(p.B), int(a>>8) - int(p.A)} {
+					if d < -1 || d > 1 {
+						t.Fatalf("opaque %v, pixel %d,%d channel %d is off by %d", opaque, x, y, i, d)
+					}
+				}
+			}
+		}
 	}
 }
 

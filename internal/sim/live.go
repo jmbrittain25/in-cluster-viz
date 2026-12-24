@@ -79,15 +79,39 @@ func LiveWorld(ctx context.Context, cfg Config, brokers []string, tasking string
 	defer cl.Close()
 	start := time.Now().UTC().Truncate(time.Second)
 	w := NewWorld(cfg, start)
+	// One folder a day, the same as the archive of live data, so that the truth
+	// can be loaded with it.
 	var truth *objstore.Parquet[wire.TruthRow]
-	if store != nil {
-		truth = objstore.NewParquet[wire.TruthRow](ctx, store, truthPrefix+"/truth/"+start.Format("20060102T150405"), 1_000_000, 1)
-		b, _ := json.Marshal(w.Sensors())
-		if err := store.Put(ctx, truthPrefix+"/sensors/sensors.json", b); err != nil {
-			return err
+	var folder string
+	record := func() error {
+		if day := truthPrefix + "/" + w.Now().Format("2006-01-02"); day != folder {
+			if truth != nil {
+				if err := truth.Close(); err != nil {
+					return err
+				}
+			}
+			folder = day
+			truth = objstore.NewParquet[wire.TruthRow](ctx, store, day+"/truth/"+start.Format("150405"), 1_000_000, 1)
+			b, _ := json.Marshal(w.Sensors())
+			if err := store.Put(ctx, day+"/sensors/sensors.json", b); err != nil {
+				return err
+			}
 		}
-		defer truth.Close()
+		for _, t := range w.Truth() {
+			if err := truth.Write(t.Row()); err != nil {
+				return err
+			}
+		}
+		if w.now%300 == 0 {
+			truth.Flush()
+		}
+		return nil
 	}
+	defer func() {
+		if truth != nil {
+			truth.Close()
+		}
+	}()
 	plans := make(chan []wire.Task, 1)
 	go pollTasks(ctx, tasking, plans)
 
@@ -104,14 +128,9 @@ func LiveWorld(ctx context.Context, cfg Config, brokers []string, tasking string
 			w.SetTasks(p)
 		default:
 		}
-		if truth != nil && w.now%int64(cfg.TruthSeconds) == 0 {
-			for _, t := range w.Truth() {
-				if err := truth.Write(t.Row()); err != nil {
-					return err
-				}
-			}
-			if w.now%600 == 0 {
-				truth.Flush()
+		if store != nil && w.now%int64(cfg.TruthSeconds) == 0 {
+			if err := record(); err != nil {
+				return err
 			}
 		}
 		ms := w.Step()

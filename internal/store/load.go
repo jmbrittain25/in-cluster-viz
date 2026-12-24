@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -91,7 +92,7 @@ func (t TableMap) col(name, missing string) string {
 func (t TableMap) timeSQL(e string) string {
 	switch t.Time {
 	case "s":
-		return "fromUnixTimestamp64Milli(toInt64(" + e + " * 1000), 'UTC')"
+		return "fromUnixTimestamp64Milli(toInt64(round(" + e + " * 1000)), 'UTC')"
 	case "ms":
 		return "fromUnixTimestamp64Milli(toInt64(" + e + "), 'UTC')"
 	case "us":
@@ -180,10 +181,28 @@ func readMapping(ctx context.Context, os *objstore.Store, prefix string) (Mappin
 	if err != nil {
 		return m, err
 	}
-	d := yaml.NewDecoder(strings.NewReader(string(b)))
-	d.KnownFields(true)
-	if err := d.Decode(&m); err != nil {
+	return parseMapping(b)
+}
+
+func parseMapping(b []byte) (Mapping, error) {
+	m, d := defaultMapping(), defaultMapping()
+	// A list of columns replaces the default list. Merging the two would ask
+	// for default columns that the files do not have.
+	m.Measurements.Columns, m.Tracks.Columns, m.Truth.Columns = nil, nil, nil
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(&m); err != nil {
 		return m, fmt.Errorf("mapping.yaml: %w", err)
+	}
+	for _, t := range [][2]*TableMap{{&m.Measurements, &d.Measurements}, {&m.Tracks, &d.Tracks}, {&m.Truth, &d.Truth}} {
+		if t[0].Columns == nil {
+			t[0].Columns = t[1].Columns
+		}
+		for c := range t[0].Columns {
+			if _, ok := t[1].Columns[c]; !ok && c != "received" {
+				return m, fmt.Errorf("mapping.yaml: %s has no column called %q", t[1].Folder, c)
+			}
+		}
 	}
 	return m, m.check()
 }

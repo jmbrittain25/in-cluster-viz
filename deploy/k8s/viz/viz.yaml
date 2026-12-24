@@ -1,0 +1,146 @@
+# Serves the page and draws the pictures. It keeps no state, so more replicas
+# mean more users.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: viz
+  labels: {app: viz}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: viz}
+  template:
+    metadata:
+      labels: {app: viz}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: {matchLabels: {app: viz}}
+      containers:
+        - name: viz
+          image: in-cluster-viz
+          args: [viz, serve]
+          envFrom:
+            - configMapRef: {name: viz}
+            - secretRef: {name: viz}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: viz
+spec:
+  selector: {app: viz}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: viz
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: viz}
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: viz
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: viz}
+---
+# Live data from Kafka into ClickHouse. More replicas share the partitions.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingest
+  labels: {app: ingest}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: ingest}
+  template:
+    metadata:
+      labels: {app: ingest}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: ingest
+          image: in-cluster-viz
+          args: [viz, ingest]
+          envFrom:
+            - configMapRef: {name: viz}
+            - secretRef: {name: viz}
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+# The same live data into S3, one folder a day, to replay later.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: archive
+  labels: {app: archive}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: archive}
+  template:
+    metadata:
+      labels: {app: archive}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: archive
+          image: in-cluster-viz
+          args: [viz, archive]
+          envFrom:
+            - configMapRef: {name: viz}
+            - secretRef: {name: viz}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
