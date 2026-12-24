@@ -263,8 +263,9 @@ kubectl apply -k deploy/k8s/demo
 kubectl -n viz port-forward svc/viz 8080:80
 ```
 
-These files are accepted by a real Kubernetes API server (1.38), under its strictest
-pod security policy too, but have not run in a cluster yet.
+GitHub runs this demo in a small real cluster (kind, one node, 4 cores) for every
+push and tries the page there. The files also pass Kubernetes' strictest pod security
+policy. They have not run on a cluster with several nodes yet.
 
 ## Develop
 
