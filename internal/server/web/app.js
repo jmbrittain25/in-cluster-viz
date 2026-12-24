@@ -75,6 +75,15 @@ async function api(path, opts) {
   return r;
 }
 
+// The server's clock says what is live. This computer's own may be minutes off.
+let skew = 0;
+const now = () => Date.now() + skew;
+function setClock(answer, asked) { // asked is when the question left
+  const theirs = Date.parse(answer.headers.get('Date')) + 500; // whole seconds only
+  const off = theirs - (asked + Date.now()) / 2;
+  if (Math.abs(off - skew) > 1000) skew = off;
+}
+
 // trouble tells what went wrong and, once time stands still, tries again: soon at
 // first, then less often.
 let failing = 0, again;
@@ -140,8 +149,9 @@ async function refreshSummary() {
   sumAbort?.abort();
   const ctl = sumAbort = new AbortController();
   try {
-    const s = await (await api(`api/summary/${S.ds}?${new URLSearchParams({ ...Object.fromEntries(query()), ...area(0) })}`, { signal: ctl.signal })).json();
-    const c = $('counts'); c.replaceChildren();
+    const asked = Date.now(), r = await api(`api/summary/${S.ds}?${new URLSearchParams({ ...Object.fromEntries(query()), ...area(0) })}`, { signal: ctl.signal });
+    if (Date.now() - asked < 1000) setClock(r, asked); // clocks drift, and are put right
+    const s = await r.json(), c = $('counts'); c.replaceChildren();
     const one = (n, word) => n === 1 ? word : word + 's';
     const add = (n, text, less) => { const e = el('span', { className: less ? 'less' : '' }, el('b', { textContent: num(n) }), ' ' + text); c.append(e); };
     add(s.measurements, one(s.measurements, 'measurement') + ' in view'); add(s.tracks, one(s.tracks, 'track')); add(s.satellites, one(s.satellites, 'satellite'), true);
@@ -276,15 +286,15 @@ function goLive(on) {
   const tick = async () => {
     clearTimeout(liveTimer);
     if (document.hidden) return;
-    const began = Date.now();
+    const began = now();
     // Two seconds back, on an even second: arrived, and shared between users.
-    const now = Math.floor((Date.now() - 2000) / 2000) * 2000;
-    bounds(); setTime(now, true);
+    const at = Math.floor((began - 2000) / 2000) * 2000;
+    bounds(); setTime(at, true);
     await settle();
     // On to the next even second, or a slower pace if the server needs it.
-    const due = Math.max(2000, (Date.now() - began) * 2);
+    const due = Math.max(2000, (now() - began) * 2);
     clearTimeout(liveTimer);
-    if (S.live) liveTimer = setTimeout(tick, began + due - began % 2000 - Date.now() + 50);
+    if (S.live) liveTimer = setTimeout(tick, began + due - began % 2000 - now() + 50);
   };
   tick();
   if (!was) slider.fit();
@@ -292,7 +302,7 @@ function goLive(on) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.live) goLive(true); });
 
 function bounds() {
-  const lo = Date.parse(S.set.from), end = S.live || S.set.status === 'live' ? Date.now() : Date.parse(S.set.to);
+  const lo = Date.parse(S.set.from), end = S.live || S.set.status === 'live' ? now() : Date.parse(S.set.to);
   // Leave room for the look-ahead, and for a little of the plan.
   slider.live = S.set.status === 'live';
   slider.range(lo, end + Math.max(S.ahead * 1000, Math.min((end - lo) * .1, 6 * 3600e3)), end);
@@ -307,7 +317,11 @@ async function histogram() {
     slider.step = h.step * 1000; slider.bins = (h.bins || []).map(b => ({ t: Date.parse(b.t), n: b.n })); slider.draw();
   } catch (e) { console.error(e); }
 }
-async function datasets() { S.sets = await (await api('api/datasets')).json(); return S.sets; }
+async function datasets() {
+  const asked = Date.now(), r = await api('api/datasets');
+  setClock(r, asked);
+  return S.sets = await r.json();
+}
 
 async function useDataset(name, keepTime) {
   const set = S.sets.find(s => s.name === name);
