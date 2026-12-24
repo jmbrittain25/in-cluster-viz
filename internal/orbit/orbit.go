@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -141,22 +142,36 @@ type History struct {
 	Sat     string
 	HalfFOV float64
 	Sets    []*Elements // sorted by Received
+	newest  []*Elements // of each set and those before it, the one with the latest epoch
 }
 
 func (h *History) Add(e *Elements) {
 	i := sort.Search(len(h.Sets), func(i int) bool { return h.Sets[i].Received.After(e.Received) })
-	h.Sets = append(h.Sets, nil)
-	copy(h.Sets[i+1:], h.Sets[i:])
-	h.Sets[i] = e
+	h.Sets = slices.Insert(h.Sets, i, e)
+	h.newest = h.newest[:i]
+	for _, s := range h.Sets[i:] {
+		if n := len(h.newest); n > 0 && h.newest[n-1].Epoch.After(s.Epoch) {
+			s = h.newest[n-1] // an old set that was sent again
+		}
+		h.newest = append(h.newest, s)
+	}
 }
 
-// KnownAt returns the newest set received by t, or nil if none had been.
+// before is how far a first element set may be followed back in time.
+const before = 3 * 24 * time.Hour
+
+// KnownAt returns the newest set of those received by t. Where a satellite was
+// before the first one came is still best told by that one. It returns nil if
+// that was too long before.
 func (h *History) KnownAt(t time.Time) *Elements {
 	i := sort.Search(len(h.Sets), func(i int) bool { return h.Sets[i].Received.After(t) })
-	if i == 0 {
-		return nil
+	switch {
+	case i > 0:
+		return h.newest[i-1]
+	case len(h.Sets) > 0 && h.Sets[0].Epoch.Sub(t) < before:
+		return h.Sets[0]
 	}
-	return h.Sets[i-1]
+	return nil
 }
 
 // Circle returns n points of the ground circle with the given Earth-centre

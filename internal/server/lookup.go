@@ -193,6 +193,14 @@ func ago(d time.Duration) string {
 	return strings.TrimSuffix(d.Round(time.Minute).String(), "0s")
 }
 
+// age tells how far an orbit has to be followed from its epoch.
+func age(d time.Duration) string {
+	if d < 0 {
+		return "for " + ago(-d) + " after the selected time"
+	}
+	return ago(d) + " old at the selected time"
+}
+
 // entity describes one selected thing at the selected time.
 func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 	q, err := s.parse(r)
@@ -286,7 +294,7 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 				{"Inclination", strconv.FormatFloat(e.OMM.Inclination, 'f', 1, 64) + "°"}, {"Period", ago(e.Period())},
 				{"Field of view", strconv.FormatFloat(h.HalfFOV, 'f', 0, 64) + "° either side of straight down"},
 				{"Footprint radius", metres(geo.FootprintAngle(alt, h.HalfFOV) * 6371008.8)},
-				{"Orbit data", ago(q.at.Sub(e.Epoch)) + " old at the selected time"}}
+				{"Orbit data", age(q.at.Sub(e.Epoch))}}
 		}
 	case "task":
 		v := p.tasks[q.selID]

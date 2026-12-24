@@ -51,12 +51,18 @@ func TestGMST(t *testing.T) {
 
 func TestKnownAt(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	at := func(h float64) time.Time { return t0.Add(time.Duration(h * float64(time.Hour))) }
 	h := History{}
-	for _, d := range []int{6, 0, 12} {
-		h.Add(&Elements{Received: t0.Add(time.Duration(d) * time.Hour)})
+	for _, e := range [][2]float64{{6, 5}, {0, -1}, {12, 11}, {14, 5}} { // the last is an old one sent again
+		h.Add(&Elements{Received: at(e[0]), Epoch: at(e[1])})
 	}
-	if h.KnownAt(t0.Add(-1)) != nil || h.KnownAt(t0.Add(7*time.Hour)).Received.Hour() != 6 {
-		t.Error("wrong set chosen")
+	for _, c := range []struct{ at, epoch float64 }{{-1, -1}, {0, -1}, {7, 5}, {13, 11}, {15, 11}} {
+		if e := h.KnownAt(at(c.at)); e == nil || !e.Epoch.Equal(at(c.epoch)) {
+			t.Errorf("at %v h: got %v, want the set of %v h", c.at, e, c.epoch)
+		}
+	}
+	if h.KnownAt(at(-24*4)) != nil {
+		t.Error("followed the first set too far back")
 	}
 }
 

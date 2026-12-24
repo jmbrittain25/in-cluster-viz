@@ -26,8 +26,10 @@ func scene(t *testing.T) *Scene {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sat := &orbit.History{Sat: "POLAR", HalfFOV: 60}
+	sat.Add(e)
 	s := &Scene{At: at, Back: time.Hour, Ahead: time.Hour, Scale: 2.45, Icons: true, Footprints: true, Paths: true,
-		TrackEllipses: true, Projections: true, Satellites: []*orbit.History{{Sat: "POLAR", HalfFOV: 60, Sets: []*orbit.Elements{e}}}}
+		TrackEllipses: true, Projections: true, Satellites: []*orbit.History{sat}}
 	for _, p := range [][2]float64{{0, 0}, {179.99, 10}, {-179.99, -10}, {20, 84.9}, {-60, -84.9}, {-122, 37}} {
 		s.Tracks = append(s.Tracks, store.Track{Kind: wire.Air, Lon: p[0], Lat: p[1], VE: 200, EE: 1e10, NN: 4e9,
 			Projected: []store.Projection{{T: at.Add(time.Hour), Lon: geo.WrapLon(p[0] + 5), Lat: p[1], EE: 1e10, NN: 1e10}}})
