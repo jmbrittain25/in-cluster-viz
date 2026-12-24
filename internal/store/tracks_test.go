@@ -31,6 +31,13 @@ func TestMoveToStatesWhatTheTrackerWould(t *testing.T) {
 			t.Errorf("after %v s the report is from %v", s, x.T)
 		}
 	}
+	for _, s := range []float64{400, 450, 500} { // between two projections it is close
+		x := projected
+		x.moveTo(at(s))
+		if math.Abs(x.Cov[0]/exact(s)-1) > 0.02 {
+			t.Errorf("after %v s: %v, want about %v", s, x.Cov[0], exact(s))
+		}
+	}
 	x := report // a tracker without projections
 	x.moveTo(at(60))
 	if want := p + cross*60 + vel*3600; math.Abs(x.Cov[3]-want) > 1e-6 || x.Lon < 0.05 {

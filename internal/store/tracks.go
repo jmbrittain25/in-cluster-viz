@@ -48,8 +48,20 @@ func (a Projection) Toward(b Projection, at time.Time) Projection {
 	}
 	k := at.Sub(a.T).Seconds() / span
 	lon, lat := between(a.Lon, a.Lat, b.Lon, b.Lat, k)
-	m := func(x, y float32) float32 { return x + (y-x)*float32(k) }
-	return Projection{T: at, Lon: lon, Lat: lat, Alt: m(a.Alt, b.Alt), EE: m(a.EE, b.EE), EN: m(a.EN, b.EN), NN: m(a.NN, b.NN)}
+	m := func(x, y float32, k float64) float32 { return x + (y-x)*float32(k) }
+	c := widened(float64(a.EE+a.NN), float64(b.EE+b.NN), k)
+	return Projection{T: at, Lon: lon, Lat: lat, Alt: m(a.Alt, b.Alt, k), EE: m(a.EE, b.EE, c), EN: m(a.EN, b.EN, c), NN: m(a.NN, b.NN, c)}
+}
+
+// widened tells how far one covariance has turned into the next at a part k of
+// the time between two projected states, from the size of each. Far ahead,
+// uncertainty grows about as time cubed, so its cube root grows evenly.
+func widened(a, b, k float64) float64 {
+	if a <= 0 || b <= a {
+		return k
+	}
+	r := math.Cbrt(a) + (math.Cbrt(b)-math.Cbrt(a))*k
+	return (r*r*r - a) / (b - a)
 }
 
 // between gives the place at a part k of the way between two others.

@@ -98,12 +98,14 @@ func (t *TrackState) moveTo(at time.Time) {
 		t.Lon, t.Lat = geo.Step(from.Lon, from.Lat, t.Vel[0]*dt, t.Vel[1]*dt)
 		t.Alt = from.Alt + float32(t.Vel[2]*dt)
 	}
+	size := func(c geo.Cov3) float64 { return c[0] + c[3] }
+	wider := widened(size(from.Cov), size(to.Cov), dt/max(span, dt))
 	for i := range t.Cov {
 		switch {
 		case report:
 			t.Cov[i] = Grown(from.Cov[i], t.Cross[i], t.VelCov[i], to.Cov[i], dt, span)
 		case span > 0:
-			t.Cov[i] = from.Cov[i] + (to.Cov[i]-from.Cov[i])*dt/span
+			t.Cov[i] = from.Cov[i] + (to.Cov[i]-from.Cov[i])*wider
 		default:
 			t.Cov[i] = from.Cov[i]
 		}
