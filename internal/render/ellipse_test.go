@@ -18,7 +18,7 @@ func TestEllipseOnTheMap(t *testing.T) {
 	c := draw(&Scene{At: at, Scale: 2, Ellipses: []store.Measurement{{T: at, Lon: lon, Lat: lat, EE: ee, EN: en, NN: nn}}}, v)
 
 	left, right, top, bottom := v.W, 0, v.H, 0
-	touch := 0 // where the outline reaches furthest east
+	first, last := 0, 0 // rows where the outline reaches furthest east
 	for y := range v.H {
 		for x := range v.W {
 			if px(c, x, y)[3] < 40 {
@@ -26,7 +26,10 @@ func TestEllipseOnTheMap(t *testing.T) {
 			}
 			left, top, bottom = min(left, x), min(top, y), max(bottom, y)
 			if x > right {
-				right, touch = x, y
+				right, first = x, y
+			}
+			if x == right {
+				last = y
 			}
 		}
 	}
@@ -39,5 +42,5 @@ func TestEllipseOnTheMap(t *testing.T) {
 	near("width", right-left, 2*2*900)
 	near("height", bottom-top, 2*2*500)
 	// The easternmost point of an ellipse lies en/ee as far north as it is east.
-	near("tilt", 2500-touch, 2*900*float64(en)/float64(ee))
+	near("tilt", 2500-(first+last)/2, 2*900*float64(en)/float64(ee))
 }
