@@ -50,3 +50,19 @@ func TestInside95(t *testing.T) {
 		t.Errorf("%.3f inside", f)
 	}
 }
+
+// A ship tracker that states no uncertainty in height is judged on the map.
+func TestInside95WithoutHeight(t *testing.T) {
+	c := geo.Cov3{100, 0, 0, 400, 0, 0}
+	for _, x := range []struct {
+		d    geo.Vec3
+		want bool
+	}{{geo.Vec3{24, 0, 9}, true}, {geo.Vec3{25, 0, 0}, false}, {geo.Vec3{0, 48, 0}, true}, {geo.Vec3{0, 50, 0}, false}} {
+		if got := inside95(x.d, c); got != x.want {
+			t.Errorf("%v: %v", x.d, got)
+		}
+	}
+	if inside95(geo.Vec3{1, 1, 1}, geo.Cov3{}) {
+		t.Error("no covariance at all counts as inside")
+	}
+}

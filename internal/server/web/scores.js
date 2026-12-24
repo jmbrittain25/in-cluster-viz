@@ -4,6 +4,7 @@ const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const svg = (tag, attrs = {}, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
 const metres = v => v >= 9950 ? (v / 1000).toFixed(0) + ' km' : v >= 1000 ? (v / 1000).toFixed(1) + ' km' : v.toFixed(0) + ' m';
+const speed = v => v.toFixed(1) + ' m/s';
 const pct = v => (v * 100).toFixed(1) + '%';
 const clock = t => new Date(t).toISOString().slice(11, 16);
 const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
@@ -21,9 +22,11 @@ export function showScores(box, rows, worst, show) {
   const truth = sum(now, r => r.truth), matched = sum(now, r => r.matched);
   const hours = (Math.max(...now.map(r => Date.parse(r.t))) - Math.min(...now.map(r => Date.parse(r.t)))) / 3600e3 || 1 / 6;
   const tile = (v, label) => el('div', { className: 'tile' }, el('b', { textContent: v }), el('span', { textContent: label }));
+  const moves = now.some(r => r.velMedian); // scores made before velocity was checked have none
   const tiles = el('div', { className: 'tiles' },
     tile(metres(sum(now, r => r.median * r.matched) / matched), 'typical position error'),
     tile(pct(sum(now, r => r.inside95 * r.matched) / matched), 'true positions inside the 95% ellipsoid'),
+    ...moves ? [tile(speed(sum(now, r => r.velMedian * r.matched) / matched), 'typical velocity error')] : [],
     tile(pct(sum(now, r => r.missed) / truth), 'objects with no track'),
     tile(pct(sum(now, r => r.false) / sum(now, r => r.tracks)), 'tracks with no object'),
     tile((sum(now, r => r.switches) / hours / (truth / (now.length / KINDS.length || 1) || 1) * 1).toFixed(2), 'identity switches per object each hour'));
@@ -33,6 +36,8 @@ export function showScores(box, rows, worst, show) {
   const charts = el('div', { className: 'charts' },
     chart('Position error', 'Median distance from the true position', lines(r => r.median), metres),
     chart('Honest uncertainty', 'Share of true positions inside the 95% ellipsoid. Well under 95% means overconfident', lines(r => r.inside95), pct, { min: 'fit', ref: .95 }),
+    ...moves ? [chart('Velocity error', 'Median difference from the true velocity', lines(r => r.velMedian), speed),
+      chart('Honest velocity uncertainty', 'Share of true velocities inside the 95% ellipsoid of the velocity covariance', lines(r => r.velInside95), pct, { min: 'fit', ref: .95 })] : [],
     chart('Missed objects', 'Share of objects with no track within 20 km', lines(r => r.missed / Math.max(1, r.truth)), pct),
     chart('False tracks', 'Share of tracks that match no object', lines(r => r.false / Math.max(1, r.tracks)), pct));
 
@@ -45,8 +50,8 @@ export function showScores(box, rows, worst, show) {
   const table = el('table', {}, el('thead', {}, head), el('tbody', {}, ...body));
 
   const all = el('details', {}, el('summary', { textContent: 'Every scored moment as a table' }), el('div', { className: 'scroll' }, el('table', {},
-    el('thead', {}, el('tr', {}, ...['Time (UTC)', 'Type', 'Objects', 'Tracks', 'Missed', 'False', 'Switches', 'Median error', '95% of errors under', 'Inside 95%'].map(t => el('th', { textContent: t })))),
-    el('tbody', {}, ...now.sort((a, b) => a.t < b.t ? -1 : 1).map(r => el('tr', {}, ...[r.t.slice(0, 16).replace('T', ' '), r.kind, r.truth, r.tracks, r.missed, r.false, r.switches, metres(r.median), metres(r.p95), pct(r.inside95)].map(v => el('td', { textContent: v }))))))));
+    el('thead', {}, el('tr', {}, ...['Time (UTC)', 'Type', 'Objects', 'Tracks', 'Missed', 'False', 'Switches', 'Median error', '95% of errors under', 'Inside 95%', 'Velocity error', 'Velocity inside 95%'].map(t => el('th', { textContent: t })))),
+    el('tbody', {}, ...now.sort((a, b) => a.t < b.t ? -1 : 1).map(r => el('tr', {}, ...[r.t.slice(0, 16).replace('T', ' '), r.kind, r.truth, r.tracks, r.missed, r.false, r.switches, metres(r.median), metres(r.p95), pct(r.inside95), ...r.velMedian ? [speed(r.velMedian), pct(r.velInside95)] : ['–', '–']].map(v => el('td', { textContent: v }))))))));
   const bad = el('div', { className: 'faults' }, ...FAULTS.map(([fault, title, fmt]) => {
     const of = worst.filter(w => w.fault === fault), kind = fault === 'error' || fault === 'false' ? 'track' : 'truth';
     return el('div', {}, el('h4', { textContent: title }), ...of.map(w => el('button', { type: 'button', title: 'Show it on the map', onclick: () => show(kind, w.id, Date.parse(w.t)) },

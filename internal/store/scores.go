@@ -21,6 +21,8 @@ type TrackState struct {
 	ID   string
 	Kind wire.Kind
 	FullState
+	Vel       geo.Vec3 // east, north and up, m/s
+	VelCov    geo.Cov3
 	Projected []FullState
 }
 
@@ -28,7 +30,7 @@ type TrackState struct {
 // two minutes old. It is what the scorer works from.
 func (s *Store) TrackStates(ctx context.Context, dataset string, at time.Time) ([]TrackState, error) {
 	from := at.Add(-2 * time.Minute)
-	rows, err := s.Conn.Query(ctx, fmt.Sprintf(`SELECT track, toUInt8(kind), t, lon, lat, alt, ve, vn, vu, cee, cen, ceu, cnn, cnu, cuu,
+	rows, err := s.Conn.Query(ctx, fmt.Sprintf(`SELECT track, toUInt8(kind), t, lon, lat, alt, ve, vn, vu, cee, cen, ceu, cnn, cnu, cuu, vee, ven, veu, vnn, vnu, vuu,
 			proj_t, proj_lon, proj_lat, proj_alt, pee, pen, peu, pnn, pnu, puu
 		FROM tracks WHERE dataset = %s AND %s AND t > %s AND t <= %s ORDER BY track, t DESC LIMIT 1 BY track`,
 		quote(dataset), buckets(from, at), ts(from), ts(at)))
@@ -41,19 +43,20 @@ func (s *Store) TrackStates(ctx context.Context, dataset string, at time.Time) (
 		var t TrackState
 		var k uint8
 		var ve, vn, vu float32
-		var c [6]float32
+		var c, v [6]float32
 		var pt []time.Time
 		var plon, plat []float64
 		var palt []float32
 		var p [6][]float32
 		if err := rows.Scan(&t.ID, &k, &t.T, &t.Lon, &t.Lat, &t.Alt, &ve, &vn, &vu, &c[0], &c[1], &c[2], &c[3], &c[4], &c[5],
-			&pt, &plon, &plat, &palt, &p[0], &p[1], &p[2], &p[3], &p[4], &p[5]); err != nil {
+			&v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &pt, &plon, &plat, &palt, &p[0], &p[1], &p[2], &p[3], &p[4], &p[5]); err != nil {
 			return nil, err
 		}
 		t.Kind = wire.Kind(k)
 		for i := range c {
-			t.Cov[i] = float64(c[i])
+			t.Cov[i], t.VelCov[i] = float64(c[i]), float64(v[i])
 		}
+		t.Vel = geo.Vec3{float64(ve), float64(vn), float64(vu)}
 		for i := range pt {
 			f := FullState{T: pt[i], Lon: plon[i], Lat: plat[i], Alt: palt[i]}
 			for j := range p {
@@ -67,6 +70,9 @@ func (s *Store) TrackStates(ctx context.Context, dataset string, at time.Time) (
 		if dt := at.Sub(t.T).Seconds(); dt > 0 {
 			t.Lon, t.Lat = geo.Step(t.Lon, t.Lat, float64(ve)*dt, float64(vn)*dt)
 			t.Alt += vu * float32(dt)
+			for i := range t.Cov { // it gets less certain on the way
+				t.Cov[i] += t.VelCov[i] * dt * dt
+			}
 		}
 		out = append(out, t)
 	}
@@ -87,6 +93,9 @@ type Score struct {
 	ErrMedian float32   `json:"median"`
 	ErrP95    float32   `json:"p95"`
 	Inside95  float32   `json:"inside95"`
+	// The same for velocity, in m/s. Only at look-ahead zero.
+	VelMedian   float32 `json:"velMedian"`
+	VelInside95 float32 `json:"velInside95"`
 }
 
 func (s *Store) SaveScores(ctx context.Context, dataset string, at time.Time, scores []Score, matches []Match, faults []Fault) error {
@@ -95,7 +104,7 @@ func (s *Store) SaveScores(ctx context.Context, dataset string, at time.Time, sc
 		return err
 	}
 	for _, x := range scores {
-		if err := b.Append(dataset, x.T, x.Kind, x.LeadMin, x.Truth, x.Tracks, x.Matched, x.Missed, x.False, x.Switches, x.ErrMedian, x.ErrP95, x.Inside95); err != nil {
+		if err := b.Append(dataset, x.T, x.Kind, x.LeadMin, x.Truth, x.Tracks, x.Matched, x.Missed, x.False, x.Switches, x.ErrMedian, x.ErrP95, x.Inside95, x.VelMedian, x.VelInside95); err != nil {
 			return err
 		}
 	}
@@ -165,7 +174,7 @@ func (s *Store) Worst(ctx context.Context, dataset string, each int) ([]Fault, e
 }
 
 func (s *Store) Scores(ctx context.Context, dataset string) ([]Score, error) {
-	rows, err := s.Conn.Query(ctx, `SELECT t, kind, lead_min, truth, tracks, matched, missed, false_tracks, switches, err_median, err_p95, inside95
+	rows, err := s.Conn.Query(ctx, `SELECT t, kind, lead_min, truth, tracks, matched, missed, false_tracks, switches, err_median, err_p95, inside95, vel_median, vel_inside95
 		FROM scores FINAL WHERE dataset = ? ORDER BY lead_min, kind, t`, dataset)
 	if err != nil {
 		return nil, err
@@ -174,7 +183,7 @@ func (s *Store) Scores(ctx context.Context, dataset string) ([]Score, error) {
 	out := []Score{}
 	for rows.Next() {
 		var x Score
-		if err := rows.Scan(&x.T, &x.Kind, &x.LeadMin, &x.Truth, &x.Tracks, &x.Matched, &x.Missed, &x.False, &x.Switches, &x.ErrMedian, &x.ErrP95, &x.Inside95); err != nil {
+		if err := rows.Scan(&x.T, &x.Kind, &x.LeadMin, &x.Truth, &x.Tracks, &x.Matched, &x.Missed, &x.False, &x.Switches, &x.ErrMedian, &x.ErrP95, &x.Inside95, &x.VelMedian, &x.VelInside95); err != nil {
 			return nil, err
 		}
 		out = append(out, x)

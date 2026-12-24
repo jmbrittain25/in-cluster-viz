@@ -20,8 +20,9 @@ const (
 	step = 10 * time.Minute // time between scored moments
 	// A track further than this from every true object matches nothing.
 	gate = 20e3
-	// chi-square, 3 degrees of freedom, 95%
-	chi95 = 7.815
+	// chi-square at 95%, for 3 and 2 degrees of freedom
+	chi95     = 7.815
+	chi95Flat = 5.991
 )
 
 // Leads are the look-ahead times scored, in minutes. Zero is the current state.
@@ -31,6 +32,8 @@ type tally struct {
 	truth, tracks, matched, switches int
 	errs                             []float64
 	inside                           int
+	velErrs                          []float64
+	velInside                        int
 }
 
 // Run scores a whole dataset and stores the result.
@@ -91,6 +94,7 @@ func Run(ctx context.Context, st *store.Store, set store.Dataset) error {
 			c := get(o.Kind, 0)
 			c.matched++
 			c.add(m.dist, t.FullState, o)
+			c.addVelocity(t, o)
 			if prev := last[o.Object]; prev != "" && prev != t.ID {
 				c.switches++
 				faults = append(faults, store.Fault{Fault: store.Switched, ID: o.Object})
@@ -145,20 +149,22 @@ func Run(ctx context.Context, st *store.Store, set store.Dataset) error {
 		var out []store.Score
 		for k, c := range tallies {
 			slices.Sort(c.errs)
-			q := func(f float64) float32 {
-				if len(c.errs) == 0 {
+			slices.Sort(c.velErrs)
+			q := func(errs []float64, f float64) float32 {
+				if len(errs) == 0 {
 					return 0
 				}
-				return float32(c.errs[min(len(c.errs)-1, int(f*float64(len(c.errs))))])
+				return float32(errs[min(len(errs)-1, int(f*float64(len(errs))))])
 			}
 			s := store.Score{T: at, Kind: wire.Kind(k[0]).String(), LeadMin: uint16(k[1]), Matched: uint32(c.matched),
-				ErrMedian: q(0.5), ErrP95: q(0.95)}
+				ErrMedian: q(c.errs, 0.5), ErrP95: q(c.errs, 0.95), VelMedian: q(c.velErrs, 0.5)}
 			if k[1] == 0 {
 				s.Truth, s.Tracks, s.Switches = uint32(c.truth), uint32(c.tracks), uint32(c.switches)
 				s.Missed, s.False = uint32(max(0, c.truth-c.matched)), uint32(max(0, c.tracks-c.matched))
 			}
 			if c.matched > 0 {
 				s.Inside95 = float32(c.inside) / float32(c.matched)
+				s.VelInside95 = float32(c.velInside) / float32(c.matched)
 			}
 			out = append(out, s)
 		}
@@ -187,9 +193,29 @@ func (c *tally) add(dist float64, s store.FullState, o *wire.Truth) {
 		e, n := geo.Offset(s.Lon, s.Lat, o.Lon, o.Lat)
 		d = geo.Vec3{e, n, float64(o.Alt - s.Alt)}
 	}
-	if m, ok := mahalanobis(d, s.Cov); ok && m <= chi95 {
+	if inside95(d, s.Cov) {
 		c.inside++
 	}
+}
+
+func (c *tally) addVelocity(t *store.TrackState, o *wire.Truth) {
+	d := geo.Vec3{float64(o.VE), float64(o.VN), float64(o.VU)}.Sub(t.Vel)
+	c.velErrs = append(c.velErrs, math.Hypot(d[0], d[1]))
+	if inside95(d, t.VelCov) {
+		c.velInside++
+	}
+}
+
+// inside95 reports whether an offset lies in the ellipsoid that should hold 95%
+// of them. A tracker that keeps ships or cars on the surface states no
+// uncertainty in height, and is judged on the map only.
+func inside95(d geo.Vec3, c geo.Cov3) bool {
+	if c[5] <= 1e-6*max(c[0], c[3]) {
+		det := c[0]*c[3] - c[1]*c[1]
+		return det > 0 && (c[3]*d[0]*d[0]-2*c[1]*d[0]*d[1]+c[0]*d[1]*d[1])/det <= chi95Flat
+	}
+	m, ok := mahalanobis(d, c)
+	return ok && m <= chi95
 }
 
 func mahalanobis(d geo.Vec3, c geo.Cov3) (float64, bool) {

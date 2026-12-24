@@ -223,6 +223,7 @@ func schema(retentionDays int) []string {
 			truth UInt32, tracks UInt32, matched UInt32, missed UInt32, false_tracks UInt32, switches UInt32,
 			err_median Float32, err_p95 Float32, inside95 Float32
 		) ENGINE = ReplacingMergeTree ORDER BY (dataset, lead_min, kind, t)`,
+		`ALTER TABLE scores ADD COLUMN IF NOT EXISTS vel_median Float32, ADD COLUMN IF NOT EXISTS vel_inside95 Float32`,
 		`CREATE TABLE IF NOT EXISTS matches (
 			dataset LowCardinality(String), t DateTime('UTC'), track String, object String, err Float32
 		) ENGINE = ReplacingMergeTree PARTITION BY dataset ORDER BY (dataset, t, track)`,
