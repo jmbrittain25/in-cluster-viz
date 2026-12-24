@@ -13,10 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kadm"
-	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/kafka"
 	"github.com/jmbrittain25/in-cluster-viz/internal/orbit"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
@@ -31,16 +30,7 @@ func Receive(ctx context.Context, brokers []string, addr string) error {
 		return err
 	}
 	defer cl.Close()
-	topics := []string{wire.TopicMeasurements, wire.TopicTracks, wire.TopicOrbits}
-	if made, err := kadm.NewClient(cl).CreateTopics(ctx, -1, -1, nil, topics...); err != nil {
-		slog.Warn("could not look for the topics", "err", err)
-	} else {
-		for _, t := range made {
-			if t.Err != nil && !errors.Is(t.Err, kerr.TopicAlreadyExists) {
-				slog.Warn("could not make a topic; it has to exist already", "topic", t.Topic, "err", t.Err)
-			}
-		}
-	}
+	go kafka.MakeTopics(ctx, cl)
 	// Without sign-in, at least keep other web sites from sending data here.
 	guard := http.NewCrossOriginProtection()
 	srv := &http.Server{Addr: addr, Handler: guard.Handler(receiver(cl.Produce)), ReadHeaderTimeout: 10 * time.Second}

@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kadm"
-	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
@@ -24,8 +22,6 @@ import (
 	"github.com/jmbrittain25/in-cluster-viz/internal/tracker"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
-
-const partitions = 12
 
 // loadSensor marks load-test measurements, which the tracker leaves alone.
 const loadSensor = "LOAD-"
@@ -40,20 +36,8 @@ func producer(ctx context.Context, brokers []string, opts ...kgo.Opt) (*kgo.Clie
 	if err != nil {
 		return nil, err
 	}
-	adm := kadm.NewClient(cl)
-	for t, n := range map[string]int32{wire.TopicMeasurements: partitions, wire.TopicTracks: 4, wire.TopicOrbits: 1} {
-		for {
-			_, err := adm.CreateTopic(ctx, n, -1, nil, t)
-			if err == nil || errors.Is(err, kerr.TopicAlreadyExists) {
-				break
-			}
-			slog.Warn("waiting for Kafka", "err", err)
-			select {
-			case <-time.After(2 * time.Second):
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
+	if err := kafka.MakeTopics(ctx, cl); err != nil {
+		return nil, err
 	}
 	return cl, nil
 }
@@ -140,6 +124,10 @@ func LiveWorld(ctx context.Context, cfg Config, brokers []string, tasking string
 				return err
 			}
 		}
+		if gap := time.Since(w.Now()); gap > catchUp {
+			cl.Flush(context.WithoutCancel(ctx))
+			return fmt.Errorf("the clock is %s ahead, perhaps after a sleep: start afresh", gap.Round(time.Second))
+		}
 		ms := w.Step()
 		select {
 		case <-time.After(time.Until(w.Now())):
@@ -157,6 +145,9 @@ func LiveWorld(ctx context.Context, cfg Config, brokers []string, tasking string
 		}
 	}
 }
+
+// catchUp is the longest gap the simulated world fills in at full speed.
+const catchUp = 15 * time.Minute
 
 func pollTasks(ctx context.Context, url string, out chan []wire.Task) {
 	for {

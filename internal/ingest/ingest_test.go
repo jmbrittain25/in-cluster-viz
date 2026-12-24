@@ -31,3 +31,46 @@ func TestDecode(t *testing.T) {
 		t.Errorf("tracks: %+v", b)
 	}
 }
+
+func TestSkipWhatWasRead(t *testing.T) {
+	recs := func(from, to int64) (rs []*kgo.Record) {
+		for i := from; i < to; i++ {
+			rs = append(rs, &kgo.Record{Offset: i})
+		}
+		return
+	}
+	seen := newProgress()
+	for _, c := range []struct {
+		part     int32
+		from, to int64
+		want     int
+	}{{0, 5, 10, 5}, {0, 5, 10, 0}, {0, 7, 12, 2}, {0, 12, 13, 1}, {1, 5, 10, 5}, {0, 20, 21, 1}} {
+		if got := len(seen.skip("m", c.part, recs(c.from, c.to))); got != c.want {
+			t.Errorf("partition %d, %d to %d: %d records, want %d", c.part, c.from, c.to, got, c.want)
+		}
+	}
+}
+
+// An archive file is named after the place where its rows begin. The same rows
+// must give the same name, and other rows another, even if Kafka has dropped
+// old records in the meantime.
+func TestPlaceNames(t *testing.T) {
+	recs := func(from, to int64) (rs []*kgo.Record) {
+		for i := from; i < to; i++ {
+			rs = append(rs, &kgo.Record{Offset: i})
+		}
+		return
+	}
+	committed := map[string]map[int32]kgo.EpochOffset{"m": {0: {Offset: 100}, 1: {Offset: 40}, 2: {Offset: -1}}}
+	a, b, c := newProgress(), newProgress(), newProgress()
+	a.skip("m", 0, recs(100, 120))
+	b.skip("m", 1, recs(40, 45)) // read again after a crash, in another order
+	b.skip("m", 0, recs(100, 150))
+	c.skip("m", 0, recs(130, 150)) // 100 to 129 are gone
+	if x, y := a.startAfter(committed), b.startAfter(committed); x != 140 || y != 140 {
+		t.Errorf("the same rows start at %d and %d", x, y)
+	}
+	if x := c.startAfter(committed); x != 170 {
+		t.Errorf("later rows start at %d", x)
+	}
+}

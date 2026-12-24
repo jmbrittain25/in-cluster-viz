@@ -43,7 +43,7 @@ func Archive(ctx context.Context, cfg Config, obj *objstore.Store, prefix string
 	if err != nil {
 		return nil // stopped while waiting for Kafka
 	}
-	days := map[string]*day{}
+	days, seen := map[string]*day{}, newProgress()
 	orbits := map[string]sgp4.OMM{} // newest of each satellite
 	plans := map[string]wire.Task{}
 	incoming := make(chan []wire.Task, 16)
@@ -93,7 +93,7 @@ func Archive(ctx context.Context, cfg Config, obj *objstore.Store, prefix string
 	}
 
 	save := func(ctx context.Context) error {
-		name := fmt.Sprintf("/%s-%015d.parquet", topic, place(cl))
+		name := fmt.Sprintf("/%s-%015d.parquet", topic, seen.start(cl))
 		for k, d := range days {
 			for _, err := range []error{d.meas.Save(ctx, obj, k+"/measurements"+name), d.tracks.Save(ctx, obj, k+"/tracks"+name)} {
 				if err != nil {
@@ -108,7 +108,7 @@ func Archive(ctx context.Context, cfg Config, obj *objstore.Store, prefix string
 	last := time.Now()
 	held := 0
 	for {
-		b, ok := read(ctx, cl, 250_000)
+		b, ok := read(ctx, cl, 250_000, seen)
 		if kafka.Replaced(ctx) {
 			// Kafka no longer has what was read, so this is the last chance to
 			// store it.
@@ -170,10 +170,10 @@ func Archive(ctx context.Context, cfg Config, obj *objstore.Store, prefix string
 			if err := save(ctx); err != nil {
 				return err
 			}
-			if err := cl.CommitUncommittedOffsets(ctx); err != nil {
+			cl.AllowRebalance()
+			if err := seen.commit(ctx, cl, 2*time.Minute); err != nil {
 				return err
 			}
-			cl.AllowRebalance()
 			last, held = time.Now(), 0
 		}
 	}
@@ -192,16 +192,6 @@ func topicID(ctx context.Context, cl *kgo.Client) (id string, err error) {
 		return t.Err
 	})
 	return id, err
-}
-
-// place is how many records the group had moved past at its last commit.
-func place(cl *kgo.Client) (n int64) {
-	for _, parts := range cl.CommittedOffsets() {
-		for _, o := range parts {
-			n += max(0, o.Offset)
-		}
-	}
-	return n
 }
 
 // byDay splits rows into runs of the same UTC day.

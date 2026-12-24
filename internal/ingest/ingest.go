@@ -49,7 +49,7 @@ type batch struct {
 }
 
 // read polls until it has enough or a second has passed.
-func read(ctx context.Context, cl *kgo.Client, enough int) (*batch, bool) {
+func read(ctx context.Context, cl *kgo.Client, enough int, seen *progress) (*batch, bool) {
 	b := &batch{}
 	deadline := time.Now().Add(time.Second)
 	for {
@@ -67,13 +67,14 @@ func read(ctx context.Context, cl *kgo.Client, enough int) (*batch, bool) {
 		var mu sync.Mutex
 		var wg sync.WaitGroup
 		fs.EachPartition(func(p kgo.FetchTopicPartition) {
-			if len(p.Records) == 0 {
+			rs := seen.skip(p.Topic, p.Partition, p.Records)
+			if len(rs) == 0 {
 				return
 			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				o := decode(p.Topic, p.Records)
+				o := decode(p.Topic, rs)
 				mu.Lock()
 				b.meas = append(b.meas, o.meas...)
 				b.tracks = append(b.tracks, o.tracks...)
@@ -192,10 +193,11 @@ func Run(ctx context.Context, cfg Config, st *store.Store) (err error) {
 			}
 		}
 	}()
+	seen := newProgress()
 	said, rows, bad := time.Now(), 0, 0
 	var busy time.Duration
 	for {
-		b, ok := read(ctx, cl, 250_000)
+		b, ok := read(ctx, cl, 250_000, seen)
 		if !ok {
 			return nil
 		}
