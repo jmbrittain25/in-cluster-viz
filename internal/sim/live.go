@@ -19,6 +19,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/kafka"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 	"github.com/jmbrittain25/in-cluster-viz/internal/tracker"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
@@ -81,6 +82,8 @@ func LiveWorld(ctx context.Context, cfg Config, brokers []string, tasking string
 		return err
 	}
 	defer cl.Close()
+	ctx, stop := kafka.Guard(ctx, cl, wire.TopicMeasurements)
+	defer stop()
 	start := time.Now().UTC().Truncate(time.Second)
 	w := NewWorld(cfg, start)
 	// One folder a day, the same as the archive of live data, so that the truth
@@ -141,6 +144,9 @@ func LiveWorld(ctx context.Context, cfg Config, brokers []string, tasking string
 		select {
 		case <-time.After(time.Until(w.Now())):
 		case <-ctx.Done():
+			if kafka.Replaced(ctx) {
+				return kafka.ErrReplaced
+			}
 			return cl.Flush(context.WithoutCancel(ctx))
 		}
 		send(ctx, cl, ms)
@@ -248,6 +254,8 @@ func LiveTracker(ctx context.Context, cfg Config, brokers []string) error {
 		return err
 	}
 	defer cl.Close()
+	ctx, stop := kafka.Guard(ctx, cl, wire.TopicMeasurements)
+	defer stop()
 	if cfg.Tracker.Prefix == "" {
 		cfg.Tracker.Prefix = time.Now().UTC().Format("0102-1504-") // new ids after a restart
 	}
@@ -288,6 +296,9 @@ func LiveTracker(ctx context.Context, cfg Config, brokers []string) error {
 			c, all := tr.Count()
 			slog.Info("tracker", "tracks", c, "unconfirmed", all-c, "lag", (time.Duration(time.Now().UnixMilli()-newest) * time.Millisecond).String())
 		}
+	}
+	if kafka.Replaced(ctx) {
+		return kafka.ErrReplaced
 	}
 	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/akhenakh/sgp4"
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/kafka"
 	"github.com/jmbrittain25/in-cluster-viz/internal/orbit"
 	"github.com/jmbrittain25/in-cluster-viz/internal/sim"
 	"github.com/jmbrittain25/in-cluster-viz/internal/store"
@@ -143,12 +144,19 @@ func retry(ctx context.Context, what string, f func() error) error {
 
 // Run feeds the live dataset. Offsets are committed only after the rows are
 // stored, so a crash repeats at most the last batch and loses nothing.
-func Run(ctx context.Context, cfg Config, st *store.Store) error {
+func Run(ctx context.Context, cfg Config, st *store.Store) (err error) {
 	cl, err := consumer(cfg.Brokers, "viz-ingest")
 	if err != nil {
 		return err
 	}
 	defer cl.CloseAllowingRebalance()
+	ctx, stop := kafka.Guard(ctx, cl, wire.TopicMeasurements)
+	defer stop()
+	defer func() {
+		if err == nil && kafka.Replaced(ctx) {
+			err = kafka.ErrReplaced
+		}
+	}()
 	if err := retry(ctx, "live dataset", func() error { return st.LiveExtent(ctx) }); err != nil {
 		return nil
 	}

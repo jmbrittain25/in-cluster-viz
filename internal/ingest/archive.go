@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/kafka"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
@@ -30,6 +32,8 @@ func Archive(ctx context.Context, cfg Config, obj *objstore.Store, prefix string
 		return err
 	}
 	defer cl.CloseAllowingRebalance()
+	ctx, stop := kafka.Guard(ctx, cl, wire.TopicMeasurements)
+	defer stop()
 
 	type day struct {
 		meas   *objstore.File[wire.MeasurementRow]
@@ -88,7 +92,7 @@ func Archive(ctx context.Context, cfg Config, obj *objstore.Store, prefix string
 		return d, nil
 	}
 
-	flush := func() error {
+	save := func(ctx context.Context) error {
 		name := fmt.Sprintf("/%s-%015d.parquet", topic, place(cl))
 		for k, d := range days {
 			for _, err := range []error{d.meas.Save(ctx, obj, k+"/measurements"+name), d.tracks.Save(ctx, obj, k+"/tracks"+name)} {
@@ -99,12 +103,17 @@ func Archive(ctx context.Context, cfg Config, obj *objstore.Store, prefix string
 			slog.Info("archived", "prefix", k, "measurements", d.meas.Rows(), "tracks", d.tracks.Rows())
 		}
 		clear(days)
-		return cl.CommitUncommittedOffsets(ctx)
+		return nil
 	}
 	last := time.Now()
 	held := 0
 	for {
 		b, ok := read(ctx, cl, 250_000)
+		if kafka.Replaced(ctx) {
+			// Kafka no longer has what was read, so this is the last chance to
+			// store it.
+			return errors.Join(kafka.ErrReplaced, save(context.WithoutCancel(ctx)))
+		}
 		if !ok {
 			return nil // what is not committed is read again next time
 		}
@@ -158,7 +167,10 @@ func Archive(ctx context.Context, cfg Config, obj *objstore.Store, prefix string
 		default:
 		}
 		if time.Since(last) >= every || held >= filled {
-			if err := flush(); err != nil {
+			if err := save(ctx); err != nil {
+				return err
+			}
+			if err := cl.CommitUncommittedOffsets(ctx); err != nil {
 				return err
 			}
 			cl.AllowRebalance()
