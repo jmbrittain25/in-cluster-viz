@@ -19,7 +19,13 @@ docker compose up -d --build
 Open http://localhost:8080. Live simulated data appears within a minute: 10,000
 ground, maritime and air objects, 200 satellites and about 5,000 measurements a
 second. Tracks follow about two minutes later, once objects have been seen often
-enough. Live data and its archive take about 2 GB of disk an hour. To make a recording to look at offline, with its hidden truth:
+enough.
+
+Live data and its archive take about 3 GB of disk an hour, and Kafka up to 3 GB
+more. ClickHouse drops live data after three days; the archive only grows, so
+stop the demo when you are done with it.
+
+To make a recording to look at offline, with its hidden truth:
 
 ```sh
 docker compose run --rm scenario -duration 6h -prefix scenarios/six-hours
