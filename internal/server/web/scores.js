@@ -56,7 +56,11 @@ function chart(title, note, series, fmt, opt = {}) {
   for (let v = lo; v <= hi + step / 2; v += step) {
     g.append(svg('line', { class: 'grid', x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v) }), svg('text', { x: m.l - 6, y: Y(v) + 4, 'text-anchor': 'end' }, fmt(v).replace('.0', '')));
   }
-  for (let i = 0; i <= 4; i++) { const v = x0 + (x1 - x0) * i / 4; g.append(svg('text', { x: X(v), y: H - 5, 'text-anchor': i === 0 ? 'start' : i === 4 ? 'end' : 'middle' }, clock(v))); }
+  const tick = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440].map(k => k * 60e3).find(k => (x1 - x0) / k <= 6) || 864e5;
+  for (let v = Math.ceil(x0 / tick) * tick; v <= x1; v += tick) {
+    const day = v % 864e5 === 0 && new Date(v).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+    g.append(svg('text', { x: Math.max(m.l + 8, Math.min(W - m.r - 14, X(v))), y: H - 5, 'text-anchor': 'middle' }, day || clock(v)));
+  }
   if (opt.ref != null) g.append(svg('line', { x1: m.l, x2: W - m.r, y1: Y(opt.ref), y2: Y(opt.ref), stroke: 'var(--soft)', 'stroke-dasharray': '4 4' }));
   for (const s of series) {
     g.append(svg('polyline', { points: s.pts.map(p => X(p.x).toFixed(1) + ',' + Y(p.y).toFixed(1)).join(' '), fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', style: `stroke:${s.color}` }));
@@ -68,7 +72,7 @@ function chart(title, note, series, fmt, opt = {}) {
     const b = g.getBoundingClientRect(), v = x0 + ((e.clientX - b.left) / b.width * W - m.l) / (W - m.l - m.r) * (x1 - x0);
     const near = series[0].pts.reduce((a, p) => Math.abs(p.x - v) < Math.abs(a.x - v) ? p : a);
     cross.setAttribute('x1', X(near.x)); cross.setAttribute('x2', X(near.x)); cross.setAttribute('visibility', 'visible');
-    read.textContent = clock(near.x) + ' UTC: ' + series.map(s => `${s.name} ${fmt(s.pts.find(p => p.x === near.x)?.y ?? 0)}`).join(', ');
+    read.textContent = new Date(near.x).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + ' ' + clock(near.x) + ' UTC: ' + series.map(s => `${s.name} ${fmt(s.pts.find(p => p.x === near.x)?.y ?? 0)}`).join(', ');
   });
   g.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); read.textContent = note; });
   return el('div', { className: 'chart' }, el('h4', { textContent: title }), read, g);

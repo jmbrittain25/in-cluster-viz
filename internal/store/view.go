@@ -200,7 +200,11 @@ func pieces(dataset string, v View, w Window, f Filter) string {
 		raw(w.From, m0)
 		if h0.Before(h1) {
 			totals("cells_minute", MinuteLevel, m0, h0)
-			totals("cells_hour", MinuteLevel, h0, h1)
+			if v.Level <= CoarseLevel {
+				totals("cells_hour_coarse", CoarseLevel, h0, h1)
+			} else {
+				totals("cells_hour", MinuteLevel, h0, h1)
+			}
 			totals("cells_minute", MinuteLevel, h1, m1)
 		} else {
 			totals("cells_minute", MinuteLevel, m0, m1)

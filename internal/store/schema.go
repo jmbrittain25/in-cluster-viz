@@ -20,6 +20,7 @@ import (
 // minutes on disk, which at full rate is tens of gigabytes.
 
 const (
+	CoarseLevel = 10 // cell size of the hourly totals for views of the whole world
 	MinuteLevel = 12 // cell size of the coarse totals: 1/4096 of the world
 	FineLevel   = 15 // cell size of the fine hourly totals
 )
@@ -213,6 +214,7 @@ func schema(retentionDays int) []string {
 	}
 	out = append(out, total("cells_minute", "toStartOfMinute", MinuteLevel)...)
 	out = append(out, total("cells_hour", "toStartOfHour", MinuteLevel)...)
+	out = append(out, total("cells_hour_coarse", "toStartOfHour", CoarseLevel)...)
 	out = append(out, total("cells_hour_fine", "toStartOfHour", FineLevel)...)
 	return out
 }

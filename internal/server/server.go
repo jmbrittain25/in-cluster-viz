@@ -415,6 +415,9 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 		return max(time.Second, d/90)
 	}
 	back := min(q.back, maxTrail)
+	if q.layers["meas"] {
+		back = min(back, time.Hour) // the rough picture while time is dragged
+	}
 	if q.layers["tracks"] || q.selKind == "track" {
 		g.Go(func() error {
 			all, err := s.d.tracksAt(ctx, q.set, q.at)

@@ -174,7 +174,7 @@ func (s *Store) Extent(ctx context.Context, d *Dataset) error {
 	return nil
 }
 
-var dataTables = []string{"measurements", "cells_minute", "cells_hour", "cells_hour_fine", "tracks", "truth"}
+var dataTables = []string{"measurements", "cells_minute", "cells_hour", "cells_hour_coarse", "cells_hour_fine", "tracks", "truth"}
 
 // Clear removes a dataset's data, so that it can be loaded afresh.
 func (s *Store) Clear(ctx context.Context, name string) error {
