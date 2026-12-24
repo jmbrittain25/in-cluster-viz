@@ -331,6 +331,15 @@ function listSets() {
     return row;
   }));
   if (!S.sets.length) box.append(el('p', { className: 'note', textContent: 'Nothing is loaded yet. Load a recording below, or start the live feed.' }));
+  listFound();
+}
+// The recordings in the bucket that are not loaded.
+let found = [];
+function listFound() {
+  const rest = found.filter(p => !S.sets.some(d => d.prefix === p));
+  $('found').replaceChildren(...rest.map(p => el('div', { className: 'set' },
+    el('strong', { textContent: p }),
+    el('button', { className: 'field', textContent: 'Load', ariaLabel: 'Load ' + p, onclick: e => { e.target.disabled = true; load(p, '').then(() => e.target.disabled = false); } }))));
 }
 async function remove(d, button) {
   // A second press confirms. The files in S3 are never touched.
@@ -359,7 +368,9 @@ async function pollSets() {
 }
 $('dataset').onclick = async () => {
   $('data-dialog').showModal(); listSets(); pollSets();
-  try { $('prefixes').replaceChildren(...(await (await api('api/recordings')).json()).map(p => el('option', { value: p }))); } catch (e) { console.error(e); }
+  try { found = await (await api('api/recordings')).json(); } catch (e) { console.error(e); return; }
+  $('prefixes').replaceChildren(...found.map(p => el('option', { value: p })));
+  listFound();
 };
 $('load-form').onsubmit = e => { e.preventDefault(); load($('prefix').value.trim(), $('load-name').value.trim()); };
 $('help-open').onclick = () => $('help-dialog').showModal();
