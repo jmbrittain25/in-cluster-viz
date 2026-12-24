@@ -241,6 +241,15 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 	}()
 	d.Message = "Reading the file list"
 	save()
+	if !fresh {
+		// A load that stopped in the middle of a file left part of it behind,
+		// and reading that file again would count those rows twice.
+		var broken uint64
+		if err = s.Conn.QueryRow(ctx, "SELECT count() FROM loaded_files FINAL WHERE dataset = ? AND NOT done", name).Scan(&broken); err != nil {
+			return err
+		}
+		fresh = broken > 0
+	}
 	if fresh {
 		if err = s.Clear(ctx, name); err != nil {
 			return err
@@ -338,11 +347,15 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 	}()
 	for _, j := range jobs {
 		g.Go(func() error {
+			const mark = "INSERT INTO loaded_files (dataset, key, size, done) VALUES (?, ?, ?, ?)"
+			if err := s.Conn.Exec(gctx, mark, name, j.o.Key, uint64(j.o.Size), false); err != nil {
+				return err
+			}
 			if err := j.run(gctx); err != nil {
 				return fmt.Errorf("%s: %w", path.Base(j.o.Key), err)
 			}
 			done.Add(j.o.Size)
-			return s.Conn.Exec(gctx, "INSERT INTO loaded_files (dataset, key, size) VALUES (?, ?, ?)", name, j.o.Key, uint64(j.o.Size))
+			return s.Conn.Exec(gctx, mark, name, j.o.Key, uint64(j.o.Size), true)
 		})
 	}
 	err = g.Wait()

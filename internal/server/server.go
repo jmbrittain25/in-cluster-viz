@@ -89,7 +89,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/datasets", s.handle(s.loadDataset))
 	mux.HandleFunc("DELETE /api/datasets/{ds}", s.handle(s.deleteDataset))
 	mux.HandleFunc("GET /api/recordings", s.handle(s.recordings))
-	return mux
+	// Other web sites must not be able to load or delete datasets.
+	return http.NewCrossOriginProtection().Handler(mux)
 }
 
 func (s *Server) handle(f func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {

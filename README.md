@@ -1,0 +1,158 @@
+# In-cluster visualization
+
+A map of measurements, tracks, satellites and tasking that is drawn in the
+cluster and sent to the browser as pictures, so that a view of millions of
+points costs a weak client no more than looking at a web map. It shows live data
+from Kafka and recordings from S3 in the same way.
+
+This is a working prototype. Everything around the viz tool is simulated: hidden
+ground truth, satellites that measure it, a tasking service and a tracker.
+
+## Start it
+
+You need Docker with Compose, and about 8 GB of memory for it.
+
+```sh
+docker compose up -d --build
+```
+
+Open http://localhost:8080. Live simulated data appears within a minute: 10,000
+ground, maritime and air objects, 200 satellites and about 5,000 measurements a
+second. To make a recording to look at offline, with its hidden truth:
+
+```sh
+docker compose run --rm scenario -duration 6h -prefix scenarios/six-hours
+```
+
+Then choose the dataset menu at the top left, "Load a recording", and pick it.
+`docker compose down` stops everything and keeps the data; add `-v` to remove
+the data too.
+
+## Look around
+
+- **Time**: drag the bar at the bottom, press play, or use the arrow keys. *Look
+  back* sets how much past to show. *Look ahead* shows projected tracks and
+  expected tasking.
+- **Past and future**: the past fades with age. The future is dashed or hollow.
+  Looking ahead from a past moment shows what was predicted then. *Show what
+  really happened* draws what followed, for comparison.
+- **Click** anything for its details. Click a track or a satellite to see its
+  whole path.
+- **Uncertainty ellipses** show the horizontal part of each covariance. Those of
+  measurements appear when 10,000 or fewer are in view.
+- **Truth** and **Tracker scores** appear for recordings that hold truth: position
+  error, missed and false tracks, identity switches, projection error by lead
+  time, and how often the truth lies inside the stated 95% region.
+- The address bar holds the whole view, so a link shows someone else the same.
+
+## How it works
+
+```
+ satellites, sensors ──► Kafka ──► viz ingest ──► ClickHouse ──► viz serve ──► browser
+ your tracker ─────────►   │                         ▲            (draws)
+ tasking service ──────────┼──► viz ingest           │
+                           └──► viz archive ──► S3 ──┘ viz load
+```
+
+| Program | Work |
+|---|---|
+| `viz serve` | The page, map tiles, overlays, lookups. Keeps no state; run as many as needed. |
+| `viz ingest` | Kafka and the tasking service into ClickHouse. Commits only what is stored. |
+| `viz archive` | The same live data into S3, a folder a day, in the layout recordings use. |
+| `viz load` | A recording from S3 into ClickHouse. The page does this too. |
+| `viz score` | Compares tracks with truth. Runs by itself after a load. |
+| `sim …` | The stand-ins: `world`, `tasker`, `tracker`, `scenario`, and `load` for load tests. |
+
+Measurements are stored in ten-minute, then map-square order, with running
+totals by minute and hour. A picture of a million points reads totals for the
+middle of the time span and single measurements only at its ends, so the result is
+exact, not a sample.
+
+## Connect your own systems
+
+Set these in `compose.yaml`, or in `deploy/k8s/viz/config.env` and its secret:
+
+| Setting | Meaning |
+|---|---|
+| `KAFKA_BROKERS` | Comma-separated brokers. Topics: `measurements`, `tracks`, `orbits`. |
+| `TASKING_URL` | Service that answers `GET /tasks?updated_since=<RFC 3339>`. |
+| `CLICKHOUSE_ADDR`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB` | The store. |
+| `S3_ENDPOINT`, `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Recordings and the archive. ClickHouse reads from this address too. |
+| `S3_TLS`, `S3_REGION` | `true` for https; the region if it matters (default `us-east-1`). |
+| `VIZ_HALF_FOV_DEG` | Half-angle of the sensors, for satellites that no sensor list names. |
+| `VIZ_TRACK_STALE_SECONDS` | How long a track stays on the map after its last report. |
+| `VIZ_RETENTION_DAYS` | Days of live data to keep. |
+
+Messages are JSON. Times are Unix milliseconds, positions WGS84 degrees and
+metres, and velocities and covariances use Earth-fixed (ECEF) axes in metres and
+seconds.
+
+```jsonc
+// measurements: covariance is xx, xy, xz, yy, yz, zz
+{"t":1767322800123,"lon":12.34,"lat":45.67,"alt":120,"cov":[900,0,0,900,0,900],"type":"maritime","value":14.2,"sensor":"SIM-001"}
+// tracks: the 6x6 covariance as its upper triangle by rows, in the order x y z vx vy vz
+{"track":"A17","issued":1767322800000,"t":1767322800000,"type":"air","lon":1.2,"lat":3.4,"alt":9000,"vel":[1,2,3],"cov":[ /* 21 numbers */ ],
+ "projected":[{"t":1767323100000,"lon":1.3,"lat":3.5,"alt":9000,"vel":[1,2,3],"cov":[ /* 21 */ ]}]}
+```
+
+`type` is `ground`, `maritime` or `air`. The orbits topic takes OMM as JSON, or
+TLE text. A task is one version of a plan; send it again with a later `updated`
+when it changes, or with `"status":"cancelled"`:
+
+```json
+{"id":"T-12","name":"Hamburg area","polygon":[[9,53],[11,53],[11,54]],"start":"2026-01-02T03:00:00Z","end":"2026-01-02T04:00:00Z","satellite":"SIM-001","priority":2,"status":"planned","version":1,"updated":"2026-01-01T03:00:00Z"}
+```
+
+### Recordings in your own format
+
+A recording is an S3 prefix with folders `measurements`, `tracks`, `truth`,
+`orbits`, `sensors` and `tasks`, any of which may be missing. If yours looks
+different, put a `mapping.yaml` at the prefix. It says only what differs:
+
+```yaml
+measurements:
+  folder: detections
+  format: CSVWithNames   # or Parquet, JSONEachRow
+  time: s                # or datetime, ms, us, ns
+  angle: rad             # or deg
+  length: km             # or m
+  frame: enu             # axes of the covariance; or ecef
+  columns: {t: when, lon: x, lat: y, alt: h, cov_xx: see, cov_xy: sen, cov_yy: snn, cov_zz: suu, type: class, sensor: src}
+```
+
+A list of columns replaces the default list. The defaults are in
+`internal/store/load.go`.
+
+## Kubernetes
+
+`deploy/k8s/demo` runs everything in one namespace with small, single copies of
+the stores. `deploy/k8s/viz` is the tool alone, for a cluster that has Kafka,
+ClickHouse and S3.
+
+```sh
+docker build -t in-cluster-viz:dev .      # and push or load it to the cluster
+kubectl apply -k deploy/k8s/demo
+kubectl -n viz port-forward svc/viz 8080:80
+```
+
+## Develop
+
+Go is the only tool needed; the page has no build step.
+
+```sh
+docker compose up -d clickhouse kafka s3
+. ./.env.dev
+go run ./cmd/viz serve
+go test ./...
+VIZ_INTEGRATION=1 go test ./internal/store   # needs ClickHouse and S3
+```
+
+ClickHouse reads recordings itself, so programs outside Docker must know S3 by
+the same name: add `127.0.0.1 s3` to `/etc/hosts` and set `S3_ENDPOINT=s3:7070`.
+
+## Not here yet
+
+- 3D, sign-in and access rules. Anyone who can reach the port can see everything
+  and load or delete recordings.
+- Objects in space. Satellites are drawn, but nothing else in orbit.
+- Orbits with a period over 225 minutes, which need the deep-space model.

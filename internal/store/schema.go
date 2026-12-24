@@ -199,7 +199,7 @@ func schema(retentionDays int) []string {
 			created DateTime64(3, 'UTC'), updated DateTime64(3, 'UTC') DEFAULT now64(3), deleted Bool DEFAULT false
 		) ENGINE = ReplacingMergeTree(updated) ORDER BY name`,
 		`CREATE TABLE IF NOT EXISTS loaded_files (
-			dataset String, key String, size UInt64, at DateTime DEFAULT now()
+			dataset String, key String, size UInt64, done Bool DEFAULT true, at DateTime64(3) DEFAULT now64(3)
 		) ENGINE = ReplacingMergeTree(at) ORDER BY (dataset, key)`,
 		// How well the tracker did, at each scored moment.
 		`CREATE TABLE IF NOT EXISTS scores (
