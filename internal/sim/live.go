@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -24,6 +25,9 @@ import (
 )
 
 const partitions = 12
+
+// loadSensor marks load-test measurements, which the tracker leaves alone.
+const loadSensor = "LOAD-"
 
 func producer(ctx context.Context, brokers []string, opts ...kgo.Opt) (*kgo.Client, error) {
 	cl, err := kgo.NewClient(append([]kgo.Opt{
@@ -261,7 +265,7 @@ func LiveTracker(ctx context.Context, cfg Config, brokers []string) error {
 		})
 		fs.EachRecord(func(r *kgo.Record) {
 			var m wire.Measurement
-			if json.Unmarshal(r.Value, &m) != nil || m.T <= done {
+			if json.Unmarshal(r.Value, &m) != nil || m.T <= done || strings.HasPrefix(m.Sensor, loadSensor) {
 				return
 			}
 			newest = max(newest, m.T)
@@ -329,7 +333,7 @@ func LoadTest(ctx context.Context, brokers []string, rate int, d time.Duration, 
 				m.vn = -m.vn
 			}
 			batch = append(batch, wire.Measurement{T: now, Lon: m.lon, Lat: m.lat, Alt: 100, Cov: m.cov, Kind: m.kind,
-				Value: 10, Sensor: "LOAD-" + strconv.Itoa(next%50)})
+				Value: 10, Sensor: loadSensor + strconv.Itoa(next%50)})
 			next = (next + 1) % objects
 		}
 		send(ctx, cl, batch)

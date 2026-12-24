@@ -259,7 +259,7 @@ func (s *Store) Pixels(ctx context.Context, dataset string, v View, w Window, f 
 	var p proto.ColUInt32
 	var c proto.ColUInt8
 	err := s.fast.Do(ctx, ch.Query{
-		Body:     "SELECT p, toUInt8(" + code + ") AS v FROM (" + src + ") GROUP BY p",
+		Body:     "SELECT p, toUInt8(" + code + ") AS v FROM (" + src + ") GROUP BY p ORDER BY p",
 		Settings: []ch.Setting{ch.SettingInt("max_execution_time", 30)},
 		Result:   proto.Results{{Name: "p", Data: &p}, {Name: "v", Data: &c}},
 		OnResult: func(context.Context, proto.Block) error {

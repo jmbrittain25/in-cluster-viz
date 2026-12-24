@@ -52,6 +52,7 @@ type Server struct {
 	st      *store.Store
 	obj     *objstore.Store
 	tiles   *cache
+	batch   *batcher
 	draw    chan struct{} // limits concurrent drawing to the cores there are
 	loading atomic.Bool
 	base    context.Context
@@ -60,8 +61,9 @@ type Server struct {
 
 func New(ctx context.Context, st *store.Store, obj *objstore.Store, stale time.Duration) *Server {
 	return &Server{
-		d:  &data{st: st, stale: stale, plans: map[string]*plan{}, cache: newCache(512 << 20)},
-		st: st, obj: obj, tiles: newCache(256 << 20), draw: make(chan struct{}, runtime.GOMAXPROCS(0)), base: ctx,
+		d:     &data{st: st, stale: stale, plans: map[string]*plan{}, cache: newCache(512 << 20)},
+		batch: &batcher{st: st, base: ctx, open: map[string]*batch{}},
+		st:    st, obj: obj, tiles: newCache(256 << 20), draw: make(chan struct{}, runtime.GOMAXPROCS(0)), base: ctx,
 	}
 }
 
@@ -192,7 +194,16 @@ type request struct {
 	selID       string
 }
 
-func (q *request) window() store.Window { return store.Window{From: q.at.Add(-q.back), To: q.at} }
+// window is the look-back span. It starts on a whole minute unless it is short:
+// data that old has all but faded, and totals by the minute answer much faster
+// than single measurements.
+func (q *request) window() store.Window {
+	from := q.at.Add(-q.back)
+	if q.back >= 5*time.Minute {
+		from = from.Truncate(time.Minute)
+	}
+	return store.Window{From: from, To: q.at}
+}
 
 func (s *Server) parse(r *http.Request) (*request, error) {
 	set, err := s.d.dataset(r.Context(), r.PathValue("ds"))
@@ -261,31 +272,34 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 		// serves everyone who is watching.
 		control, ttl = "no-store", 5*time.Second
 	}
-	if b, ok := s.tiles.get(key); ok {
-		return sendPNG(w, b.([]byte), control)
-	}
 	size := render.PointSize(z)
 	pad := size
-	v := store.View{Level: uint(z + 9), X0: int64(x*tileSize - pad), Y0: int64(y*tileSize - pad), W: tileSize + 2*pad, H: tileSize + 2*pad}
-	ox, repeat := -pad, 0
-	if z == 0 {
-		v.X0, v.W, ox, repeat = 0, tileSize, 0, 0
-	}
-	p, err := s.st.Pixels(r.Context(), q.set.Name, v, q.window(), q.filter, q.mode)
+	b, err := fetch(r.Context(), s.tiles, key, func() ([]byte, int, time.Duration, error) {
+		var p *store.Pixels
+		var err error
+		ox, repeat := -pad, 0
+		if z == 0 {
+			ox, repeat = 0, tileSize
+			p, err = s.st.Pixels(r.Context(), q.set.Name, store.View{Level: 9, Y0: int64(-pad), W: tileSize, H: tileSize + 2*pad}, q.window(), q.filter, q.mode)
+		} else {
+			p, err = s.batch.pixels(r.Context(), q.set, z, x, y, pad, q.window(), q.filter, q.mode)
+		}
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		b := blank
+		if len(p.P) > 0 {
+			err = s.drawing(r.Context(), func() {
+				c := raster.New(tileSize, tileSize)
+				render.Pixels(c, p, q.mode, size, ox, -pad, repeat, 1)
+				b = c.PNG(false)
+			})
+		}
+		return b, len(b), ttl, err
+	})
 	if err != nil {
 		return err
 	}
-	b := blank
-	if len(p.P) > 0 {
-		if err := s.drawing(r.Context(), func() {
-			c := raster.New(tileSize, tileSize)
-			render.Pixels(c, p, q.mode, size, ox, -pad, repeat, 1)
-			b = c.PNG(false)
-		}); err != nil {
-			return err
-		}
-	}
-	s.tiles.put(key, b, len(b), ttl)
 	return sendPNG(w, b, control)
 }
 
@@ -336,13 +350,7 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 	if q.layers["meas"] {
 		half := store.View{Level: v.Level - 1, X0: v.X0 >> 1, Y0: v.Y0 >> 1, W: v.W/2 + 1, H: v.H/2 + 1}
 		g.Go(func() (err error) {
-			// The far end of the window has faded out, so starting it on a whole
-			// minute is not visible, and saves reading single measurements there.
-			win := q.window()
-			if win.To.Sub(win.From) > 5*time.Minute {
-				win.From = win.From.Truncate(time.Minute)
-			}
-			pix, err = s.st.Pixels(ctx, q.set.Name, half, win, q.filter, q.mode)
+			pix, err = s.st.Pixels(ctx, q.set.Name, half, q.window(), q.filter, q.mode)
 			return
 		})
 	}

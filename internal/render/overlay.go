@@ -400,9 +400,22 @@ func (f *frame) trail(t *store.Trail, s *Scene, col raster.RGB, width float64, s
 		for j < len(pts)-1 && band(j+1) == b {
 			j++
 		}
-		f.line(pts[i:j+1], raster.Stroke{Width: width, Color: col, Alpha: al * Fade[b]})
+		f.line(thin(pts[i:j+1]), raster.Stroke{Width: width, Color: col, Alpha: al * Fade[b]})
 		i = j
 	}
+}
+
+// thin drops points too close together to change a line on screen.
+func thin(pts []raster.Point) []raster.Point {
+	out := make([]raster.Point, 1, len(pts))
+	out[0] = pts[0]
+	for i, p := range pts[1:] {
+		q := out[len(out)-1]
+		if dx, dy := p.X-q.X, p.Y-q.Y; dx*dx+dy*dy > 2.5 || i == len(pts)-2 {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (f *frame) tracks(s *Scene) {

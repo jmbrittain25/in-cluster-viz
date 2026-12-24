@@ -28,7 +28,7 @@ type plan struct {
 
 // cachedTrail is the longest trail traced from reports held in memory. Longer
 // ones are thinned by the database.
-const cachedTrail = 2 * time.Hour
+const cachedTrail = 15 * time.Minute
 
 type data struct {
 	st    *store.Store
@@ -159,31 +159,29 @@ func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time) (
 		known = now.Truncate(2 * time.Second)
 	}
 	key := fmt.Sprintf("tracks|%s|%d|%d|%d", set.Name, set.Tracks, at.UnixMilli(), known.UnixMilli())
-	if v, ok := d.cache.get(key); ok {
-		return v.([]store.Track), nil
-	}
-	ts, err := d.newest(ctx, set, known)
-	if err != nil {
-		return nil, err
-	}
-	keep := ts[:0]
-	for _, t := range ts {
-		last := t.T
-		if n := len(t.Projected); n > 0 {
-			last = t.Projected[n-1].T
+	return fetch(ctx, d.cache, key, func() ([]store.Track, int, time.Duration, error) {
+		ts, err := d.newest(ctx, set, known)
+		if err != nil {
+			return nil, 0, 0, err
 		}
-		if at.Sub(last) > d.stale {
-			continue // further ahead than the tracker looked
+		keep := ts[:0]
+		for _, t := range ts {
+			last := t.T
+			if n := len(t.Projected); n > 0 {
+				last = t.Projected[n-1].T
+			}
+			if at.Sub(last) > d.stale {
+				continue // further ahead than the tracker looked
+			}
+			moveTo(&t, at)
+			keep = append(keep, t)
 		}
-		moveTo(&t, at)
-		keep = append(keep, t)
-	}
-	ttl := time.Minute
-	if set.Status != "ready" {
-		ttl = 2 * time.Second
-	}
-	d.cache.put(key, keep, 200*len(keep), ttl)
-	return keep, nil
+		ttl := time.Minute
+		if set.Status != "ready" {
+			ttl = 2 * time.Second
+		}
+		return keep, 200 * len(keep), ttl, nil
+	})
 }
 
 // newest picks each track's latest report known at a moment. Reports come from
@@ -288,7 +286,7 @@ func (d *data) longTrails(ctx context.Context, set *store.Dataset, w store.Windo
 			if !ok {
 				k = len(out)
 				index[t.ID] = k
-				n := len(hours) * 16
+				n := len(hours) * 31
 				out = append(out, store.Trail{ID: t.ID, Kind: t.Kind, T: make([]int64, 0, n), Lon: make([]float64, 0, n), Lat: make([]float64, 0, n)})
 			}
 			o := &out[k]
@@ -303,23 +301,21 @@ func (d *data) trailHour(ctx context.Context, set *store.Dataset, hour time.Time
 	if set.Status != "live" {
 		key += fmt.Sprint("|", set.Tracks)
 	}
-	if v, ok := d.cache.get(key); ok {
-		return v.([]store.Trail), nil
-	}
-	ts, err := d.st.Trails(ctx, "tracks", "", set.Name, store.Window{From: hour, To: hour.Add(time.Hour - time.Millisecond)}, nil, 4*time.Minute)
-	if err != nil {
-		return nil, err
-	}
-	ttl := time.Duration(0)
-	if set.Status == "loading" || (set.Status == "live" && time.Since(hour) < 62*time.Minute) {
-		ttl = 20 * time.Second // the last few minutes come from where the track is now
-	}
-	size := 0
-	for i := range ts {
-		size += 120 + 24*len(ts[i].T)
-	}
-	d.cache.put(key, ts, size, ttl)
-	return ts, nil
+	return fetch(ctx, d.cache, key, func() ([]store.Trail, int, time.Duration, error) {
+		ts, err := d.st.Trails(ctx, "tracks", "", set.Name, store.Window{From: hour, To: hour.Add(time.Hour - time.Millisecond)}, nil, 2*time.Minute)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		ttl := time.Duration(0)
+		if set.Status == "loading" || (set.Status == "live" && time.Since(hour) < 62*time.Minute) {
+			ttl = 20 * time.Second // the last few minutes come from where the track is now
+		}
+		size := 0
+		for i := range ts {
+			size += 120 + 24*len(ts[i].T)
+		}
+		return ts, size, ttl, nil
+	})
 }
 
 func (d *data) reports(ctx context.Context, set *store.Dataset, block time.Time) ([]store.Track, error) {
@@ -327,23 +323,21 @@ func (d *data) reports(ctx context.Context, set *store.Dataset, block time.Time)
 	if set.Status != "live" {
 		key += fmt.Sprint("|", set.Tracks)
 	}
-	if v, ok := d.cache.get(key); ok {
-		return v.([]store.Track), nil
-	}
-	rs, err := d.st.Reports(ctx, set.Name, block)
-	if err != nil {
-		return nil, err
-	}
-	ttl := time.Duration(0)
-	if set.Status == "loading" || (set.Status == "live" && time.Since(block) < store.Block+2*time.Minute) {
-		ttl = 3 * time.Second // more may be on the way
-	}
-	size := 0
-	for i := range rs {
-		size += 260 + 64*len(rs[i].Projected)
-	}
-	d.cache.put(key, rs, size, ttl)
-	return rs, nil
+	return fetch(ctx, d.cache, key, func() ([]store.Track, int, time.Duration, error) {
+		rs, err := d.st.Reports(ctx, set.Name, block)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		ttl := time.Duration(0)
+		if set.Status == "loading" || (set.Status == "live" && time.Since(block) < store.Block+2*time.Minute) {
+			ttl = 3 * time.Second // more may be on the way
+		}
+		size := 0
+		for i := range rs {
+			size += 260 + 64*len(rs[i].Projected)
+		}
+		return rs, size, ttl, nil
+	})
 }
 
 func moveTo(t *store.Track, at time.Time) {
@@ -381,19 +375,17 @@ func (d *data) truthAt(ctx context.Context, set *store.Dataset, at time.Time, ki
 		return nil, nil
 	}
 	key := fmt.Sprintf("truth|%s|%d|%d|%v", set.Name, set.Truth, at.UnixMilli(), kinds)
-	if v, ok := d.cache.get(key); ok {
-		return v.([]render.Object), nil
-	}
-	ts, err := d.st.TruthAt(ctx, set.Name, at, kinds)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]render.Object, len(ts))
-	for i, t := range ts {
-		dt := float64(at.UnixMilli()-t.T) / 1000
-		lon, lat := geo.Step(t.Lon, t.Lat, float64(t.VE)*dt, float64(t.VN)*dt)
-		out[i] = render.Object{ID: t.Object, Kind: t.Kind, Lon: lon, Lat: lat, Alt: t.Alt, VE: t.VE, VN: t.VN}
-	}
-	d.cache.put(key, out, 100*len(out), 10*time.Minute)
-	return out, nil
+	return fetch(ctx, d.cache, key, func() ([]render.Object, int, time.Duration, error) {
+		ts, err := d.st.TruthAt(ctx, set.Name, at, kinds)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		out := make([]render.Object, len(ts))
+		for i, t := range ts {
+			dt := float64(at.UnixMilli()-t.T) / 1000
+			lon, lat := geo.Step(t.Lon, t.Lat, float64(t.VE)*dt, float64(t.VN)*dt)
+			out[i] = render.Object{ID: t.Object, Kind: t.Kind, Lon: lon, Lat: lat, Alt: t.Alt, VE: t.VE, VN: t.VN}
+		}
+		return out, 100 * len(out), 10 * time.Minute, nil
+	})
 }

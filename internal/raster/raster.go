@@ -150,9 +150,9 @@ func (c *Canvas) segment(a, b Point, hw float64) {
 	l2 := dx*dx + dy*dy
 	steep := math.Abs(dy) > math.Abs(dx)
 	// Walk the long axis and touch only the pixels near the line.
-	lo, hi, lim := math.Min(a.X, b.X), math.Max(a.X, b.X), c.W
+	lo, hi, lim := min(a.X, b.X), max(a.X, b.X), c.W
 	if steep {
-		lo, hi, lim = math.Min(a.Y, b.Y), math.Max(a.Y, b.Y), c.H
+		lo, hi, lim = min(a.Y, b.Y), max(a.Y, b.Y), c.H
 	}
 	slope := 0.0
 	if steep && dy != 0 {
@@ -165,9 +165,9 @@ func (c *Canvas) segment(a, b Point, hw float64) {
 		cu := float64(u) + 0.5
 		var mid float64
 		if steep {
-			mid = a.X + (math.Max(lo, math.Min(hi, cu))-a.Y)*slope
+			mid = a.X + (max(lo, min(hi, cu))-a.Y)*slope
 		} else {
-			mid = a.Y + (math.Max(lo, math.Min(hi, cu))-a.X)*slope
+			mid = a.Y + (max(lo, min(hi, cu))-a.X)*slope
 		}
 		vmax := c.H - 1
 		if steep {
@@ -180,14 +180,14 @@ func (c *Canvas) segment(a, b Point, hw float64) {
 			}
 			t := 0.0
 			if l2 > 0 {
-				t = math.Max(0, math.Min(1, ((px-a.X)*dx+(py-a.Y)*dy)/l2))
+				t = max(0, min(1, ((px-a.X)*dx+(py-a.Y)*dy)/l2))
 			}
 			ex, ey := px-a.X-t*dx, py-a.Y-t*dy
 			q := hw + 0.5 - math.Sqrt(ex*ex+ey*ey)
 			if q <= 0 {
 				continue
 			}
-			k := uint8(math.Min(1, q)*math.Min(1, 2*hw)*255 + 0.5)
+			k := uint8(min(1, q)*min(1, 2*hw)*255 + 0.5)
 			if k > c.cov[i] {
 				if c.cov[i] == 0 {
 					c.touched = append(c.touched, int32(i))

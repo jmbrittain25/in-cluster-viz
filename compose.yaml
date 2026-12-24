@@ -19,7 +19,9 @@ x-app: &app
   build: .
   environment: *env
   restart: unless-stopped
-  depends_on: &ready
+  read_only: true
+  cap_drop: [ALL]
+  depends_on:
     clickhouse: {condition: service_healthy}
     kafka: {condition: service_healthy}
     s3: {condition: service_started}

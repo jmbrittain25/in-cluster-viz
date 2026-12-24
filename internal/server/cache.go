@@ -2,8 +2,12 @@ package server
 
 import (
 	"container/list"
+	"context"
+	"errors"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // cache is a byte-limited LRU with an optional expiry per entry.
@@ -13,6 +17,7 @@ type cache struct {
 	size  int
 	order *list.List
 	items map[string]*list.Element
+	busy  singleflight.Group
 }
 
 type entry struct {
@@ -63,4 +68,32 @@ func (c *cache) remove(e *list.Element) {
 	v := c.order.Remove(e).(*entry)
 	delete(c.items, v.key)
 	c.size -= v.size
+}
+
+// fetch returns a cached value, or makes it. Callers who want the same missing
+// value at the same time wait for one of them to make it. If that one gives up,
+// another takes over.
+func fetch[T any](ctx context.Context, c *cache, key string, make func() (val T, size int, ttl time.Duration, err error)) (T, error) {
+	for {
+		if v, ok := c.get(key); ok {
+			return v.(T), nil
+		}
+		v, err, _ := c.busy.Do(key, func() (any, error) {
+			if v, ok := c.get(key); ok {
+				return v, nil
+			}
+			v, size, ttl, err := make()
+			if err == nil {
+				c.put(key, v, size, ttl)
+			}
+			return v, err
+		})
+		if err == nil {
+			return v.(T), nil
+		}
+		if ctx.Err() != nil || !errors.Is(err, context.Canceled) {
+			var none T
+			return none, err
+		}
+	}
 }
