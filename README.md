@@ -110,6 +110,27 @@ share nothing but the database.
 
 Repeat the 100,000 a second with `docker compose run --rm load-test`.
 
+### Sizing
+
+Processor use on that machine, in cores. It is a guide, not a promise: cores differ.
+
+| Work | Cores | Where |
+|---|---|---|
+| 5,000 measurements a second, nobody watching | 0.35 | two thirds of it ClickHouse |
+| 100,000 a second | 2.3 | ClickHouse 0.8, ingest 0.5, archive 0.5, the rest the stand-in tracker and Kafka |
+| Each person who changes the view every 10 seconds | 0.015 | two thirds of it `viz serve` |
+| A page that follows live data | about 0.3 | half and half |
+| Each person who plays or drags through time | up to 2 | half and half |
+
+So 100 people looking around need about 1.5 cores, but 24 who all press play at once
+would use some 48. With fewer cores nothing breaks: playing keeps its speed and
+shows fewer pictures. No GPU is used.
+
+Memory: 2 GB for each `viz serve`, which fits its caches to its limit. ClickHouse,
+with the files it keeps in memory, was seen to use up to 7.4 GB. Disk: about 60 bytes a
+measurement in ClickHouse with its totals and tracks, so close to 80 GB for 3 days at
+5,000 a second. The archive in S3 comes on top.
+
 ## Connect your own systems
 
 Set these in `compose.yaml`, or in `deploy/k8s/viz/config.env` and its secret:
