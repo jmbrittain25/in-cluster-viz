@@ -93,7 +93,7 @@ little was in memory.
 | Details after a click | under 50 ms |
 | 24 people exploring without pause | a new view in 1 s, 95% within 2.2 s |
 | Live data on the map | 2 to 4 s after it was measured |
-| 100,000 measurements a second for 50 s | all stored, at most 2 s behind |
+| 100,000 measurements a second for 50 s, with 6 people exploring | all stored, at most 2 s behind; a new view in 0.6 s, 95% within 1.7 s |
 
 Repeat the last one with `docker compose run --rm load-test`.
 
