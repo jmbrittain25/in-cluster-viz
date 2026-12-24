@@ -89,11 +89,9 @@ async function picture(pane, a, q, signal) {
   const r = await api(`api/overlay/${S.ds}?${new URLSearchParams({ ...Object.fromEntries(q), ...a })}`, { signal });
   const url = URL.createObjectURL(await r.blob());
   const img = new Image(); img.src = url;
-  try { await img.decode(); } catch { URL.revokeObjectURL(url); throw new DOMException('', 'AbortError'); }
-  const bounds = L.latLngBounds(map.unproject([a.x, a.y + a.h], a.z), map.unproject([a.x + a.w, a.y], a.z));
-  const layer = L.imageOverlay(url, bounds, { pane });
-  layer.on('remove', () => URL.revokeObjectURL(url));
-  return layer;
+  // Once decoded, the picture no longer needs its address.
+  try { await img.decode(); } catch { throw new DOMException('', 'AbortError'); } finally { URL.revokeObjectURL(url); }
+  return L.imageOverlay(img, L.latLngBounds(map.unproject([a.x, a.y + a.h], a.z), map.unproject([a.x + a.w, a.y], a.z)), { pane });
 }
 
 let tiles, pendingTiles, over, frame, overAbort;
