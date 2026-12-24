@@ -170,7 +170,7 @@ func (s *Server) baseTile(w http.ResponseWriter, r *http.Request) error {
 		c := raster.New(tileSize, tileSize)
 		size := 1 / float64(int(1)<<z)
 		basemap.Draw(c, float64(x)*size, float64(y)*size, size)
-		b = c.PNG()
+		b = c.PNG(false)
 	})
 	if err != nil {
 		return err
@@ -280,7 +280,7 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 		if err := s.drawing(r.Context(), func() {
 			c := raster.New(tileSize, tileSize)
 			render.Pixels(c, p, q.mode, size, ox, -pad, repeat, 1)
-			b = c.PNG()
+			b = c.PNG(false)
 		}); err != nil {
 			return err
 		}
@@ -289,7 +289,7 @@ func (s *Server) measTile(w http.ResponseWriter, r *http.Request) error {
 	return sendPNG(w, b, control)
 }
 
-var blank = raster.New(tileSize, tileSize).PNG()
+var blank = raster.New(tileSize, tileSize).PNG(false)
 
 // view reads the picture area: z is the map zoom, x and y the top-left corner
 // in 256-pixel-tile world pixels, w and h the size.
@@ -360,7 +360,7 @@ func (s *Server) overlay(w http.ResponseWriter, r *http.Request) error {
 			render.Pixels(c, pix, q.mode, max(2, render.PointSize(int(v.Level)-9)), 0, 0, repeat, 2)
 		}
 		render.Overlay(c, v, scene)
-		b = c.PNG()
+		b = c.PNG(true)
 	}); err != nil {
 		return err
 	}
@@ -593,6 +593,9 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	for _, t := range p.tasksAt(q.at, 0, q.ahead, q.layers["actual"]) {
+		if !taskInView(v, t.Polygon) {
+			continue
+		}
 		if t.Phase == render.Active {
 			out.Tasks++
 		} else {
@@ -612,6 +615,19 @@ func kindWanted(ks []wire.Kind, k wire.Kind) bool {
 		}
 	}
 	return len(ks) == 0
+}
+
+// taskInView reports whether a task shows: a corner lies in the view, or the
+// middle of the view lies in the task.
+func taskInView(v store.View, poly [][2]float64) bool {
+	for _, p := range poly {
+		if inView(v, p[0], p[1]) {
+			return true
+		}
+	}
+	world := float64(v.World())
+	lon := geo.WrapLon(geo.MercLon((float64(v.X0) + float64(v.W)/2) / world))
+	return inside(poly, lon, geo.MercLat((float64(v.Y0)+float64(v.H)/2)/world))
 }
 
 func inView(v store.View, lon, lat float64) bool {

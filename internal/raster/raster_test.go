@@ -38,16 +38,10 @@ func TestDashLeavesGaps(t *testing.T) {
 }
 
 func TestPNGRoundTrip(t *testing.T) {
-	for _, opaque := range []bool{true, false} {
-		c := New(64, 40)
-		if opaque {
-			c.Fill(Hex(0x212a33))
-		}
-		c.Disc(20, 20, 8, Hex(0xe76624), 1)
-		c.Line([]Point{{0, 0}, {63, 39}}, Stroke{Width: 2, Color: Hex(0x338ced), Alpha: 0.5})
-		want := image.NewNRGBA(image.Rect(0, 0, c.W, c.H))
-		src := &image.RGBA{Pix: bytes.Clone(c.Pix), Stride: c.W * 4, Rect: want.Rect}
-		img, err := png.Decode(bytes.NewReader(c.PNG()))
+	check := func(name string, c *Canvas, small bool, near int) {
+		rect := image.Rect(0, 0, c.W, c.H)
+		src := &image.RGBA{Pix: bytes.Clone(c.Pix), Stride: c.W * 4, Rect: rect}
+		img, err := png.Decode(bytes.NewReader(c.PNG(small)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -56,13 +50,33 @@ func TestPNGRoundTrip(t *testing.T) {
 				r, g, b, a := img.At(x, y).RGBA()
 				p := src.RGBAAt(x, y)
 				for i, d := range [4]int{int(r>>8) - int(p.R), int(g>>8) - int(p.G), int(b>>8) - int(p.B), int(a>>8) - int(p.A)} {
-					if d < -1 || d > 1 {
-						t.Fatalf("opaque %v, pixel %d,%d channel %d is off by %d", opaque, x, y, i, d)
+					if d < -near || d > near {
+						t.Fatalf("%s: pixel %d,%d channel %d is off by %d", name, x, y, i, d)
 					}
 				}
 			}
 		}
 	}
+	draw := func(c *Canvas) *Canvas {
+		c.Disc(20, 20, 8, Hex(0xe76624), 1)
+		c.Line([]Point{{0, 0}, {63, 39}}, Stroke{Width: 2, Color: Hex(0x338ced), Alpha: 0.5})
+		return c
+	}
+	filled := New(64, 40)
+	filled.Fill(Hex(0x212a33))
+	check("few colours", draw(New(64, 40)), false, 1)
+	check("few colours, opaque", draw(filled), false, 1)
+	many := New(256, 20)
+	for i := 0; i < 256*20; i++ {
+		many.blend(i, RGB{uint8(i), uint8(i / 256 * 10), 90}, 255)
+	}
+	check("many colours", many, false, 0)
+	many = New(256, 20)
+	for i := 0; i < 256*20; i++ {
+		many.blend(i, RGB{uint8(i), uint8(i / 256 * 10), 90}, uint32(55+i/26))
+	}
+	check("many colours, clear", many, false, 1)
+	check("many colours, small", draw(many), true, 40)
 }
 
 func BenchmarkEllipses10k(b *testing.B) {
@@ -83,6 +97,6 @@ func BenchmarkPNG1080(b *testing.B) {
 		c.Disc(r.Float64()*1920, r.Float64()*1080, 3, Hex(0x3388ff), 0.7)
 	}
 	for b.Loop() {
-		c.PNG()
+		c.PNG(true)
 	}
 }

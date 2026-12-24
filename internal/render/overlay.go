@@ -493,7 +493,7 @@ func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster
 	}
 	f.line(pts, st)
 	lx, ly := f.xy(t.Lon, t.Lat)
-	for _, p := range marks {
+	for i, p := range marks {
 		// Mark states only where there is room to tell them apart.
 		if x, y := f.xy(p.Lon, p.Lat); (f.zoom >= 5 || sel) && math.Hypot(x-lx, y-ly) > 14 {
 			lx, ly = x, y
@@ -501,7 +501,9 @@ func (f *frame) projection(t *store.Track, s *Scene, until time.Time, col raster
 				f.c.Line(raster.EllipsePoints(x, y, 2.4, 2.4, 0, 12), raster.Stroke{Width: 1.1, Color: col, Alpha: 0.95})
 			})
 		}
-		if s.TrackEllipses || sel {
+		// One ellipse, where the look-ahead ends, says how sure the projection
+		// is. A selected track shows every step on the way there.
+		if (s.TrackEllipses && i == len(marks)-1) || sel {
 			f.ellipse(p.Lon, p.Lat, float64(p.EE), float64(p.EN), float64(p.NN), s.Scale,
 				raster.Stroke{Width: 1, Color: col, Alpha: 0.5, Dash: []float64{3, 3}}, 3)
 		}

@@ -130,7 +130,7 @@ async function refreshSummary() {
     const c = $('counts'); c.replaceChildren();
     const add = (n, text, less) => { const e = el('span', { className: less ? 'less' : '' }, el('b', { textContent: num(n) }), ' ' + text); c.append(e); };
     add(s.measurements, 'measurements in view'); add(s.tracks, 'tracks'); add(s.satellites, 'satellites', true);
-    add(s.tasks, 'tasks now', true); if (S.ahead) add(s.upcoming, 'upcoming', true);
+    add(s.tasks, 'active tasks', true); if (S.ahead) add(s.upcoming, 'upcoming tasks', true);
     const many = s.measurements > s.maxEllipses, note = $('ellipse-note');
     note.hidden = !(S.layers.has('ellipses') && S.layers.has('measurements') && many);
     note.textContent = `Measurement ellipses show when ${num(s.maxEllipses)} or fewer are in view. Zoom in or look back less.`;
@@ -138,12 +138,13 @@ async function refreshSummary() {
 }
 
 // settle brings everything to full detail, then drops the rough picture.
-let settling = 0;
+let settling = 0, settled = 0;
 async function settle() {
   if (!S.set) return;
   const id = ++settling;
   saveState(); refreshSummary(); refreshDetails(); refreshTasks();
   await Promise.all([refreshTiles(), refreshOverlay()]);
+  settled = id;
   if (id === settling && !busy()) { frame?.remove(); frame = null; setRough(false); }
 }
 const setRough = on => { for (const p of ['meas', 'over']) map.getPane(p).style.visibility = on ? 'hidden' : ''; };
@@ -311,7 +312,7 @@ function listSets() {
     const row = el('div', { className: 'set' + (d.name === S.ds ? ' current' : '') });
     const text = { live: 'Live', loading: d.message || 'Loading', failed: 'Failed: ' + d.message, ready: '' }[d.status];
     const facts = [text, d.measurements ? num(d.measurements) + ' measurements' : '', d.truth ? 'with truth' : '',
-      d.measurements ? `${when(d.from)} to ${d.status === 'live' ? 'now' : when(d.to)} UTC` : ''].filter(Boolean).join(' · ');
+      d.measurements ? (d.status === 'live' ? `since ${when(d.from)} UTC` : `${when(d.from)} to ${when(d.to)} UTC`) : ''].filter(Boolean).join(' · ');
     const does = el('div', { className: 'do' });
     if (d.measurements || d.tracks || d.status === 'live') does.append(el('button', { className: 'field', textContent: 'Open', onclick: () => { $('data-dialog').close(); useDataset(d.name); } }));
     if (d.prefix && d.status !== 'loading') does.append(el('button', { className: 'field', textContent: 'Load new files', title: 'Load files added to the folder since last time', onclick: () => load(d.prefix, d.name) }));
@@ -453,7 +454,7 @@ $('search').addEventListener('input', () => {
     } catch (e) { trouble(e); }
   }, 200);
 });
-$('search').addEventListener('keydown', e => { if (e.key === 'Enter') $('results').querySelector('button')?.click(); if (e.key === 'Escape') $('results').hidden = true; });
+$('search').addEventListener('keydown', e => { if (e.key === 'Enter') { const b = $('results').querySelector('button'); if (b) { b.click(); e.target.blur(); } } if (e.key === 'Escape') { $('results').hidden = true; e.target.blur(); } });
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.search')) $('results').hidden = true; });
 
 /* ---- task timeline ---- */
@@ -507,7 +508,5 @@ try {
   if (S.sets.some(s => s.status === 'loading')) pollSets();
 } catch (e) { trouble(e); }
 
-window.viz = { S, map, stats: () => ({ frames }), slider, settle }; // for tests and the console
-
 // For browser tests and the console.
-window.viz = { state: S, map, get frames() { return frames; }, get settled() { return !busy() && !frame && !pendingTiles; } };
+window.viz = { state: S, map, slider, get frames() { return frames; }, get settled() { return !busy() && settled === settling; } };

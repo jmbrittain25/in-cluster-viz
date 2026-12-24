@@ -15,7 +15,8 @@ body { display: grid; grid-template: "map" 1fr "time" auto / 1fr; }
 .leaflet-bar a, .leaflet-bar a:hover { background: var(--panel); color: var(--ink); border-color: var(--line); }
 .leaflet-bar { border: 1px solid var(--line) !important; border-radius: 6px; overflow: hidden; }
 .leaflet-bar a.leaflet-disabled { background: var(--panel); color: #5a6672; }
-.leaflet-control-attribution { background: none !important; color: #7f8b97 !important; font-size: 11px; }
+.leaflet-control-attribution { background: #10161dcc !important; border-radius: 4px 0 0 0; color: #7f8b97 !important; font-size: 11px; }
+.leaflet-control-scale { margin-left: 240px !important; }
 .leaflet-control-scale-line { background: none; border-color: #7f8b97; color: var(--soft); text-shadow: none; }
 .leaflet-image-layer { image-rendering: auto; }
 .leaflet-container.picking { cursor: pointer; }
