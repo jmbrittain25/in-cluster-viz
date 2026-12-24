@@ -268,9 +268,11 @@ kubectl apply -k deploy/k8s/demo
 kubectl -n viz port-forward svc/viz 8080:80
 ```
 
-GitHub runs this demo in a small real cluster (kind, one node, 4 cores) for every
-push and tries the page there. The files also pass Kubernetes' strictest pod security
-policy. They have not run on a cluster with several nodes yet.
+For every push, GitHub runs this demo in a small real cluster (kind, three worker
+nodes that share 4 cores), tries the page there, then kills the reader, ClickHouse,
+Kafka and the page's pods and checks that live data comes back with nothing stored
+twice. The files also pass Kubernetes' strictest pod security policy. A cluster with
+separate machines, its own storage class and an ingress has not been tried yet.
 
 ## Develop
 
