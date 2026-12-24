@@ -610,21 +610,41 @@ map.on('mousemove', e => {
 });
 map.on('mouseout movestart', () => { clearTimeout(hoverTimer); tip.remove(); });
 
-let searchTimer;
-$('search').addEventListener('input', () => {
+let searchTimer, searched = '', eager = false; // the text that the list answers, and whether Enter was pressed before it came
+async function search() {
   clearTimeout(searchTimer);
   const text = $('search').value.trim(), list = $('results');
-  if (text.length < 2 || !S.set) { list.hidden = true; return; }
-  searchTimer = setTimeout(async () => {
-    try {
-      const hits = await (await api(`api/search/${S.ds}?${query({ q: text })}`)).json();
-      list.replaceChildren(...hits.map(h => el('li', {}, el('button', { onclick: () => { list.hidden = true; $('search').value = ''; select(h.kind, h.id, closeUp(h.kind)); } }, h.title, el('small', { textContent: h.note })))));
-      if (!hits.length) list.append(el('p', { textContent: 'Nothing found at the selected time' }));
-      list.hidden = false;
-    } catch (e) { trouble(e); }
-  }, 200);
+  try {
+    const hits = await (await api(`api/search/${S.ds}?${query({ q: text })}`)).json();
+    if (text !== $('search').value.trim()) return; // they typed on
+    list.replaceChildren(...hits.map(h => el('li', {}, el('button', { onclick: () => { $('search').value = searched = ''; list.replaceChildren(); list.hidden = true; select(h.kind, h.id, closeUp(h.kind)); } }, h.title, el('small', { textContent: h.note })))));
+    if (!hits.length) list.append(el('p', { textContent: 'Nothing found at the selected time' }));
+    list.hidden = false; searched = text;
+    if (eager) pickFirst();
+  } catch (e) { trouble(e); }
+  eager = false;
+}
+function pickFirst() {
+  const first = $('results').querySelector('button');
+  if (first) { first.click(); $('search').blur(); }
+}
+$('search').addEventListener('input', () => {
+  clearTimeout(searchTimer); eager = false;
+  if ($('search').value.trim().length < 2 || !S.set) { $('results').hidden = true; searched = ''; return; }
+  searchTimer = setTimeout(search, 200);
 });
-$('search').addEventListener('keydown', e => { if (e.key === 'Enter') { const b = $('results').querySelector('button'); if (b) { b.click(); e.target.blur(); } } if (e.key === 'Escape') { $('results').hidden = true; e.target.blur(); } });
+document.querySelector('.search').addEventListener('keydown', e => {
+  const typing = e.target === $('search'), all = [...$('results').querySelectorAll('button')], at = all.indexOf(e.target);
+  if (e.key === 'Escape') { $('results').hidden = true; e.target.blur(); }
+  else if (e.key === 'Enter' && typing) {
+    const text = $('search').value.trim();
+    if (text.length < 2 || !S.set) return;
+    if (text === searched) pickFirst(); else { eager = true; search(); }
+  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !$('results').hidden) {
+    e.preventDefault(); e.stopPropagation(); // the arrows move time elsewhere
+    (all[at + (e.key === 'ArrowDown' ? 1 : -1)] || (at > 0 ? all[at] : $('search'))).focus();
+  }
+});
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.search')) $('results').hidden = true; });
 
 /* ---- task timeline ---- */

@@ -22,3 +22,17 @@ jobs:
       - name: Kubernetes files
         run: kubectl kustomize deploy/k8s/demo > /dev/null && cmp deploy/clickhouse/viz.xml deploy/k8s/demo/viz.xml
       - run: docker build -t in-cluster-viz:dev .
+  # Everything as the README starts it, and the page in a real browser.
+  page:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose up -d --build
+      - run: docker compose run --rm scenario -duration 10m
+      - run: npm install --no-save playwright-core@1
+      - run: node e2e/page.cjs
+      - if: failure()
+        run: docker compose ps -a && docker compose logs --tail 40
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: {name: screenshots, path: "e2e-*.png", if-no-files-found: ignore}

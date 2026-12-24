@@ -277,6 +277,9 @@ go test ./...
 VIZ_INTEGRATION=1 go test ./internal/store   # needs ClickHouse and S3
 ```
 
+`e2e/page.cjs` tries the page in a real browser. How to run it stands at its top, and
+GitHub runs it for every push.
+
 ClickHouse reads recordings itself, so programs outside Docker must know S3 by
 the same name: add `127.0.0.1 s3` to `/etc/hosts` and set `S3_ENDPOINT=s3:7070`.
 
