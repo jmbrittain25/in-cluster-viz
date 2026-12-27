@@ -74,7 +74,7 @@ func (s *System) measure(d *Dwell, mode *Mode, c *contact, power float64) *measu
 	m.sigmaU, m.sigmaW = math.Hypot(su, e.Along), math.Hypot(sw, e.Elevation)
 	m.sigmaRate = math.Sqrt(sr*sr + e.Velocity*e.Velocity + d.truth.speed*d.truth.speed*m.sigmaU*m.sigmaU)
 	// Along the arc of equal range on the ground, where squint stretches it.
-	m.cross = c.dist * m.sigmaU / math.Sqrt(max(0.01, 1-c.u*c.u/math.Pow(math.Cos(d.Grazing*geo.Deg), 2)))
+	m.cross = c.dist * m.sigmaU / max(0.05, d.truth.broadside(c.u, math.Sin(d.Grazing*geo.Deg), s.cells[d.cellNum].up))
 	m.surface = n()
 	return m
 }

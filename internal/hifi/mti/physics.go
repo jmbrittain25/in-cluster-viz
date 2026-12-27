@@ -34,6 +34,16 @@ func newFrame(pos, vel geo.Vec3) frame {
 	return f
 }
 
+// broadside is the share of the velocity that lies along the ground across the
+// line of sight to a place with the given vertical: 1 when looking square to the
+// track, 0 straight ahead, where range and angle to the track no longer cross.
+// The Earth's curve makes it less than the angle at the radar suggests.
+func (f *frame) broadside(u, sinGrazing float64, up geo.Vec3) float64 {
+	rise := f.along.Dot(up)
+	ahead := (u + sinGrazing*rise) / math.Sqrt(1-sinGrazing*sinGrazing)
+	return math.Sqrt(max(0, 1-rise*rise-ahead*ahead))
+}
+
 func cross(a, b geo.Vec3) geo.Vec3 {
 	return geo.Vec3{a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]}
 }

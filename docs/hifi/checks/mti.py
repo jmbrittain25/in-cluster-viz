@@ -121,7 +121,9 @@ def truth(name, t):
     p0, p1, v0, v1 = POS[i], POS[i + 1], VEL[i] * h, VEL[i + 1] * h
     # A turn or a stop within the minute: the states before and after disagree
     # with straight motion, and nothing says what happened between.
-    if np.linalg.norm(p1 - p0 - v0) > 8 or np.linalg.norm(p1 - p0 - v1) > 8:
+    # (The Earth's curve alone bends a minute of an airliner's way by 15 m.)
+    far = 8 + 0.0015 * np.linalg.norm(p1 - p0)
+    if np.linalg.norm(p1 - p0 - v0) > far or np.linalg.norm(p1 - p0 - v1) > far:
         return None
     p = (1 + 2 * x) * (1 - x) ** 2 * p0 + x * (1 - x) ** 2 * v0 + x * x * (3 - 2 * x) * p1 + x * x * (x - 1) * v1
     v = (6 * x * x - 6 * x) * p0 + (1 - 4 * x + 3 * x * x) * v0 + (6 * x - 6 * x * x) * p1 + (3 * x * x - 2 * x) * v1
@@ -393,8 +395,9 @@ for o in omm:
     los = G[None] - p[near][:, None]
     dist = np.linalg.norm(los, axis=2)
     graz = np.degrees(np.arcsin(-(los * U[None]).sum(2) / dist))
-    squint = np.abs((los * v[:, None]).sum(2) / dist)
-    seen_by[near] += (graz > 6) & (graz < 70) & (squint < np.sin(np.radians(60)) * np.cos(np.radians(graz)))
+    u, sg, rise = (los * v[:, None]).sum(2) / dist, np.sin(np.radians(graz)), (v[:, None] * U[None]).sum(2)
+    across = 1 - rise ** 2 - ((u + sg * rise) / np.cos(np.radians(graz))) ** 2  # squared share of the velocity across the look
+    seen_by[near] += (graz > 6) & (graz < 70) & (across > np.cos(np.radians(67)) ** 2)
 on = seen_by > 0
 fig, ax = plt.subplots(1, 3, figsize=(11.5, 3.5), gridspec_kw={"width_ratios": [1.25, 1.3, 1]})
 im = ax[0].pcolormesh(lon, lat, 100 * on.mean(0).reshape(lon.shape), cmap=SEQ, vmin=60, vmax=100)
