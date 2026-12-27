@@ -120,6 +120,19 @@ const (
 	Matchable = 6 * time.Hour
 )
 
+// Fresh is how old a report may be to judge its velocity in a run. The report
+// states the velocity, and how sure it is, for its own time. What turns or stops
+// later says nothing about either, and satellites come by only every few minutes.
+const Fresh = 20 * time.Second
+
+// vague says that a track claims no place to speak of: by its own covariance it
+// is 95% sure only of an area wider than the distance within which it could
+// match. In a run, such a track without an object is not a false one.
+func vague(c geo.Cov3) bool {
+	widest := (c[0]+c[3])/2 + math.Hypot((c[0]-c[3])/2, c[1])
+	return widest*chi95Flat > runGate*runGate
+}
+
 func New(st *store.Store, name string, stale time.Duration, at []time.Time) *Scorer {
 	return &Scorer{st: st, name: name, stale: stale, left: at, last: map[string]string{}, due: map[int64][]guess{}}
 }
@@ -195,7 +208,9 @@ func (r *Scorer) moment(ctx context.Context, at time.Time) (bool, error) {
 		c.tracks++
 		c.matched++
 		c.add(m.dist, t.FullState, o)
-		c.addVelocity(t, o)
+		if r.Seen == nil || at.Sub(t.T) <= Fresh {
+			c.addVelocity(t, o)
+		}
 		if prev := last[o.Object]; prev != "" && prev != t.ID {
 			c.switches++
 			faults = append(faults, store.Fault{Fault: store.Switched, ID: o.Object})
@@ -219,7 +234,7 @@ func (r *Scorer) moment(ctx context.Context, at time.Time) (bool, error) {
 		}
 	}
 	for i, ok := range followed {
-		if !ok {
+		if !ok && (r.Seen == nil || !vague(tracks[i].Cov)) {
 			get(tracks[i].Kind, 0).tracks++
 			faults = append(faults, store.Fault{Fault: store.FalseTrack, ID: tracks[i].ID})
 		}
@@ -274,7 +289,9 @@ func (r *Scorer) moment(ctx context.Context, at time.Time) (bool, error) {
 		}
 		if c.matched > 0 {
 			s.Inside95 = float32(c.inside) / float32(c.matched)
-			s.VelInside95 = float32(c.velInside) / float32(c.matched)
+		}
+		if len(c.velErrs) > 0 {
+			s.VelInside95 = float32(c.velInside) / float32(len(c.velErrs))
 		}
 		out = append(out, s)
 	}

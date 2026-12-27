@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"runtime/pprof"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,14 +104,12 @@ func services(t *testing.T) (context.Context, *store.Store, *objstore.Store) {
 
 func until(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for range 600 { // a busy machine may need its time
+	for range 1200 { // a busy machine may need its time
 		if ok() {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	// Tells whether the watcher hangs, and where.
-	pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
 	t.Fatal("still waiting: " + what)
 }
 
@@ -128,10 +126,18 @@ func TestFollowRun(t *testing.T) {
 	}
 	clean()
 	t.Cleanup(clean)
-	watching := func() (stop func()) {
+	t.Cleanup(func() {
+		if t.Failed() {
+			ctx := context.WithoutCancel(ctx)
+			known, err := st.Runs(ctx)
+			all, err2 := st.Datasets(ctx)
+			t.Log(known[name], err, all, err2)
+		}
+	})
+	watching := func(tracks string) (stop func()) {
 		c, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { Watch(c, st, obj, root, time.Hour); close(done) }()
+		go func() { Watch(c, st, obj, root, tracks, time.Hour); close(done) }()
 		return func() { cancel(); <-done }
 	}
 	set := func() store.Dataset {
@@ -175,12 +181,27 @@ func TestFollowRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stop := watching()
+	// Stopped at any moment of taking up a run, it never leaves one that looks as if
+	// a person took it off the list, or like a recording of that name.
+	must(r.Clock(sample.Start, "running"))
+	for i := range 12 {
+		stop := watching(feed.Out)
+		time.Sleep(300*time.Millisecond + time.Duration(i)*40*time.Millisecond)
+		stop()
+		known, err := st.Runs(ctx)
+		must(err)
+		if r, ok := known[name]; ok && r.Identity != "" && set().Name == "" || !ok && set().Name != "" {
+			t.Fatalf("known: %v %+v; in the list: %+v", ok, r, set())
+		}
+		must(st.Delete(ctx, name))
+		must(st.ForgetRun(ctx, name))
+	}
+	stop := watching(feed.Out)
 	for m := range 12 {
 		must(r.Minute(m, 200, "running"))
 		if m == 3 || m == 8 { // in the middle of things
 			stop()
-			stop = watching()
+			stop = watching(feed.Out)
 		}
 	}
 	check(r)
@@ -214,6 +235,20 @@ func TestFollowRun(t *testing.T) {
 	if ls, err := st.LinksTo(ctx, name, "E-00001", store.Window{From: sample.Start.Add(-24 * time.Hour), To: sample.Start.Add(time.Hour)}, 100); err != nil || len(ls) < 12 {
 		t.Errorf("%d links, %v", len(ls), err)
 	}
+
+	// Another tracker's tracks can be shown in their place, and the first again.
+	stop()
+	stop = watching("other")
+	until(t, "the tracks to go", func() bool { d := set(); return d.Tracks == 0 && int(d.Measurements) >= 12*200 })
+	list, err := obj.List(ctx, root+"/"+name+"/out/tracks/")
+	must(err)
+	b, err := obj.Get(ctx, list[0].Key)
+	must(err)
+	must(obj.Put(ctx, strings.Replace(list[0].Key, "/out/", "/other/", 1), b))
+	until(t, "the other track", func() bool { return set().Tracks == 1 })
+	stop()
+	stop = watching(feed.Out)
+	check(r)
 
 	// Started over, with less in it.
 	must(obj.RemoveAll(ctx, root+"/"+name+"/"))

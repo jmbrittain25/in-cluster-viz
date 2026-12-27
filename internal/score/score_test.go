@@ -111,3 +111,15 @@ func TestLookAt(t *testing.T) {
 		t.Errorf("a recording may have truth at any time, but it looks at %v", got)
 	}
 }
+
+// A track whose ellipse reaches beyond the distance of a match claims no place.
+func TestVague(t *testing.T) {
+	for _, x := range []struct {
+		c    geo.Cov3
+		want bool
+	}{{geo.Cov3{4e6, 0, 0, 4e6}, false}, {geo.Cov3{4.5e6, 0, 0, 1}, true}, {geo.Cov3{2.5e6, 2.4e6, 0, 2.5e6}, true}, {geo.Cov3{2.5e6, 0, 0, 2.5e6}, false}} {
+		if got := vague(x.c); got != x.want {
+			t.Errorf("%v: %v", x.c, got)
+		}
+	}
+}

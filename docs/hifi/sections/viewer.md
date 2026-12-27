@@ -1,6 +1,6 @@
 # The map: runs of the simulator, live and afterwards
 
-`viz watch` (or `viz serve -watch`, or `VIZ_WATCH=1`) looks for `runs/<name>/clock.json`, follows the files of each run and puts them into ClickHouse. The page then offers the run like any other dataset. `RUNS_PREFIX` names another folder than `runs`.
+`viz watch` (or `viz serve -watch`, or `VIZ_WATCH=1`) looks for `runs/<name>/clock.json`, follows the files of each run and puts them into ClickHouse. The page then offers the run like any other dataset. `RUNS_PREFIX` names another folder than `runs`. `VIZ_TRACKS` names another folder of tracks than `out`: with `VIZ_TRACKS=fusion` the map and the scores show `runs/<name>/fusion/tracks/`. When it changes, the runs are read again.
 
 ## What it does
 

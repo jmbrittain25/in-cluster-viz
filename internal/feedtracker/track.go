@@ -21,6 +21,7 @@ type measurement struct {
 	cov           geo.Cov3 // local axes
 	vel           [3]velocity
 	radar         bool
+	still         bool   // it reported that it does not move
 	dwell         uint64 // hash of its id
 }
 
@@ -108,8 +109,15 @@ type track struct {
 	belief    belief
 	fastest   float64 // highest speed that is sure
 
+	// what crosses worked out last, and from what: it is asked far more often
+	// than the belief changes
+	judged        belief
+	judgedFastest float64
+	classes       []float64
+
 	address, system, name string
-	strikes               int // reports of the address that did not fit
+	strikes               int     // reports of the address that did not fit
+	vouched               float64 // time of the newest report of the address that did
 
 	written float64 // when the last point was
 	dirty   bool
@@ -249,9 +257,13 @@ func (t *track) match(o *observation) (m match) {
 // crosses is the chance that a track is of a class that also moves in domain k,
 // other than the one that it is in now.
 func (t *track) crosses(e *estimate, k wire.Kind) float64 {
-	b, _ := t.identity(e)
+	if !slices.Equal(t.belief, t.judged) || t.fastest != t.judgedFastest {
+		t.judged, t.judgedFastest = append(t.judged[:0], t.belief...), t.fastest
+		b, _ := t.identity(e)
+		t.classes = b.probabilities()
+	}
 	p := 0.0
-	for i, w := range b.probabilities() {
+	for i, w := range t.classes {
 		if c := &classList[i]; c.Also != wire.Unknown && (c.Kind == k || c.Also == k) {
 			p += w / 2
 		}
@@ -262,6 +274,25 @@ func (t *track) crosses(e *estimate, k wire.Kind) float64 {
 // radarNear says whether radar saw it within some seconds of s.
 func (t *track) radarNear(s, within float64) bool {
 	for i := t.before(s + within); i >= 0 && t.past[i].m.t >= s-within; i-- {
+		if t.past[i].m.radar {
+			return true
+		}
+	}
+	return false
+}
+
+// stillAt says whether the thing itself said last, before s, that it stands
+// still. Radar sees only what moves, so a detection there is of something else, or
+// of the start of a new journey, which gets a track of its own until the next
+// report joins the two.
+func (t *track) stillAt(s float64) bool {
+	i := t.before(s)
+	return i >= 0 && t.past[i].m.still
+}
+
+// radarAfter says whether radar saw it after s.
+func (t *track) radarAfter(s float64) bool {
+	for i := len(t.past) - 1; i >= 0 && t.past[i].m.t > s; i-- {
 		if t.past[i].m.radar {
 			return true
 		}
@@ -333,6 +364,7 @@ func join(a, b *track) (keep, gone *track) {
 	if a.address == "" {
 		a.address, a.system, a.name, a.strikes = b.address, b.system, b.name, 0
 	}
+	a.vouched = max(a.vouched, b.vouched)
 	a.sources, b.sources = append(a.sources, b.sources...), nil
 	return a, b
 }
