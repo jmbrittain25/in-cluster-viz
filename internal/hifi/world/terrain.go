@@ -118,11 +118,12 @@ func (s *surface) isWater(lon, lat float64) bool {
 	return s.water[r*(waterW/8)+c>>3]>>(c&7)&1 == 1
 }
 
-// Height of the ground above sea level in metres; 0 on water. Land right at the
-// coast is at least a metre high unless it is a depression.
+// Height of the ground above sea level in metres; 0 on the sea, and the level of
+// the water on lakes. Land right at the coast is at least a metre high unless it
+// is a depression.
 func Height(lon, lat float64) float64 {
 	if IsWater(lon, lat) {
-		return 0
+		return lakeLevel(lon, lat)
 	}
 	h := ground().relief(lon, lat)
 	if h >= 0 && h < 1 {
