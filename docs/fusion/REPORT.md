@@ -176,8 +176,9 @@ and class for the few they touch.
 Purity is the share of an identity's detections that belong to its main entity. The class
 always uses all looks of the identity; the rows differ in what was joined.
 
-A third day, recorded with a newer version of the simulator, gives the same picture: 0.574 for
-the tracker, 0.663 joined on kinematics, 0.700 with features and 0.758 with everything.
+Two more days, recorded with newer versions of the simulator, give the same picture: 0.57 and 0.59
+for the tracker, 0.66 and 0.68 joined on kinematics, 0.70 and 0.70 with features, 0.76 and 0.78 with
+everything. In the last of them the order of IDs is shuffled, so nothing was read from that.
 
 ![Who gains](plots/groups.png)
 
@@ -238,7 +239,8 @@ gap, set it to 0.
   0.70 with fusion, and silent aircraft gain nothing any more (0.40 in both).
 - **The score for the tracker works inside one process only.** For another process it needs a
   small service around `Engine.Score`.
-- **The map does not show fused tracks yet.** It reads the tracker's output prefix.
+- **The map shows fused tracks, but not the entity memory.** Start it with `TRACKS=fusion` (see
+  `compose.hifi.yaml`). Probabilities and older versions are only in the files.
 
 ## Next steps
 

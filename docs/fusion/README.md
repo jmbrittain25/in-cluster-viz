@@ -16,7 +16,7 @@ go run ./cmd/fusion run -in runs/demo/in -tracks runs/demo/kinematic -out runs/d
 ```
 
 With containers, `RUN=demo docker compose -f compose.hifi.yaml --profile fusion up -d` starts
-the simulator, both programs and the map.
+the simulator, both programs and the map. With `TRACKS=fusion` too, the map shows the fused tracks.
 The `S3_*` and `AWS_*` variables say where the bucket is, as for every other program here.
 
 **With your own tracker**, leave out the second command and give its output prefix as
