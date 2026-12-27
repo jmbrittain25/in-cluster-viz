@@ -120,7 +120,7 @@ func (m *measured) profile(r *rand.Rand) profiled {
 			sum += v
 		}
 		looks := float64(m.sys.looks[m.d.Mode])
-		k := noise * float64(n) * (m.power + looks) / looks / sum
+		k := noise * float64(n) * (m.excess + looks) / looks / sum
 		for i := from; i < from+n; i++ {
 			power[i] *= k
 		}

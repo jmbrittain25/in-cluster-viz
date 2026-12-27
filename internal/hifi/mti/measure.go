@@ -22,11 +22,12 @@ type measured struct {
 
 	dist      float64 // true
 	u, w      float64 // as measured
-	surface   float64 // error of the height that the radar assumes, metres
+	surface   float64 // error of the height that the radar assumes, over its sigma
 	noiseR    float64 // standard normal draws
 	noiseG    float64
 	rate      float64
-	power     float64 // over noise, estimated
+	power     float64 // over noise, estimated, for the sigmas
+	excess    float64 // the same without caution, for the file
 	floor     float64 // m² that noise equals in the whole dwell
 	sigmaU    float64
 	sigmaW    float64
@@ -49,7 +50,11 @@ func (s *System) measure(d *Dwell, mode *Mode, c *contact, power float64) *measu
 		m.note = "rotating_part"
 	}
 	// Errors come from the true strength, the stated sigmas from the measured one.
-	m.power = max(1, power-float64(s.looks[d.Mode]))
+	// Those that pass the threshold are more often lucky than not, so the estimate
+	// is held a little low.
+	n0 := float64(s.looks[d.Mode])
+	m.excess = max(1, power-n0)
+	m.power = max(1, power-n0-0.7*math.Sqrt(2*power-n0))
 	beam := 2 * d.uHalf / d.Beams
 	info := c.angle / c.energy
 	sigmas := func(energy float64) (u, w, rate float64) {
@@ -68,11 +73,9 @@ func (s *System) measure(d *Dwell, mode *Mode, c *contact, power float64) *measu
 	su, sw, sr = sigmas(m.power)
 	m.sigmaU, m.sigmaW = math.Hypot(su, e.Along), math.Hypot(sw, e.Elevation)
 	m.sigmaRate = math.Sqrt(sr*sr + e.Velocity*e.Velocity + d.truth.speed*d.truth.speed*m.sigmaU*m.sigmaU)
-	m.cross = c.dist * m.sigmaU / math.Sqrt(1-c.u*c.u)
-	m.surface = n() * e.Terrain
-	if d.Mode == maritime {
-		m.surface = n() * e.Sea
-	}
+	// Along the arc of equal range on the ground, where squint stretches it.
+	m.cross = c.dist * m.sigmaU / math.Sqrt(max(0.01, 1-c.u*c.u/math.Pow(math.Cos(d.Grazing*geo.Deg), 2)))
+	m.surface = n()
 	return m
 }
 
@@ -106,40 +109,24 @@ func (m *measured) locate(rng, sigmaR float64) (feed.Position, geo.Vec3) {
 		lon, lat, alt := geo.FromECEF(p)
 		return feed.Position{Lon: lon, Lat: lat, Alt: alt, Cov: cov}, p
 	}
-	// On the ground: the place where the measured range and angle to the track
-	// meet the surface as the radar knows it. Newton's method on three equations
-	// from where the beam points.
-	if q, ok := onSurface(f, m.u, m.w, m.sys.cells[m.d.cellNum].alt); ok {
-		p = q
+	p = m.ground(rng)
+	lon, lat, alt := geo.FromECEF(p)
+	axes := geo.ENU(lon, lat)
+	normal, sigma := geo.Vec3(axes[2]), e.Sea
+	// The height is read at the measured place, not at the true one. What a plane
+	// does not follow of the terrain in between grows with the distance.
+	rough := 0.5 * m.sys.cells[m.d.cellNum].relief * math.Sqrt(m.cross/14e3)
+	if !world.IsWater(lon, lat) {
+		se, sn := slopes(lon, lat)
+		normal = normal.Sub(geo.Vec3(axes[0]).Scale(se)).Sub(geo.Vec3(axes[1]).Scale(sn))
+		sigma = math.Hypot(e.Terrain, rough)
+	} else if nearShore(lon, lat, false) {
+		sigma = math.Hypot(e.Sea, rough)
 	}
-	var inv [3][3]float64
-	var lon, lat, alt, height, slope float64
-	for range 8 {
-		lon, lat, alt = geo.FromECEF(p)
-		axes := geo.ENU(lon, lat)
-		normal := geo.Vec3(axes[2])
-		height = 0
-		if m.d.Mode == ground {
-			var se, sn float64
-			height, se, sn = terrain(lon, lat)
-			slope = math.Hypot(se, sn)
-			normal = normal.Sub(geo.Vec3(axes[0]).Scale(se)).Sub(geo.Vec3(axes[1]).Scale(sn))
-		}
-		dist, u, _ := f.look(p)
-		sight := p.Sub(f.pos).Scale(1 / dist)
-		j := [3][3]float64{sight, f.along.Sub(sight.Scale(u)).Scale(1 / dist), normal}
-		inv = invert(j)
-		step := geo.Vec3{rng - dist, m.u - u, height + m.surface - alt}.Mul(&inv)
-		p = p.Add(step)
-		if step.Dot(step) < 1e-4 {
-			break
-		}
-	}
-	lon, lat, alt = geo.FromECEF(p)
-	sigma := math.Hypot(e.Terrain, 30*slope) // a slope turns the coarseness of the map into height
-	if m.d.Mode == maritime {
-		sigma = e.Sea
-	}
+	// How the place moves with range, angle to the track and height.
+	dist, u, _ := f.look(p)
+	sight := p.Sub(f.pos).Scale(1 / dist)
+	inv := invert([3][3]float64{sight, f.along.Sub(sight.Scale(u)).Scale(1 / dist), normal})
 	var cov covariance
 	for k, s := range [3]float64{sigmaR, m.sigmaU, sigma} {
 		cov = cov.plus(outer(geo.Vec3{inv[0][k], inv[1][k], inv[2][k]}, s))
@@ -147,16 +134,54 @@ func (m *measured) locate(rng, sigmaR float64) (feed.Position, geo.Vec3) {
 	return feed.Position{Lon: lon, Lat: lat, Alt: alt, Cov: cov}, p
 }
 
-// terrain gives the height and its slope to the east and north. Slopes are held
-// to what still faces away from a radar, because a steeper one has no single
-// place for each range.
-func terrain(lon, lat float64) (h, east, north float64) {
-	const d = 250.0 // metres
+// ground finds where the arc of equal range and equal angle to the track meets
+// the surface as the radar knows it. In mountains there may be several places:
+// it takes the one nearest to the measured elevation.
+func (m *measured) ground(rng float64) geo.Vec3 {
+	f, e := &m.d.told, &m.sys.cfg.Errors
+	at := func(w float64) geo.Vec3 { return f.pos.Add(f.direction(m.u, w).Scale(rng)) }
+	above := func(w float64) float64 {
+		lon, lat, alt := geo.FromECEF(at(w))
+		if world.IsWater(lon, lat) {
+			return alt - e.Sea*m.surface
+		}
+		return alt - world.Height(lon, lat) - e.Terrain*m.surface
+	}
+	// Steps of about 100 m along the ground, outwards from the start.
+	step := 100 * math.Sin(m.d.Grazing*geo.Deg) / rng
+	lo, hi := m.w, m.w
+	start := above(m.w)
+	for range 400 {
+		if v := above(lo - step); (v > 0) != (start > 0) {
+			lo, hi = lo-step, lo
+			break
+		}
+		lo -= step
+		if v := above(hi + step); (v > 0) != (start > 0) {
+			lo, hi = hi, hi+step
+			break
+		}
+		hi += step
+	}
+	low := above(lo) > 0
+	for range 20 {
+		if mid := (lo + hi) / 2; (above(mid) > 0) == low {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return at((lo + hi) / 2)
+}
+
+// slopes of the terrain to the east and to the north. They are held to what
+// still faces away from a radar at steep angles.
+func slopes(lon, lat float64) (east, north float64) {
+	const d = 300.0 // metres
 	e0, _ := geo.Step(lon, lat, d, 0)
 	_, n0 := geo.Step(lon, lat, 0, d)
-	h = world.Height(lon, lat)
-	hold := func(x float64) float64 { return max(-0.15, min(0.15, x)) }
-	return h, hold((world.Height(e0, lat) - world.Height(2*lon-e0, lat)) / (2 * d)), hold((world.Height(lon, n0) - world.Height(lon, 2*lat-n0)) / (2 * d))
+	hold := func(x float64) float64 { return max(-0.3, min(0.3, x)) }
+	return hold((world.Height(e0, lat) - world.Height(2*lon-e0, lat)) / (2 * d)), hold((world.Height(lon, n0) - world.Height(lon, 2*lat-n0)) / (2 * d))
 }
 
 type covariance [6]float64
@@ -206,7 +231,7 @@ func (m *measured) file() ([]byte, error) {
 	o := feed.Detection{Header: m.header, Mode: modeNames[m.d.Mode], Dwell: m.d.ID, Position: p,
 		Platform: feed.Platform{Pos: m.d.told.pos, Vel: m.d.told.vel},
 		Range:    rng, RangeSigma: sigmaR, CrossSigma: acrossGround, RangeRate: m.rate, RateSigma: m.sigmaRate,
-		SNR: db(m.power), Grazing: math.Asin(v[2]) / geo.Deg, LookBearing: math.Mod(bearing/geo.Deg+360, 360),
+		SNR: db(m.excess), Grazing: math.Asin(v[2]) / geo.Deg, LookBearing: math.Mod(bearing/geo.Deg+360, 360),
 		Frequency: cfg.Radar.Frequency, Polarization: m.mode.Pol, DwellSeconds: m.mode.Dwell(), FalseAlarmPFA: m.mode.PFA,
 		HRR: h.HRR}
 	gain := m.d.biasGain + e.GainTarget*m.noiseG

@@ -21,7 +21,7 @@ type Config struct {
 
 	MinGrazing float64 `yaml:"min_grazing_deg"`
 	MaxGrazing float64 `yaml:"max_grazing_deg"` // above it lies the nadir hole
-	MaxSquint  float64 `yaml:"max_squint_deg"`  // from broadside, fore and aft
+	MaxSquint  float64 `yaml:"max_squint_deg"`  // from broadside, fore and aft, along the ground
 
 	Radar    Radar  `yaml:"radar"`
 	Ground   Mode   `yaml:"ground"`

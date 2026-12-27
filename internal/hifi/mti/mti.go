@@ -21,6 +21,7 @@ import (
 const (
 	catalogue = 61000 // number of the first satellite
 	window    = "taylor35"
+	viewEvery = 4
 	still     = 0.05 // m/s: slower than this counts as standing
 )
 
@@ -46,7 +47,7 @@ type System struct {
 
 	// Kept between steps to spare the garbage collector.
 	jobs   []job
-	view   []view
+	view   [][]view // for each satellite, renewed every viewEvery seconds
 	active []active
 }
 
@@ -93,7 +94,7 @@ func New(env hifi.Env, cfg Config) (*System, error) {
 	if s.sats, err = cfg.Constellation.Make(env.Start, catalogue); err != nil {
 		return nil, err
 	}
-	s.free = make([]float64, len(s.sats))
+	s.free, s.view = make([]float64, len(s.sats)), make([][]view, len(s.sats))
 	r := &s.cfg.Radar
 	s.wavelength = lightSpeed / r.Frequency
 	s.modes = [3]*Mode{&s.cfg.Ground, &s.cfg.Maritime, &s.cfg.Air}
@@ -136,14 +137,15 @@ func (s *System) Step(ctx context.Context, emit hifi.Emit) error {
 	for k := range s.sats {
 		i := (k + int(t0)) % len(s.sats)
 		s.free[i] = max(s.free[i], t0-0.5)
-		pos, vel := s.sats[i].At(now)
-		f := newFrame(pos, vel)
-		s.view = s.views(&f, s.view[:0])
-		if len(s.view) == 0 {
+		if (int(t0)+i)%viewEvery == 0 || s.view[i] == nil {
+			f := newFrame(s.sats[i].At(now))
+			s.view[i] = s.views(&f, append(s.view[i][:0], view{})[:0])
+		}
+		if len(s.view[i]) == 0 {
 			s.free[i] = t0 + 1
 			continue
 		}
-		jobs := s.plan(s.view, t0)
+		jobs := s.plan(s.view[i], t0)
 		for _, j := range jobs {
 			mode := s.modes[j.mode]
 			c := &s.cells[j.v.cell]
@@ -158,8 +160,8 @@ func (s *System) Step(ctx context.Context, emit hifi.Emit) error {
 			// Whole milliseconds, as in the files.
 			at := now.Add(time.Duration(math.Round((mid-t0)*1000)) * time.Millisecond)
 			d := s.point(i, j, at)
-			for _, v := range s.view {
-				if math.Abs(v.u-d.u) < d.uHalf && math.Abs(v.w-d.w) < d.wHalf {
+			for _, v := range s.view[i] {
+				if math.Abs(v.u-j.v.u) < d.uHalf && math.Abs(v.w-j.v.w) < d.wHalf {
 					// A weak look counts in part.
 					last := &s.cells[v.cell].last[j.mode]
 					*last = max(*last, mid-(1-v.credit[j.mode])*mode.Goal)
