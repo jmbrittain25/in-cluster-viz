@@ -30,6 +30,8 @@ type System struct {
 	sats   []*space.Satellite
 	free   []float64 // for each satellite, when it can start the next dwell, in seconds since the start
 	cells  []cell
+	centre geo.Vec3 // of the cells, with the distance to the farthest
+	radius float64
 	modes  [3]*Mode
 	looks  [3]int     // cells of range and coherent intervals that the detector adds up
 	limits [3]float64 // threshold for their sum
@@ -99,6 +101,12 @@ func New(env hifi.Env, cfg Config) (*System, error) {
 		s.models = append(s.models, signature.For(e.Class.ID, uint64(e.Num)))
 	}
 	s.cells = makeCells(env, &s.cfg)
+	for _, c := range s.cells {
+		s.centre = s.centre.Add(c.pos.Scale(1 / float64(len(s.cells))))
+	}
+	for _, c := range s.cells {
+		s.radius = max(s.radius, c.pos.Sub(s.centre).Norm())
+	}
 	return s, nil
 }
 
@@ -256,10 +264,13 @@ func (s *System) detect(d *Dwell, states []world.State, now time.Time, emit hifi
 	axis := d.truth.direction(d.u, d.w)
 	reach := 1.1*d.dist*math.Hypot(d.uHalf/math.Sqrt(1-d.u*d.u), d.wHalf) + 1000
 	var found []contact
-	for _, a := range s.active {
-		q := a.pos.Sub(d.truth.pos)
-		along := q.Dot(axis)
-		if q.Dot(q)-along*along > reach*reach || along < 0 {
+	p, reach2 := d.truth.pos, reach*reach
+	for i := range s.active {
+		// Written out, because this runs for every entity and dwell.
+		a := &s.active[i]
+		x, y, z := a.pos[0]-p[0], a.pos[1]-p[1], a.pos[2]-p[2]
+		along := x*axis[0] + y*axis[1] + z*axis[2]
+		if x*x+y*y+z*z-along*along > reach2 || along < 0 {
 			continue
 		}
 		found = s.illuminate(d, mode, states[a.num].After(dt), found)

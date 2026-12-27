@@ -108,6 +108,11 @@ type view struct {
 
 // views lists the cells within the field of regard.
 func (s *System) views(f *frame, out []view) []view {
+	// Most satellites are far away; this spares looking at each cell.
+	h := f.pos.Norm() - s.centre.Norm()
+	if far := math.Sqrt(2*geo.A*max(h, 0) + h*h); f.pos.Sub(s.centre).Norm() > far+s.radius {
+		return out
+	}
 	sinMin, sinMax := math.Sin(s.cfg.MinGrazing*geo.Deg), math.Sin(s.cfg.MaxGrazing*geo.Deg)
 	uMax := math.Sin(s.cfg.MaxSquint * geo.Deg)
 	for i := range s.cells {
@@ -122,11 +127,12 @@ func (s *System) views(f *frame, out []view) []view {
 		if math.Abs(u) > uMax {
 			continue
 		}
-		// Prefer geometries in which radial speeds are large and power is spared,
-		// but not by so much that a cell at the edge is never looked at.
-		q := 1.0
-		if sg > 0.8 || sg < 0.17 {
-			q = 0.75
+		// Prefer near cells, where a dwell gives cleaner profiles, and geometries in
+		// which radial speeds are large; but not by so much that a cell at the edge
+		// is never looked at.
+		q := min(1, 1500e3/dist)
+		if sg > 0.8 {
+			q *= 0.75
 		}
 		out = append(out, view{i, dist, u, w, math.Asin(sg) / geo.Deg, q})
 	}
