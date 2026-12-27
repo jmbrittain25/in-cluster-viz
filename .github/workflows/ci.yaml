@@ -44,6 +44,21 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with: {name: "screenshots-${{ matrix.machine }}", path: "e2e-*.png", if-no-files-found: ignore}
+  # Twelve hours of the high-fidelity simulator, its tracker and the map of them.
+  files:
+    runs-on: ubuntu-latest
+    env: {RUN: demo, SPEED: "0", DURATION: 12h}
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose -f compose.hifi.yaml up -d --build
+      - name: Wait for the simulator, and until the map has read it all
+        run: |
+          timeout 15m docker compose -f compose.hifi.yaml wait simulator
+          timeout 10m bash -c 'until curl -sf localhost:8080/api/datasets | jq -e ".[] | select(.name == \"demo\" and .status == \"ready\" and .tracks > 10000)"; do sleep 5; done'
+      - run: npm install --no-save playwright@1
+      - run: VIZ_RUN=demo CHROME=/usr/bin/google-chrome node e2e/runs.cjs
+      - if: failure()
+        run: docker compose -f compose.hifi.yaml ps -a && docker compose -f compose.hifi.yaml logs --tail 40
   # The same in a real, small Kubernetes cluster.
   cluster:
     runs-on: ubuntu-latest
