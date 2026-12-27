@@ -52,6 +52,7 @@ type part struct {
 	only  bool    // paint only where grows is there
 	over  material
 	solid bool // replaces what is there even if that is higher
+	aloft bool // held up in the air with nothing below, such as rotor blades
 }
 
 func (p *part) top() float64 {

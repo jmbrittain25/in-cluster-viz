@@ -16,7 +16,7 @@ type cloudField struct {
 
 func newClouds(s *scene) cloudField {
 	r := s.rand(3)
-	c := cloudField{none: s.weather.Cloud < 0.02, oe: r.Float64() * 6000, on: r.Float64() * 6000, metres: 5}
+	c := cloudField{none: s.weather.Cloud < 0.02, oe: r.Float64() * 6000, on: r.Float64() * 6000, metres: 9}
 	// The noise is normal, so its quantile gives the wanted share.
 	c.edge = float32(-math.Sqrt2 * math.Erfinv(2*min(0.995, max(0.005, s.weather.Cloud))-1))
 	h := 900 + 1400*r.Float64() // metres
@@ -35,8 +35,8 @@ func (c *cloudField) thick(e, n float64) float32 {
 	}
 	t := shared().fractal
 	e, n = (e+c.oe)/c.metres, (n+c.on)/c.metres
-	v := t.at(e, n) + 0.12*t.at(e*5, n*5) - c.edge
-	v = max(0, min(1, v/0.45+0.25))
+	v := t.at(e, n) + 0.06*t.at(e*7, n*7) + 0.03*t.at(n*23, e*23) - c.edge
+	v = max(0, min(1, v/0.55+0.3))
 	return v * v * (3 - 2*v)
 }
 
@@ -44,6 +44,17 @@ func (c *cloudField) thick(e, n float64) float32 {
 // how much of the sun is lost to cloud.
 func (c *cloudField) at(e, n float64) (under, shade float32) {
 	return c.thick(e+c.seen[0], n+c.seen[1]), 0.85 * c.thick(e+c.dark[0], n+c.dark[1])
+}
+
+// relief is how much brighter a cloud is at a place for facing the sun there: the
+// change of its thickness towards the sun.
+func (c *cloudField) relief(e, n float64) float32 {
+	const step = 60 // metres
+	k := step / math.Hypot(c.dark[0], c.dark[1])
+	e, n = (e+c.seen[0]+c.oe)/c.metres, (n+c.seen[1]+c.on)/c.metres
+	t := shared().fractal
+	d := t.at(e, n) - t.at(e+c.dark[0]*k/c.metres, n+c.dark[1]*k/c.metres) + 0.1*t.at(e*7, n*7)
+	return 3 * d / (1 + 1.5*max(d, -d))
 }
 
 // share is the part of an image that cloud covers.
@@ -72,10 +83,11 @@ func (s *scene) expose(img []float32) []uint16 {
 	if !s.clouds.none {
 		const every = 8
 		g := n/every + 2
-		under, shade := make([]float32, g*g), make([]float32, g*g)
+		under, shade, relief := make([]float32, g*g), make([]float32, g*g), make([]float32, g*g)
 		for y := range g {
 			for x := range g {
 				under[y*g+x], shade[y*g+x] = s.clouds.at(s.ground(float64(x*every), float64(y*every)))
+				relief[y*g+x] = s.clouds.relief(s.ground(float64(x*every), float64(y*every)))
 			}
 		}
 		for y := range n {
@@ -91,7 +103,7 @@ func (s *scene) expose(img []float32) []uint16 {
 					*p *= 1 - d*sun/(sun+skylight)
 				}
 				if c := mix(under); c > 0 {
-					*p = *p*(1-c)*(1-c) + (0.35+0.4*c)*(sun+skylight)*c
+					*p = *p*(1-c)*(1-c) + (0.3+0.35*c*c)*(1+0.25*mix(relief))*(sun+skylight)*c
 				}
 			}
 		}

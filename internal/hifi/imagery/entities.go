@@ -266,7 +266,7 @@ func aircraft(b *body, r *rand.Rand, class string, l, w, h, speed float64) {
 	}
 	prop := func(x, y, rad, z float64) {
 		for _, k := range []float64{-1, 1} {
-			b.line(x, k*y-rad, x, k*y+rad, 0.35, z, 0.2)
+			b.line(x, k*y-rad, x, k*y+rad, 0.3, z, 0.15).aloft = true
 			if y == 0 {
 				return
 			}
@@ -276,8 +276,8 @@ func aircraft(b *body, r *rand.Rand, class string, l, w, h, speed float64) {
 	case "airliner", "widebody":
 		rad := l * 0.051
 		z := l * 0.05
-		b.wings(l*0.105, light*0.62, wing{l * 0.17, -l * 0.09, -l*0.13 + l*0.02, -l * 0.175, s})
-		b.wings(l*0.105, light*0.6, wing{l * 0.02, -l * 0.10, -l * 0.07, -l * 0.105, s * 0.36}) // the straight back edge near the root
+		b.wings(l*0.105, light*0.62, wing{l * 0.16, -l * 0.02, -l * 0.115, -l * 0.155, s})
+		b.wings(l*0.105, light*0.6, wing{l * 0.05, -l * 0.075, -l * 0.01, -l * 0.075, s * 0.36}) // the straight back edge near the root
 		b.wings(l*0.16, light*0.65, wing{-l * 0.375, -l * 0.465, -l * 0.445, -l * 0.485, s * 0.37})
 		engine(l*0.02, l*0.135, s*0.33, l*0.030, l*0.03, light*0.8)
 		b.fuselage(l, rad, z, rad*2, light, 0.13, 0.33)
@@ -356,7 +356,7 @@ func aircraft(b *body, r *rand.Rand, class string, l, w, h, speed float64) {
 			a := r.Float64() * math.Pi / 2
 			for i := range 4 {
 				sn, cs := math.Sincos(a + float64(i)*math.Pi/2)
-				b.line(l*0.05, 0, l*0.05+s*cs, s*sn, 0.45, h*0.95, 0.15)
+				b.line(l*0.05, 0, l*0.05+s*cs, s*sn, 0.4, h*0.95, 0.14).aloft = true
 			}
 		}
 	}

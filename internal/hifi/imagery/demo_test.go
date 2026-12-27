@@ -92,6 +92,78 @@ func gallery(s *scene) {
 var gallerySite = world.Site{ID: "T", Name: "Test", Kind: world.Airfield, Radius: 300, Shapes: []world.Shape{
 	{Kind: "apron", Poly: box(0, 65, 520, 340)}, {Kind: "water", Poly: box(0, -190, 520, 170)}}}
 
+// demoPort and demoField are sites with one of everything.
+func demoPort() (*world.Site, func(*scene)) {
+	st := &world.Site{ID: "P", Name: "Demo port", Kind: world.Port, Radius: 900}
+	add := func(kind string, h float64, p [][2]float64) {
+		st.Shapes = append(st.Shapes, world.Shape{Kind: kind, Poly: p, Height: h})
+	}
+	add("land", 0, box(0, 600, 3000, 1200))
+	add("water", 0, box(0, -700, 3000, 1400))
+	add("quay", 3, box(0, 30, 1100, 80))
+	add("breakwater", 4, [][2]float64{{-650, -500}, {300, -560}, {300, -545}, {-650, -485}})
+	add("containers", 13, box(-250, 180, 560, 190))
+	add("yard", 0, box(230, 170, 340, 190))
+	add("road", 0, box(0, 300, 1500, 14))
+	add("building", 9, box(200, 380, 90, 45))
+	add("building", 14, box(330, 390, 60, 30))
+	add("hangar", 14, box(80, 380, 100, 50))
+	for i := range 8 {
+		c := [2]float64{450 + float64(i%4)*60, 180 + float64(i/4)*60}
+		add("tank", 15, box(c[0], c[1], 44, 44))
+	}
+	for i := range 4 {
+		add("crane", 55, box(-400+float64(i)*90, 5, 26, 100))
+	}
+	add("trees", 9, box(-500, 400, 200, 120))
+	return st, func(s *scene) {
+		put(s, 1, "container_ship", -300, -33, 90, 0)
+		put(s, 2, "bulk_carrier", 60, -30, 270, 0)
+		put(s, 3, "tanker", 330, -35, 90, 0)
+		put(s, 4, "ferry", 100, -300, 60, 5)
+		put(s, 5, "fishing_boat", -200, -330, 130, 4)
+		put(s, 6, "tanker", -450, -260, 20, 0)
+		put(s, 7, "patrol_boat", 450, -350, 200, 11)
+		for i := range 60 {
+			put(s, 10+i, []string{"car", "tractor_trailer", "box_truck", "pickup"}[i%4], 80+float64(i%12)*24, 100+float64(i/12)*30, 90, 0)
+		}
+		for i := range 20 {
+			put(s, 100+i, []string{"car", "tractor_trailer"}[i%2], -700+float64(i)*70, 297, 90, 14)
+		}
+	}
+}
+
+func demoField() (*world.Site, func(*scene)) {
+	st := &world.Site{ID: "A", Name: "Demo airfield", Kind: world.Airfield, Radius: 1200}
+	add := func(kind string, h float64, p [][2]float64) {
+		st.Shapes = append(st.Shapes, world.Shape{Kind: kind, Poly: p, Height: h})
+	}
+	add("land", 0, box(0, 0, 4000, 4000))
+	add("runway", 0, box(-100, -300, 2600, 45))
+	add("taxiway", 0, box(0, -120, 2400, 23))
+	add("taxiway", 0, box(-300, -210, 23, 180))
+	add("apron", 0, box(50, 30, 900, 270))
+	add("building", 18, box(50, 210, 500, 50))
+	add("hangar", 18, box(560, 100, 80, 70))
+	add("hangar", 18, box(560, 0, 80, 70))
+	add("road", 0, box(50, 270, 1500, 12))
+	add("yard", 0, box(50, 330, 300, 90))
+	return st, func(s *scene) {
+		for i, id := range []string{"airliner", "airliner", "widebody", "airliner", "turboprop", "business_jet", "airliner", "transport"} {
+			put(s, i, id, -330+float64(i)*88, 140, 0, 0)
+		}
+		for i, id := range []string{"fighter", "fighter", "helicopter", "drone", "light_aircraft", "seaplane", "fighter"} {
+			put(s, 20+i, id, -330+float64(i)*50, -40, 20, 0)
+		}
+		put(s, 40, "airliner", -500, -300, 90, 60)
+		for i := range 40 {
+			put(s, 50+i, "car", -80+float64(i%20)*6, 310+float64(i/20)*30, 0, 0)
+		}
+		f := put(s, 41, "airliner", 500, -300, 90, 75)
+		f.above = 90
+	}
+}
+
 // TestDump draws scenes to look at: IMAGERY_OUT=/tmp/x go test -run Dump
 func TestDump(t *testing.T) {
 	dir := os.Getenv("IMAGERY_OUT")
@@ -119,5 +191,11 @@ func TestDump(t *testing.T) {
 		s := tryScene(kind, &st, 1100, 0.5, 100, 25, 32, 160, 0)
 		gallery(s)
 		save("gallery-"+kind, s)
+		for name, f := range map[string]func() (*world.Site, func(*scene)){"port": demoPort, "field": demoField} {
+			st, fill := f()
+			s := tryScene(kind, st, 3072, 0.5, 100, 28, 30, 155, map[string]float64{"port": 0, "field": 0.35}[name])
+			fill(s)
+			save(name+"-"+kind, s)
+		}
 	}
 }

@@ -65,7 +65,7 @@ func doubles(id uint16, v ...float64) tag {
 	return tag{id, double, uint32(len(v)), b}
 }
 
-// Encode makes the file: deflate with horizontal differences, tiles of 256 pixels.
+// Encode makes the file: tiles of 256 pixels, packed with deflate.
 func Encode(m *Image) ([]byte, error) {
 	if len(m.Pix) != m.Width*m.Height || m.Width < 1 || m.Height < 1 {
 		return nil, fmt.Errorf("geotiff: %d pixels for %d by %d", len(m.Pix), m.Width, m.Height)
@@ -73,9 +73,15 @@ func Encode(m *Image) ([]byte, error) {
 	nx, ny := (m.Width+tile-1)/tile, (m.Height+tile-1)/tile
 	parts := make([][]byte, nx*ny)
 	raw := make([]byte, tile*tile*2)
-	z, err := zlib.NewWriterLevel(nil, 1)
+	z, err := zlib.NewWriterLevel(nil, zlib.HuffmanOnly)
 	if err != nil {
 		return nil, err
+	}
+	// Differences between neighbours pack better, unless it is speckle: then most
+	// values fit in one byte while half of the differences are negative.
+	predictor := uint16(2)
+	if m.Bits > 12 {
+		predictor = 1
 	}
 	total := 0
 	for i := range parts {
@@ -87,7 +93,9 @@ func Encode(m *Image) ([]byte, error) {
 			for x := range tile {
 				v := row[min(x0+x, m.Width-1)]
 				d := v - last
-				last = v
+				if predictor == 2 {
+					last = v
+				}
 				o := (y*tile + x) * 2
 				raw[o], raw[o+1] = byte(d), byte(d>>8)
 			}
@@ -109,7 +117,7 @@ func Encode(m *Image) ([]byte, error) {
 	tags := []tag{
 		longs(256, uint32(m.Width)), longs(257, uint32(m.Height)), shorts(258, 16), shorts(259, 8), shorts(262, 1),
 		{270, ascii, uint32(len(m.Description) + 1), append(append([]byte{}, m.Description...), 0)},
-		shorts(277, 1), shorts(281, uint16(1<<m.Bits-1)), shorts(284, 1), shorts(317, 2),
+		shorts(277, 1), shorts(281, uint16(1<<m.Bits-1)), shorts(284, 1), shorts(317, predictor),
 		longs(322, tile), longs(323, tile),
 		longs(324, make([]uint32, len(parts))...), longs(325, make([]uint32, len(parts))...),
 		shorts(339, 1),

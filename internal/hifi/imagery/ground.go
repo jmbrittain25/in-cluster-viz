@@ -95,7 +95,15 @@ func newLayout(st *world.Site, f *frame) *layout {
 	return l
 }
 
-func (l *layout) add(b *body) { l.parts = append(l.parts, b.parts...) }
+func (l *layout) add(b *body) {
+	for _, p := range b.parts {
+		if p.aloft {
+			l.floats = append(l.floats, p)
+		} else {
+			l.parts = append(l.parts, p)
+		}
+	}
+}
 
 // fields divides the country around into plots, by splitting a large square
 // again and again.
@@ -142,6 +150,7 @@ func (l *layout) plot(b *body, w, h float64, r *rand.Rand, town float64) {
 				p.n = [2]float64{b.se, b.sn}
 			}
 		}
+		l.add(b)
 	}
 	switch k := r.Float64(); {
 	case k < town:
@@ -151,14 +160,14 @@ func (l *layout) plot(b *body, w, h float64, r *rand.Rand, town float64) {
 		paint(crop, 0.11+0.08*r.Float64(), 0.05+0.1*r.Float64(), 2+4*r.Float64())
 	case k < town+0.5:
 		paint(soil, 0.17+0.14*r.Float64(), 0.03+0.08*r.Float64(), 1.5+4*r.Float64())
-	case k < town+0.65:
+	case k < town+0.62:
 		// An orchard, such as olives: trees in rows.
 		paint(soil, 0.2+0.08*r.Float64(), 0, 0)
 		gap := 6 + 4*r.Float64()
 		for x := -w/2 + 5; x < w/2-4; x += gap {
 			for y := -h/2 + 5; y < h/2-4; y += gap {
-				if r.Float64() < 0.92 {
-					l.tree(b.at(x+r.Float64(), y+r.Float64()), 1.6+0.9*r.Float64(), 3+1.5*r.Float64())
+				if r.Float64() < 0.9 {
+					l.tree(b.at(x+1.6*r.Float64(), y+1.6*r.Float64()), 1.6+0.9*r.Float64(), 3+1.5*r.Float64())
 				}
 			}
 		}
@@ -274,10 +283,10 @@ func (l *layout) shape(s world.Shape, r *rand.Rand) {
 		b.mat = concrete
 		slab := 7.5
 		for x := -g.a + slab; x < g.a; x += slab {
-			line(x-0.06, x+0.06, -g.b, g.b, 0.19)
+			line(x-0.15, x+0.15, -g.b, g.b, 0.232)
 		}
 		for y := -g.b + slab; y < g.b; y += slab {
-			line(-g.a, g.a, y-0.06, y+0.06, 0.19)
+			line(-g.a, g.a, y-0.15, y+0.15, 0.232)
 		}
 		// Patches of newer concrete and stains of oil and rubber.
 		for range int(g.a * g.b / 500) {
@@ -285,9 +294,9 @@ func (l *layout) shape(s world.Shape, r *rand.Rand) {
 			x, y = math.Floor(x/slab)*slab, math.Floor(y/slab)*slab
 			line(x, x+slab*float64(1+r.IntN(3)), y, y+slab, 0.22+0.09*r.Float64())
 		}
-		for range int(g.a * g.b / 400) {
-			p := b.disc((2*r.Float64()-1)*g.a, (2*r.Float64()-1)*g.b, 0.4+1.4*r.Float64(), 0, 0.17)
-			p.profile = decal
+		for range int(g.a * g.b / 900) {
+			x, y, q := (2*r.Float64()-1)*g.a, (2*r.Float64()-1)*g.b, 0.4+1.1*r.Float64()*r.Float64()
+			b.slab(0, 0.2+0.04*r.Float64(), [2]float64{x - q, y}, [2]float64{x - q*r.Float64(), y + q}, [2]float64{x + 2*q*r.Float64(), y + q*r.Float64()}, [2]float64{x + q, y - q}).profile = decal
 		}
 	case "road":
 		area(asphalt, 0.12, 0)

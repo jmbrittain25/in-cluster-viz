@@ -19,8 +19,8 @@ const (
 type surface struct{ large, middle, grain float32 }
 
 var looks = [materials]surface{
-	water: {0, 0, 0}, foam: {0.1, 0.35, 0.3}, grass: {0.14, 0.12, 0.08}, soil: {0.12, 0.09, 0.06}, crop: {0.10, 0.07, 0.08},
-	scrub: {0.2, 0.2, 0.12}, tree: {0.1, 0.1, 0.25}, asphalt: {0.09, 0.05, 0.04}, concrete: {0.08, 0.06, 0.03}, gravel: {0.14, 0.1, 0.07},
+	water: {0, 0, 0}, foam: {0.1, 0.35, 0.3}, grass: {0.14, 0.12, 0.08}, soil: {0.06, 0.09, 0.06}, crop: {0.05, 0.08, 0.08},
+	scrub: {0.10, 0.2, 0.14}, tree: {0.1, 0.1, 0.25}, asphalt: {0.09, 0.05, 0.04}, concrete: {0.08, 0.06, 0.03}, gravel: {0.08, 0.1, 0.07},
 	rock: {0.1, 0.15, 0.4}, roof: {0.07, 0.06, 0.04}, metal: {0.03, 0.04, 0.03}, target: {0.02, 0.02, 0.02},
 }
 
@@ -98,7 +98,7 @@ func (s *scene) populate(l *layout) (flying []part) {
 		if a.speed > 1 && l.wet(a.e, a.n) {
 			l.parts = append(l.parts, wake(a)...)
 		}
-		l.parts = append(l.parts, b.parts...)
+		l.add(b)
 	}
 	return flying
 }
@@ -137,9 +137,9 @@ func wake(a *actor) []part {
 	k := math.Tan(19.5 * geo.Deg)
 	for i := range pieces {
 		t0, t1 := float64(i)/pieces, float64(i+1)/pieces
-		x0, x1 := long*t0*0.8, long*t1*0.8
-		wide := 0.8 + 0.05*w
-		b.both(0, 0.035+0.4*white*math.Pow(1-t0, 1.5), [2]float64{l*0.45 - x0, w*0.2 + x0*k}, [2]float64{l*0.45 - x1, w*0.2 + x1*k},
+		x0, x1 := long*t0*0.5, long*t1*0.5
+		wide := 1.5 + 0.12*w + 3*t0
+		b.both(0, 0.034+0.13*white*math.Pow(1-t0, 2), [2]float64{l*0.45 - x0, w*0.2 + x0*k}, [2]float64{l*0.45 - x1, w*0.2 + x1*k},
 			[2]float64{l*0.45 - x1, w*0.2 + x1*k + wide}, [2]float64{l*0.45 - x0, w*0.2 + x0*k + wide})
 	}
 	for i := range b.parts {

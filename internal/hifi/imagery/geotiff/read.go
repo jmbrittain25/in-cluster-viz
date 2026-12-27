@@ -16,6 +16,7 @@ import (
 type file struct {
 	w, h, bits, tw, th int
 	affine             [6]float64
+	plain              bool // pixels are stored as they are, not as differences
 	desc               []byte
 	tiles              [][]byte
 }
@@ -112,7 +113,7 @@ func open(b []byte) (*file, error) {
 		}
 	}
 	const most = 1 << 15 // pixels a side: enough here, and keeps a broken file from taking all memory
-	if depth != 16 || compression != 8 || predictor != 2 || f.w < 1 || f.h < 1 || f.w > most || f.h > most ||
+	if depth != 16 || compression != 8 || predictor < 1 || predictor > 2 || f.w < 1 || f.h < 1 || f.w > most || f.h > most ||
 		f.tw < 16 || f.th < 16 || f.tw > 4096 || f.th > 4096 {
 		return nil, errBad
 	}
@@ -120,6 +121,7 @@ func open(b []byte) (*file, error) {
 	if len(offsets) != nt || len(counts) != nt {
 		return nil, errBad
 	}
+	f.plain = predictor == 1
 	f.tiles = make([][]byte, nt)
 	for i := range f.tiles {
 		if uint64(offsets[i])+uint64(counts[i]) > uint64(len(b)) {
@@ -146,7 +148,10 @@ func (f *file) tile(i int) ([]uint16, error) {
 		var v uint16
 		for x := range f.tw {
 			j := y*f.tw + x
-			v += uint16(raw[2*j]) | uint16(raw[2*j+1])<<8
+			d := uint16(raw[2*j]) | uint16(raw[2*j+1])<<8
+			if v += d; f.plain {
+				v = d
+			}
 			out[j] = v
 		}
 	}

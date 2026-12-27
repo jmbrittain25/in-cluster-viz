@@ -22,7 +22,7 @@ const (
 	waveLength   = 299792458 / sarFrequency
 	sarLooks     = 3
 	// sarScale turns the square root of backscatter per area into numbers.
-	sarScale = 400
+	sarScale = 250
 	noiseDB  = -21 // the receiver's own noise, as backscatter per area
 	sarFine  = 1
 )
@@ -380,7 +380,11 @@ func (s *scene) targets(l *layout) (out []point) {
 		if a.speed < 1.5 && a.above == 0 {
 			b := newBody(a.e, a.n, a.Heading, base, target)
 			drawEntity(b, a.Entity, a.speed)
-			l.parts = append(l.parts, b.parts...)
+			for _, p := range b.parts {
+				if !p.aloft {
+					l.parts = append(l.parts, p)
+				}
+			}
 		} else if wet {
 			l.parts = append(l.parts, wake(a)...)
 		}
