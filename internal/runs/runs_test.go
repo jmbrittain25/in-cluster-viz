@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"runtime/pprof"
 	"slices"
 	"testing"
 	"time"
@@ -103,12 +104,14 @@ func services(t *testing.T) (context.Context, *store.Store, *objstore.Store) {
 
 func until(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for range 1200 { // a busy machine may need its time
+	for range 600 { // a busy machine may need its time
 		if ok() {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	// Tells whether the watcher hangs, and where.
+	pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
 	t.Fatal("still waiting: " + what)
 }
 

@@ -197,6 +197,22 @@ Signals are matched to an entity only when it is clear: 26 % of them on these da
 those rightly. For single detections that no track claimed, 78 % of the matches are right.
 The threshold for both asks for 90 %, so these are overconfident.
 
+### Broken or mixed up: one number decides
+
+`join` in `learned.json` is added to the worth of every match. The value 2.0 was learned and
+is used in all results above. With 0 the fusion joins less, and overall mixes up no more than the
+tracker alone does, at nearly the same identity F1. Means of the three days:
+
+| | Identity F1 | Purity | Identities per entity | Silent ground: F1, purity |
+|---|---|---|---|---|
+| Tracker alone | 0.58 | 0.91 | 3.5 | 0.29, 0.84 |
+| Careful, `join` 0 | 0.76 | 0.92 | 2.1 | 0.39, 0.81 |
+| As learned, `join` 2 | 0.77 | 0.89 | 1.9 | 0.46, 0.74 |
+
+On one day I also tried lower and higher values. With -2 purity is 0.93 and F1 0.75; with 4 purity
+is 0.81 and F1 0.73. So 0 to 2 is the range worth using. If a mix-up is worse for you than a
+gap, set it to 0.
+
 ## What to know before you rely on it
 
 - **Everything is simulated, and the library is too good.** The RCS and HRR library comes from
@@ -215,9 +231,11 @@ The threshold for both asks for 90 %, so these are overconfident.
   than that. The high end, where most matches are, is right.
 - **The place of an entity is scored kindly**: when several tracks hold parts of one entity, the
   best one counts, for the tracker and for the fusion.
-- **Work grows with the length of a run.** Eight simulated hours with about 1,700 entities replay in 5
-  minutes on 4 cores, so there is room. But hour 8 took about 90 seconds and hour 4 about 12.
-  Runs of several days need old entities to be set aside first.
+- **Long runs cost more, for a while.** An hour of about 1,700 entities takes 10 seconds at
+  first and about 2 minutes from hour 8 on, on 4 cores that also did other work. So it keeps
+  up easily, but replays of several days take hours.
+- **Both get worse over longer times.** Over 14 hours identity F1 is 0.47 for the tracker and
+  0.70 with fusion, and silent aircraft gain nothing any more (0.40 in both).
 - **The score for the tracker works inside one process only.** For another process it needs a
   small service around `Engine.Score`.
 - **The map does not show fused tracks yet.** It reads the tracker's output prefix.
@@ -240,6 +258,6 @@ The threshold for both asks for 90 %, so these are overconfident.
 1. Do your tracker's outputs list the detections behind each track point? The fusion needs that.
 2. Can your tracker take one extra number in its score, and in which process does it run?
 3. Does it put out alternatives (its other hypotheses)? The fusion could start from those.
-4. What is worse for you: one entity in two parts, or two entities mixed into one? One number
-   sets this (`join` in `learned.json`).
+4. What is worse for you: one entity in two parts, or two entities mixed into one? I would
+   use `join` 0 if you act on single identities, and 2 if you look for patterns.
 5. How long must an entity be remembered? Now a silent one is matched over gaps up to 12 hours.
