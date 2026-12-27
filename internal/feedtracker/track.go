@@ -21,6 +21,7 @@ type measurement struct {
 	cov           geo.Cov3 // local axes
 	vel           [3]velocity
 	radar         bool
+	dwell         uint64 // hash of its id
 }
 
 // velocity is one measured component: along a direction in local axes.
@@ -217,9 +218,12 @@ func (t *track) match(o *observation) (m match) {
 	m.logL = math.Inf(1)
 	for j := max(i, 0); j <= i+1 && j < len(t.past); j++ {
 		e := t.past[j].after.estimate()
-		p := e.domain[o.kind]*o.sure + (1-e.domain[o.kind])*(1-o.sure)/2
-		if o.kind == wire.Unknown {
-			p = 1
+		p := 1.0
+		if o.kind != wire.Unknown {
+			p = e.domain[o.kind]*o.sure + (1-e.domain[o.kind])*(1-o.sure)/2
+			if p < 0.5 {
+				p = max(p, t.crosses(&e, o.kind)) // some things change domain
+			}
 		}
 		e.predict(dynamicsFor(e.kind(), o.kind), o.t)
 		d2, l := e.correct(o)
@@ -234,6 +238,19 @@ func (t *track) match(o *observation) (m match) {
 	return
 }
 
+// crosses is the chance that a track is of a class that also moves in domain k,
+// other than the one that it is in now.
+func (t *track) crosses(e *estimate, k wire.Kind) float64 {
+	b, _ := t.identity(e)
+	p := 0.0
+	for i, w := range b.probabilities() {
+		if c := &classList[i]; c.Also != wire.Unknown && (c.Kind == k || c.Also == k) {
+			p += w / 2
+		}
+	}
+	return p
+}
+
 // radarNear says whether radar saw it within some seconds of s.
 func (t *track) radarNear(s, within float64) bool {
 	for i := t.before(s + within); i >= 0 && t.past[i].m.t >= s-within; i-- {
@@ -244,21 +261,46 @@ func (t *track) radarNear(s, within float64) bool {
 	return false
 }
 
-// classes combines what was gathered on the class with the domain it moves in
-// and the highest speed it reached.
-func (t *track) classes(e *estimate) belief {
-	b := slices.Clone(t.belief)
+// together says whether one dwell saw both tracks.
+func (t *track) together(o *track) bool {
+	for i, j := 0, 0; i < len(t.past) && j < len(o.past); {
+		a, b := &t.past[i].m, &o.past[j].m
+		switch {
+		case a.radar && b.radar && a.dwell == b.dwell:
+			return true
+		case a.t < b.t:
+			i++
+		default:
+			j++
+		}
+	}
+	return false
+}
+
+// identity combines what was gathered on the class with the domain it moves in
+// and the highest speed it reached. It gives both the classes and the domain:
+// what reflects like a tanker is no lorry, whatever the radar searched for.
+func (t *track) identity(e *estimate) (belief, wire.Kind) {
+	b := make(belief, len(classList))
+	var sum [4]float64
 	for i := range b {
 		c := &classList[i]
-		p := 0.0
+		all := 0.0
 		for _, k := range kinds {
-			p += e.domain[k] * kindIs(c, k)
+			p := math.Exp(t.belief[i]) * (e.domain[k] + 1e-4) * kindIs(c, k) * (speedFit(c, k, t.fastest) + 1e-3)
+			sum[k] += p
+			all += p
 		}
-		b[i] += math.Log(p + 1e-6)
-		b[i] += math.Log(speedFit(c, e.kind(), t.fastest) + 1e-3)
+		b[i] = math.Log(all + 1e-30)
 	}
 	b.settle()
-	return b
+	best := wire.Ground
+	for _, k := range kinds {
+		if sum[k] > sum[best] {
+			best = k
+		}
+	}
+	return b, best
 }
 
 // join makes one track of two that are the same thing: the past of both,
@@ -289,9 +331,9 @@ func join(a, b *track) (keep, gone *track) {
 
 // point describes the track for the output. s is the time of the state.
 func (t *track) point(e estimate, status string) feed.TrackPoint {
-	k := e.kind()
+	b, k := t.identity(&e)
 	g := e.merged()
-	p := feed.TrackPoint{Classes: t.classes(&e).guesses(), Name: t.name, Status: status, Hits: t.hits, Sources: t.sources}
+	p := feed.TrackPoint{Classes: b.guesses(), Name: t.name, Status: status, Hits: t.hits, Sources: t.sources}
 	if t.address != "" {
 		p.Names = []string{t.address}
 	}
@@ -301,9 +343,9 @@ func (t *track) point(e estimate, status string) feed.TrackPoint {
 		if k == wire.Air {
 			ahead = []float64{2, 5, 10, 15}
 		}
-		from := e.t
+		from, motion := e.t, e.kind()
 		for _, m := range ahead {
-			e.predict(k, from+m*60)
+			e.predict(motion, from+m*60)
 			g := e.merged()
 			p.Projected = append(p.Projected, g.state(e.t))
 		}
