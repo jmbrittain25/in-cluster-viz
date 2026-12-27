@@ -44,7 +44,7 @@ Measured on 4 shared cores with S3 and ClickHouse on the same machine.
 | Run started over; run deleted (same test) | replaced; gone from the list | |
 | `e2e/runs.cjs` in Chromium: layers, time modes, a click on an item of each feed, windows, tracks, activity | pass | |
 | The same: following, pausing and resuming a running simulation | pass | |
-| `e2e/page.cjs` on a recording: 6 of its 7 tests | pass | |
+| `e2e/page.cjs` on a recording: 6 of its 7 tests; two of them (loading from the menu, finding a track) only before the last merge | pass | |
 
 The restart test found an error: a watcher stopped in its first second stored track points twice. It now always compares with what is stored, and removes rows of a half-finished insert.
 
