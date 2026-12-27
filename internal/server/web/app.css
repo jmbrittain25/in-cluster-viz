@@ -87,6 +87,7 @@ input[type=checkbox] { flex: none; width: 15px; height: 15px; margin: 0; accent-
 #details { position: absolute; z-index: 900; top: 56px; right: 12px; width: 296px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; max-height: calc(100% - 230px); overflow: auto; }
 #details h2 { margin: 0 28px 0 0; font-size: 15px; overflow-wrap: anywhere; }
 #details h2 + p { margin: 0 0 8px; color: var(--soft); }
+#details .sort { margin: 10px 0 2px; font-size: 12px; font-weight: 600; color: var(--soft); }
 #details dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
 #details dt { color: var(--soft); }
 #details dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

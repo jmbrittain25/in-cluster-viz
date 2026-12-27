@@ -15,7 +15,7 @@ export class Items {
   closeTop() { return this.wins.close(); }
 
   async open(id, near) {
-    const w = this.wins.open(id, 'Loading…', near), ds = this.on.ds();
+    const w = this.wins.open(id, 'Loading…', near, this.on.beside()), ds = this.on.ds();
     if (!w) return;
     w.body.append(el('p', { className: 'note', textContent: 'Reading the file from S3…' }));
     const src = `api/item/${ds}/${encodeURIComponent(id)}`;

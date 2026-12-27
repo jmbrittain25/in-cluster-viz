@@ -162,10 +162,8 @@ func (r *Scorer) moment(ctx context.Context, at time.Time) (bool, error) {
 		}
 		truth = slices.DeleteFunc(truth, func(o wire.Truth) bool { return at.Sub(seen[o.Object]) > Matchable })
 	}
-	byID := make(map[string]*wire.Truth, len(truth))
 	for i := range truth {
 		move(&truth[i], at)
-		byID[truth[i].Object] = &truth[i]
 	}
 	tallies := map[[2]int]*tally{}
 	get := func(k wire.Kind, lead int) *tally {
@@ -222,29 +220,33 @@ func (r *Scorer) moment(ctx context.Context, at time.Time) (bool, error) {
 	}
 	// Check the projections that were made for this moment, and for the
 	// few minutes since the last one.
+	then := map[int64]map[string]*wire.Truth{} // by the time of the look, which many share
 	for ms, gs := range due {
 		if ms > at.UnixMilli() {
 			continue
 		}
 		delete(due, ms)
 		when := time.UnixMilli(ms)
-		where := byID
-		if !when.Equal(at) {
-			then, err := st.TruthAt(ctx, r.name, when.Add(time.Second), nil)
+		look := r.lookAt(when)
+		where := then[look.UnixMilli()]
+		if where == nil {
+			ts, err := st.TruthAt(ctx, r.name, look, nil)
 			if err != nil {
 				return false, err
 			}
-			where = map[string]*wire.Truth{}
-			for i := range then {
-				move(&then[i], when)
-				where[then[i].Object] = &then[i]
+			where = make(map[string]*wire.Truth, len(ts))
+			for i := range ts {
+				where[ts[i].Object] = &ts[i]
 			}
+			then[look.UnixMilli()] = where
 		}
 		for _, g := range gs {
-			if o := where[g.object]; o != nil {
+			if state := where[g.object]; state != nil {
+				o := *state
+				move(&o, when)
 				c := get(g.kind, g.lead)
 				c.matched++
-				c.add(geo.Distance(g.p.Lon, g.p.Lat, o.Lon, o.Lat), g.p, o)
+				c.add(geo.Distance(g.p.Lon, g.p.Lat, o.Lon, o.Lat), g.p, &o)
 			}
 		}
 	}
@@ -274,6 +276,18 @@ func (r *Scorer) moment(ctx context.Context, at time.Time) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// lookAt is the moment whose newest true states serve for a projection to when.
+// The truth of a run is written on the minute, and its tracks report at any
+// second. One look for each minute then finds the same as one for each track,
+// hundreds of times faster.
+func (r *Scorer) lookAt(when time.Time) time.Time {
+	at := when.Add(time.Second)
+	if r.Seen != nil {
+		at = at.Truncate(time.Minute)
+	}
+	return at
 }
 
 func move(o *wire.Truth, at time.Time) {

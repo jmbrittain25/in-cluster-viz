@@ -1,6 +1,7 @@
 import { Slider, TaskTimeline } from './slider.js';
 import { showScores } from './scores.js';
 import { Items } from './item.js';
+import { FEED } from './kit.js';
 import { Activity } from './activity.js';
 
 const $ = id => document.getElementById(id);
@@ -680,6 +681,7 @@ if (innerWidth < 760) $('layers-toggle').click(); // a phone needs the room for 
 const box = $('details-body');
 function select(kind, id, fly) {
   if (kind === 'item') return items.open(id);
+  beneath = '';
   S.sel = kind ? `${kind}:${id}` : ''; tasksView.sel = kind === 'task' ? id : null; tasksView.draw();
   if (!kind) $('details').hidden = true;
   flying = fly || 0;
@@ -703,7 +705,7 @@ async function refreshDetails() {
     box.replaceChildren(el('h2', { textContent: e.title }), el('p', { textContent: e.note }), facts(e.facts));
     const does = el('div', { className: 'actions' });
     if (spot) does.append(el('button', { className: 'field', textContent: 'Go to it', onclick: () => flyTo(closeUp(S.sel.split(':')[0])) }));
-    if (e.start) does.append(el('button', { className: 'field', textContent: 'Go to its start', onclick: () => { goLive(false); setTime(slider.clamp(e.start + 1000)); } }));
+    if (e.start >= slider.lo && e.start <= slider.hi) does.append(el('button', { className: 'field', textContent: 'Go to its start', onclick: () => { goLive(false); setTime(slider.clamp(e.start + 1000)); } }));
     if (S.sel.startsWith('satellite:')) {
       const sat = S.sel.slice(10), only = S.sensor === sat;
       does.append(el('button', { className: 'field', textContent: only ? 'Show all measurements' : 'Only its measurements', onclick: () => onlySensor(only ? '' : sat) }));
@@ -734,8 +736,14 @@ map.on('click', async e => {
     if (first.kind !== 'measurement' && hits.filter(h => h.kind !== 'task' || first.kind === 'task').length === 1) return select(first.kind, first.id);
     if (S.sel) { S.sel = ''; settle(); }
     detailsFor++;
-    box.replaceChildren(el('h2', { textContent: 'At this point' }), el('p', { textContent: hits.length + (hits.length === 1 ? ' thing found' : ' things found') }),
-      ...hits.map(h => {
+    const most = S.set.run && hits.filter(h => h.kind !== 'task').length >= 24; // the server gives no more
+    // Under a heading for each sort of thing, the nearest sort first.
+    const sorts = new Map(), sort = h => h.feed ? FEED[h.feed][0] : { track: 'Tracks', truth: 'Truth', satellite: 'Satellites', task: 'Tasks', measurement: 'Measurements' }[h.kind];
+    for (const h of hits) sorts.set(sort(h), [...sorts.get(sort(h)) || [], h]);
+    box.replaceChildren(el('h2', { textContent: 'At this point' }), el('p', { textContent: most ? `The nearest ${hits.length} things. Zoom in to tell them apart.` : hits.length + (hits.length === 1 ? ' thing found' : ' things found') }),
+      ...most && map.getZoom() < map.getMaxZoom() ? [el('div', { className: 'actions' }, el('button', { className: 'field', textContent: 'Zoom in here', onclick: () => { $('details').hidden = true; map.setView(e.latlng, map.getZoom() + 3); } }))] : [],
+      ...[...sorts].flatMap(([name, of]) => [...sorts.size > 1 ? [el('h3', { className: 'sort', textContent: name })] : [], ...of]).map(h => {
+        if (h instanceof Element) return h;
         const b = el('button', { className: 'hit' }, h.title, el('small', { textContent: h.note }));
         b.onclick = () => h.kind === 'item' ? items.open(h.id) : h.kind === 'measurement'
           ? box.replaceChildren(el('h2', { textContent: h.title }), el('p', { textContent: h.note }), facts(h.data)) : select(h.kind, h.id);
@@ -846,10 +854,19 @@ map.on('moveend', () => { tasksView.draw(); if (S.playing) return; settle(); });
 map.on('zoomstart', () => { frame?.remove(); frame = null; if (!S.playing) setRough(false); });
 new ResizeObserver(() => map.invalidateSize({ pan: false })).observe($('map'));
 
+let beneath = '';
 const items = new Items($('windows'), {
   api, query, ds: () => S.ds, truth: () => S.layers.has('truth') && S.set?.truth > 0,
   // The item of the window in front is marked on the map.
-  mark(id) { const sel = id ? 'item:' + id : ''; if (S.sel === sel || !id && !S.sel.startsWith('item:')) return; S.sel = sel; if (id) $('details').hidden = true; S.playing || S.live || settle(); },
+  // What was selected before stays in its panel, and is selected again after.
+  mark(id) {
+    const item = S.sel.startsWith('item:');
+    if (id ? S.sel === 'item:' + id : !item) return;
+    if (id && !item) beneath = $('details').hidden ? '' : S.sel;
+    S.sel = id ? 'item:' + id : $('details').hidden ? '' : beneath;
+    S.playing || S.live || settle();
+  },
+  beside: () => $('details').hidden ? 0 : $('details').offsetWidth + 12,
   goTo(lat, lon, zoom) { map.setView([lat, lon], Math.max(map.getZoom(), zoom)); },
   goAt(t) { goLive(false); if (S.playing) togglePlay(false); setTime(slider.clamp(t)); },
   select, trouble, toast,

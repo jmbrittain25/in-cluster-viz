@@ -290,6 +290,7 @@ func (s *Server) itemHits(ctx context.Context, q *request, v store.View, lon, la
 		}
 		if h.dist <= 6 {
 			h.dist += 2
+			h.Lon, h.Lat = lon, lat // the line is long: say so here
 			near = append(near, h)
 		} else if m.Feed == feed.Imagery && inside(m.Shape.Ring, lon, lat) {
 			around = append(around, h)
