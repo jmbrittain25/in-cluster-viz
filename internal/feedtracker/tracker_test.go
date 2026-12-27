@@ -12,6 +12,7 @@ import (
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/world"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
 
@@ -154,7 +155,7 @@ func (s *scene) score(t *testing.T, ps []Point) (tracksOf map[string][]string, m
 
 func ships(n int, r *rand.Rand) (o []*thing) {
 	for i := range n {
-		o = append(o, &thing{name: fmt.Sprint("s", i), mode: "maritime", lon: 30 + r.Float64(), lat: 34 + r.Float64(), speed: 5 + 5*r.Float64(), course: r.Float64() * 6.28, length: 200, width: 30, turns: 3600})
+		o = append(o, &thing{name: fmt.Sprint("s", i), mode: "maritime", lon: 27 + r.Float64(), lat: 32.5 + r.Float64(), speed: 5 + 5*r.Float64(), course: r.Float64() * 6.28, length: 200, width: 30, turns: 3600})
 	}
 	return
 }
@@ -165,9 +166,10 @@ func TestErrorsMatchCovariance(t *testing.T) {
 		s := newScene(3)
 		var xs []*thing
 		for i := range 40 {
-			x := &thing{name: fmt.Sprint("x", i), mode: mode, lon: 28 + 0.2*float64(i), lat: 32 + 5*s.r.Float64(), speed: 5 + 4*s.r.Float64(), course: s.r.Float64() * 6.28, turns: 3600}
+			x := &thing{name: fmt.Sprint("x", i), mode: mode, lon: 24.5 + 0.1*float64(i), lat: 32.5 + s.r.Float64(), speed: 5 + 4*s.r.Float64(), course: s.r.Float64() * 6.28, turns: 3600}
 			switch mode {
-			case "ground":
+			case "ground": // in the desert
+				x.lon, x.lat = 25+0.1*float64(i), 30+0.6*s.r.Float64()
 				x.speed, x.turns = 15, 600
 			case "air":
 				x.speed, x.alt, x.turns = 200, 9000, 1200
@@ -215,8 +217,8 @@ func TestErrorsMatchCovariance(t *testing.T) {
 // Two ships whose ways cross keep their tracks.
 func TestCrossing(t *testing.T) {
 	s := newScene(5)
-	a := &thing{name: "a", mode: "maritime", lon: 30, lat: 34, speed: 8, course: math.Pi / 4}
-	b := &thing{name: "b", mode: "maritime", lon: 30.35, lat: 34, speed: 8, course: -math.Pi / 4}
+	a := &thing{name: "a", mode: "maritime", lon: 28, lat: 33, speed: 8, course: math.Pi / 4}
+	b := &thing{name: "b", mode: "maritime", lon: 28.35, lat: 33, speed: 8, course: -math.Pi / 4}
 	s.play([]*thing{a, b}, 0, 2*3600, 300)
 	ps, _ := s.track()
 	of, mixed := s.score(t, ps)
@@ -255,7 +257,7 @@ func TestLateReportNamesTrack(t *testing.T) {
 // Filtering again with a late file gives what files in time would have given.
 func TestLateEqualsInTime(t *testing.T) {
 	s := newScene(8)
-	x := &thing{name: "a", mode: "maritime", lon: 30, lat: 34, speed: 8, course: 1, turns: 1200}
+	x := &thing{name: "a", mode: "maritime", lon: 28, lat: 33, speed: 8, course: 1, turns: 1200}
 	s.play([]*thing{x}, 0, 7200, 300)
 	order(s.items)
 	mk := func(skip int) *track {
@@ -284,7 +286,7 @@ func TestDropped(t *testing.T) {
 	s := newScene(9)
 	xs := ships(2, s.r)
 	xs[1].seen = func(t float64) bool { return t < 3600 }
-	s.play(xs, 0, 8*3600, 300)
+	s.play(xs, 0, 6*3600, 300)
 	ps, tr := s.track()
 	of, _ := s.score(t, ps)
 	status := map[string]string{}
@@ -299,7 +301,7 @@ func TestDropped(t *testing.T) {
 // A seaplane that lands, and an amphibian that leaves the water, stay one track.
 func TestCrossDomain(t *testing.T) {
 	s := newScene(11)
-	x := &thing{name: "plane", mode: "air", lon: 30, lat: 34, alt: 800, speed: 70, course: 1}
+	x := &thing{name: "plane", mode: "air", lon: 28, lat: 33, alt: 800, speed: 70, course: 1}
 	s.play([]*thing{x}, 0, 1200, 60)
 	for i := range 6 { // the approach
 		x.speed, x.alt = 65-5*float64(i), 700-130*float64(i)
@@ -307,7 +309,11 @@ func TestCrossDomain(t *testing.T) {
 	}
 	x.speed, x.alt, x.mode = 12, 0, "maritime"
 	s.play([]*thing{x}, 1560, 3600, 60)
-	y := &thing{name: "amphibian", mode: "maritime", lon: 32, lat: 34, speed: 2.8, course: 2}
+	coast := 34.5 // of Cyprus, going north
+	for world.IsWater(33.2, coast) {
+		coast += 0.001
+	}
+	y := &thing{name: "amphibian", mode: "maritime", lon: 33.2, lat: coast - 0.045, speed: 2.8, course: 0}
 	s.play([]*thing{y}, 0, 1800, 120)
 	y.speed, y.mode = 9, "ground"
 	s.play([]*thing{y}, 1800, 3600, 120)

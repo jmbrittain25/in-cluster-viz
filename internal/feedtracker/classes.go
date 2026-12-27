@@ -45,7 +45,7 @@ var classIndex = func() map[string]int {
 	return o
 }()
 
-// newBelief starts from what the sensor searched for, all its classes alike.
+// newBelief takes all classes for equally likely.
 func newBelief() belief { return make(belief, len(classList)) }
 
 func (b belief) settle() {

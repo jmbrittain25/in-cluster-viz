@@ -11,6 +11,7 @@ import (
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/world"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
 
@@ -172,6 +173,43 @@ func (tr *Tracker) background(o *observation) float64 {
 	return l
 }
 
+// domainIs is the likelihood of the domains for a sensor that is mostly right
+// about one. Unknown gives them all the same.
+func domainIs(k wire.Kind, sure float64) (is [4]float64) {
+	for _, o := range kinds {
+		switch {
+		case k == wire.Unknown:
+			is[o] = 1
+		case k == o:
+			is[o] = sure
+		default:
+			is[o] = (1 - sure) / 2
+		}
+	}
+	return
+}
+
+// whereabouts tells the domain of a detection. Radar knows what flies. For the
+// rest the map decides, not the search mode: a dwell on the sea near the coast
+// sees the coast road too. The map is geography that anyone has, not truth of
+// the simulation.
+func whereabouts(mode string, lon, lat, east, north float64) (wire.Kind, [4]float64) {
+	if k := wire.ParseKind(mode); k == wire.Air {
+		return k, domainIs(k, 0.95)
+	}
+	water := 0.0
+	for _, d := range [9][2]float64{{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {0.7, 0.7}, {-0.7, 0.7}, {0.7, -0.7}, {-0.7, -0.7}} {
+		if x, y := geo.Step(lon, lat, d[0]*east, d[1]*north); world.IsWater(x, y) {
+			water += 1.0 / 9
+		}
+	}
+	k := wire.Ground
+	if water > 0.5 {
+		k = wire.Maritime
+	}
+	return k, [4]float64{wire.Ground: 0.05 + 0.9*(1-water), wire.Maritime: 0.05 + 0.9*water, wire.Air: 0.03}
+}
+
 func hash(s string) uint64 {
 	h := fnv.New64a()
 	h.Write([]byte(s))
@@ -181,8 +219,9 @@ func hash(s string) uint64 {
 func fromDetection(d *feed.Detection, l *radarLook) measurement {
 	p := &d.Position
 	r := geo.ENU(p.Lon, p.Lat)
-	m := measurement{t: seconds(d.Collected), kind: wire.ParseKind(d.Mode), sure: 0.9, lon: p.Lon, lat: p.Lat, alt: p.Alt, cov: p.ENU(), radar: true}
+	m := measurement{t: seconds(d.Collected), lon: p.Lon, lat: p.Lat, alt: p.Alt, cov: p.ENU(), radar: true}
 	m.dwell = hash(d.Dwell)
+	m.kind, m.is = whereabouts(d.Mode, p.Lon, p.Lat, math.Sqrt(m.cov[0]), math.Sqrt(m.cov[3]))
 	// The range is that of the echo as a whole, which is not the middle of the
 	// target: off by some part of its extent, by the side that the radar sees.
 	b, c := math.Sincos(l.bearing)
@@ -327,10 +366,6 @@ func trackID(letter, id string) string {
 
 func (tr *Tracker) begin(d *feed.Detection, m *measurement, l *radarLook) {
 	t := &track{id: trackID("T", d.ID), born: m.t, belief: newBelief()}
-	for i := range t.belief {
-		t.belief[i] = math.Log(kindIs(&classList[i], m.kind))
-	}
-	t.belief.settle()
 	tr.live = append(tr.live, t)
 	tr.hit(t, *m, d.ID)
 	t.belief.add(l.fit(0, 9), lookPower)
@@ -403,7 +438,7 @@ func (tr *Tracker) continues(n *track) *track {
 	e := n.now()
 	g := e.merged()
 	// The new track as one measurement of place and velocity at its latest time.
-	m := measurement{t: e.t, kind: e.kind(), sure: 0.9, lon: g.lon, lat: g.lat, alt: g.alt,
+	m := measurement{t: e.t, kind: e.kind(), is: e.domain, lon: g.lon, lat: g.lat, alt: g.alt,
 		cov: geo.Cov3{g.p[0][0], g.p[0][1], g.p[0][2], g.p[1][1], g.p[1][2], g.p[2][2]}}
 	m.vel[0] = velocity{1, 0, 0, g.v[0], math.Sqrt(g.p[3][3])}
 	m.vel[1] = velocity{0, 1, 0, g.v[1], math.Sqrt(g.p[4][4])}

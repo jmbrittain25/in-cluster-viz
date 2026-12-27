@@ -16,7 +16,7 @@ import (
 type measurement struct {
 	t             float64
 	kind          wire.Kind
-	sure          float64 // that the thing is of this kind
+	is            [4]float64 // likelihood of each domain
 	lon, lat, alt float64
 	cov           geo.Cov3 // local axes
 	vel           [3]velocity
@@ -28,7 +28,7 @@ type measurement struct {
 type velocity struct{ e, n, u, z, sigma float64 }
 
 func (m *measurement) observation() observation {
-	o := observation{t: m.t, kind: m.kind, sure: m.sure, lon: m.lon, lat: m.lat, alt: m.alt}
+	o := observation{t: m.t, kind: m.kind, is: m.is, lon: m.lon, lat: m.lat, alt: m.alt}
 	o.place(m.cov)
 	for _, v := range m.vel {
 		if v.sigma > 0 {
@@ -221,7 +221,10 @@ func (t *track) match(o *observation) (m match) {
 		was := e.kind()
 		p := 1.0
 		if o.kind != wire.Unknown {
-			p = e.domain[o.kind]*o.sure + (1-e.domain[o.kind])*(1-o.sure)/2
+			p = 0
+			for _, k := range kinds {
+				p += e.domain[k] * o.is[k]
+			}
 		}
 		before := e
 		e.predict(dynamicsFor(was, o.kind), o.t)
