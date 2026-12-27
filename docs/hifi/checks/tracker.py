@@ -42,12 +42,14 @@ def full(c):
 
 class Run:
     def __init__(self, folder):
+        self.folder = folder
         read = lambda d: pd.concat([pd.read_parquet(f) for f in sorted(glob.glob(f"{folder}/truth/{d}/*.parquet"))], ignore_index=True)
         self.links, self.states = read("links"), read("states")
         for c in ("collected", "available"):
             self.links[c] = self.links[c].dt.tz_localize(None).astype("datetime64[ms]").astype("int64") / 1000
         self.states["t"] = self.states["t"].dt.tz_localize(None).astype("datetime64[ms]").astype("int64") / 1000
         self.entities = {e["id"]: e for e in json.load(open(f"{folder}/truth/entities.json"))}
+        self.entities_kind = {e["class"]: e["kind"] for e in self.entities.values()}
         rows, self.sources = [], []
         proj = []
         for line in open(f"{folder}/points.jsonl"):
