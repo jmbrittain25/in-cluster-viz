@@ -364,7 +364,7 @@ func (g *group) direction(f *feed.Signal, st *world.State, h heard, pos geo.Vec3
 // If it could be of two sorts, the spreads are mixed.
 func priorOf(gs []feed.Guess) prior {
 	spread := map[string][3]float64{ // height, speed, climb; one sigma
-		"maritime": {30, 6, 0.3}, "ground": {900, 7, 0.3}, "air": {8500, 145, 5}, "any": {5000, 80, 3}}
+		"maritime": {30, 6, 0.3}, "ground": {900, 7, 0.3}, "air": {11000, 220, 8}, "any": {5000, 80, 3}}
 	var sum float64
 	var v [3]float64
 	for _, x := range gs {
