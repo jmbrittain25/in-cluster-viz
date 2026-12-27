@@ -26,7 +26,7 @@ services:
   # it was when started again, and ends when the scenario does.
   simulator:
     <<: *app
-    command: ["sim", "hifi", "-speed", "${SPEED:-60}", "-duration", "${DURATION:-72h}"]
+    command: ["sim", "hifi", "-speed", "${SPEED:-60}", "-duration", "${DURATION:-72h}", "-seed", "${SEED:-1}"]
     restart: on-failure
     mem_limit: 2g
     depends_on:

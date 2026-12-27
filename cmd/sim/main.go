@@ -82,6 +82,7 @@ func main() {
 		name := fs.String("run", env("RUN_PREFIX", "runs/demo"), "where in the bucket to write the run")
 		duration := fs.Duration("duration", 0, "length in simulated time (default from the settings, 72h)")
 		speed := fs.Float64("speed", -1, "simulated seconds per second; 0 is as fast as possible (default from the settings, 60)")
+		seed := fs.Uint64("seed", 0, "number that the scenario follows from (default from the settings, 1)")
 		fresh := fs.Bool("fresh", false, "remove what the run holds and start it over")
 		fs.Parse(os.Args[2:])
 		var cfg run.Config
@@ -90,6 +91,9 @@ func main() {
 		}
 		if *duration > 0 {
 			cfg.Duration = *duration
+		}
+		if *seed > 0 {
+			cfg.Seed = *seed
 		}
 		if *speed >= 0 {
 			cfg.Speed = *speed

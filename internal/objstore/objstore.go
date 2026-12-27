@@ -74,7 +74,12 @@ func (s *Store) EnsureBucket(ctx context.Context) error {
 	if err != nil || ok {
 		return err
 	}
-	return s.c.MakeBucket(ctx, s.Bucket, minio.MakeBucketOptions{Region: s.Region})
+	err = s.c.MakeBucket(ctx, s.Bucket, minio.MakeBucketOptions{Region: s.Region})
+	switch minio.ToErrorResponse(err).Code {
+	case "BucketAlreadyOwnedByYou", "BucketAlreadyExists": // another program was quicker
+		return nil
+	}
+	return err
 }
 
 func (s *Store) Put(ctx context.Context, key string, data []byte) error {
