@@ -36,6 +36,21 @@ Then choose the dataset menu at the top left, "Load a recording", and pick it.
 `docker compose down` stops everything and keeps the data; add `-v` to remove
 the data too.
 
+## The high-fidelity simulator
+
+A second, richer simulation runs on files alone: 2,000 entities, radar detections with
+range profiles, signals, satellite images, an image classifier and self reports, one file
+for each in S3. A basic tracker answers with one file per track point, and a click on a
+measurement shows what it is.
+
+```sh
+docker compose down                                   # both use the same ports
+docker compose -f compose.hifi.yaml up -d --build
+```
+
+[The report](docs/hifi/REPORT.md) shows what is modelled, how it was checked and where it is
+weak. [FEEDS.md](docs/hifi/FEEDS.md) describes the files, for a tracker of your own.
+
 ## A five-minute tour
 
 1. **Live.** Open http://localhost:8080 and zoom in anywhere. Counts at the top say

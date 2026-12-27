@@ -50,16 +50,53 @@ received power = ERP towards the satellite - 20 log10(4πdf/c) - 3 dB polarisati
 
 ## Checks
 
-@TABLE@
+`docs/hifi/checks/sigint.py` reads the files of a run and compares them with its truth. The numbers are from a full
+run of 72 h, seed 1.
+
+| Check | Expected | Got |
+|---|---|---|
+| Files | | 114,160: 34% located, 34% with a bearing, 32% only heard |
+| Bearing error over stated sigma, rms (38,649) | 1 | 1.02 |
+| Located on the surface: within the 95% ellipse (27,435) | 95% | 97.1% |
+| Located in flight: within the 95% ellipse (11,092) | 95% | 96.1%, but fast aircraft are worse: see the audit |
+| Median error of a located emitter, surface and flying | hundreds of metres, more in flight | 343 m, 2.9 km |
+| Delay, median (5 to 95%), longest | minutes to hours | bearing 62 (27 to 165) min; located 71 (38 to 231) min; 11.5 h |
+| First guess of the kind right | most | 92.5%; 88.6% with a wrong pulse interval |
+| Files collected while the emitter was off | 0 | 0 |
+| Files from the 31 emitters that are always silent | 0 | 0 |
+| Spurious files; wrong pulse interval | 0.8%; 2% of pulse trains | 0.8%; 1.6% of all files |
+| Kinds never heard | altimeters, Ku-band terminals | the same: 0 of 281 and 0 of 237 |
 
 ## Plots
 
-@PLOTS@
+![](../plots/sigint/pass_map.png)
+What one satellite with bearings and one cluster hear in ten minutes.
+
+![](../plots/sigint/honest_errors.png)
+Errors against the stated ellipses and bearings.
+
+![](../plots/sigint/error_by_distance.png)
+Position errors grow with distance as a separate calculation says, and a little less than stated.
+
+![](../plots/sigint/parameters.png)
+Measured frequency and pulse interval by kind.
+
+![](../plots/sigint/guesses.png)
+True kind against first guess, and stated against true probability.
+
+![](../plots/sigint/delays.png)
+Delay by how much a file tells.
+
+![](../plots/sigint/who_is_heard.png)
+Files by kind of emitter, how many are heard at all, and files a day by class and owner.
+
+![](../plots/sigint/radar_trucks.png)
+Radar vehicles radiate while they stand, and are heard only then.
 
 ## Limits and choices
 
 - **Never heard**: radar altimeters (their upward lobe is some 40 dB too weak) and Ku-band terminals and links (dishes that point elsewhere). That is what the link budget says; they stay in the truth.
-- X-band radars of ships and boats look much alike: many of a ship's files name `small_boat_radar` first. The stated probabilities say so, and are about right.
+- X-band radars of ships and boats look much alike: a small boat's radar is always taken for a ship's first, with the boat's kind second. Probabilities stated between 0.3 and 0.6 are off by up to 0.2 for this reason; the high ones, three in four files, are right.
 - The position solver starts at the truth: finding the right one of several solutions is taken as solved. All of a cluster's members are taken to downlink with the first.
 - An emitter in flight that is taken for a ship's gets a small ellipse in the wrong place. Rare, real, and a trap for trackers.
 - With the height unknown, a flying emitter's position is a long thin ellipsoid from the ground up: use the whole 3D covariance, not the map ellipse.

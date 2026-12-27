@@ -52,3 +52,13 @@ func TestIdentities(t *testing.T) {
 		t.Errorf("addresses rise with the entity number in %.2f of %d pairs", share, n)
 	}
 }
+
+// Whoever begins the run outside the region says so from the first second.
+func TestAwayFromTheStart(t *testing.T) {
+	w := world(t)
+	for i, s := range w.States() {
+		if (s.Lon == -30) != s.Away() {
+			t.Errorf("%s at %.1f, %.1f is %s", w.Entities()[i].ID, s.Lon, s.Lat, s.Phase)
+		}
+	}
+}
