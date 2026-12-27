@@ -393,7 +393,11 @@ func (s *Server) clock(w http.ResponseWriter, r *http.Request) error {
 		}
 		box = []float64{min(box[0], p.Lon), min(box[1], p.Lat), max(box[2], p.Lon), max(box[3], p.Lat)}
 	}
-	return reply(w, map[string]any{"box": box, "clock": c, "stored": runs[set.Name].Stored, "status": set.Status, "message": set.Message, "wall": time.Now().UTC(), "updated": set.Updated})
+	out := map[string]any{"box": box, "clock": c, "stored": runs[set.Name].Stored, "status": set.Status, "message": set.Message, "wall": time.Now().UTC(), "updated": set.Updated}
+	if t, err := time.Parse("20060102/1504", runs[set.Name].OutMark); err == nil {
+		out["tracked"] = t // the tracker may be far behind the sensors
+	}
+	return reply(w, out)
 }
 
 // control asks a running simulation for another speed, or to pause.
