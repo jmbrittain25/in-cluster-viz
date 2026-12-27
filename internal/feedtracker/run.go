@@ -253,7 +253,8 @@ func (r *runner) process(ctx context.Context, files []feed.File) error {
 					r.skipped++
 					continue
 				}
-				if err := r.publish(gctx, r.tr.Add(v)); err != nil {
+				// Not gctx: uploads go on after this group has ended.
+				if err := r.publish(ctx, r.tr.Add(v)); err != nil {
 					return err
 				}
 			}
