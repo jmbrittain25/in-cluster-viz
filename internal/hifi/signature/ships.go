@@ -52,7 +52,7 @@ func (b *builder) hull(deck, bow float64, s skin) block {
 // house is a deckhouse with bridge wings, a mast with radars and a funnel.
 func (b *builder) house(x, z, l, w, top float64, fittings int, mean float64) {
 	s := houseSkin
-	if b.L < 60 { // small craft have few plane walls
+	if b.L < 150 { // smaller ships have few plane walls
 		s.along, s.steep = 0.04, 0.06
 	}
 	k := box(x, 0, z, l, w, top-z)
@@ -122,10 +122,12 @@ func (b *builder) containerShip() {
 				}
 			}
 			b.parts = kept
-			// Corner posts, locking bars and lashing bridges in the gaps.
-			b.corners(4, box(x-gap/2, s*width/4, deck+1, gap*0.6, width/2, 0.8*tiers*tier), 0.75)
+			// Corner posts, locking bars and lashing bridges in the gaps, and the
+			// steps between boxes of a stack, along its edges and over its top.
+			b.corners(3, box(x-gap/2, s*width/4, deck+1, gap*0.6, width/2, 0.8*tiers*tier), 0.75)
 			b.corners(3, box(x+bay/2, s*(width/2-0.2), k.hi[2]-0.6*tiers*tier, bay, 0.3, 0.6*tiers*tier), 0.55)
-			b.details(9, k, 60, 0)
+			b.corners(4, box(x+bay/2, s*width/4, k.hi[2], bay, width/2, 0.1), 0.6)
+			b.details(14, k, 60, 0)
 		}
 	}
 	b.details(24, box(0.44*b.L, 0, deck, 0.08*b.L, 0.4*b.W, 3), 25, 0) // winches at the bow
@@ -240,9 +242,11 @@ func (b *builder) fishingBoat() {
 	b.corners(12, box(-0.05*b.L, 0, deck, 0.8*b.L, 0.8*b.W, 0.2), 0.3)
 }
 
+// The sides of patrol boats and frigates lean by some 10 degrees, so that less
+// comes back by way of the sea.
 func (b *builder) patrolBoat() {
 	deck := 0.22 * b.H
-	b.hull(deck, 0.3, skin{tile: 4, along: 0.05, steep: 0.12, gain: 0.5, corner: sea, floor: 6})
+	b.hull(deck, 0.3, skin{tile: 4, along: 0.06, steep: 0.16, gain: 0.25, corner: sea, floor: 6})
 	b.house(0.05*b.L, deck, 0.34*b.L, 0.75*b.W, 0.5*b.H, 26, 2)
 	b.house(0.1*b.L, 0.5*b.H, 0.14*b.L, 0.6*b.W, 0.68*b.H, 10, 1.5)
 	b.mast(0.04*b.L, 0.68*b.H, 0.2, 2.5)
@@ -259,7 +263,7 @@ func (b *builder) patrolBoat() {
 
 func (b *builder) frigate() {
 	deck := 0.24 * b.H
-	b.hull(deck, 0.28, skin{tile: 6, along: 0.04, steep: 0.12, gain: 0.5, corner: sea, floor: 10})
+	b.hull(deck, 0.28, skin{tile: 6, along: 0.05, steep: 0.16, gain: 0.25, corner: sea, floor: 10})
 	b.house(0.1*b.L, deck, 0.2*b.L, 0.85*b.W, 0.52*b.H, 30, 6)
 	b.house(-0.02*b.L, deck, 0.09*b.L, 0.5*b.W, 0.5*b.H, 10, 5) // funnel
 	b.house(-0.2*b.L, deck, 0.22*b.L, 0.9*b.W, 0.42*b.H, 30, 6) // hangar

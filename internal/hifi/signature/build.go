@@ -117,6 +117,56 @@ func (b *builder) details(n int, k block, mean, grow float64) {
 	}
 }
 
+// surface brings details and corners that ended up inside a solid block, where
+// nothing could see them, to the nearest of its walls or its top.
+func (b *builder) surface() {
+	for i := range b.parts {
+		q := &b.parts[i]
+		if q.kind != detail && q.kind != trihedral {
+			continue
+		}
+		for range 4 { // blocks may overlap
+			n, d := vec{}, 0.0
+			for _, k := range b.blocks {
+				if d == 0 {
+					n, d = k.wayOut(q.p)
+				}
+			}
+			if d == 0 {
+				break
+			}
+			q.p = q.p.plus(d+0.02, n)
+			if q.kind == detail {
+				q.n = n.plus(0.6, q.n).unit()
+			} else if n[2] == 0 { // open to the outside
+				turn := math.Atan2(n[1], n[0]) + b.between(-0.5, 0.5) - math.Pi/4
+				s, c := math.Sincos(turn)
+				q.n, q.a = vec{c, s, 0}, vec{-s, c, 0}
+			}
+		}
+	}
+}
+
+// wayOut is the direction and distance to the nearest side or the top from a
+// place inside a block, or zero from outside.
+func (k *block) wayOut(p vec) (n vec, d float64) {
+	d = math.Inf(1)
+	for i := range 3 {
+		if p[i] <= k.lo[i] || p[i] >= k.hi[i] {
+			return vec{}, 0
+		}
+		if x := k.hi[i] - p[i]; x < d {
+			n, d = vec{}, x
+			n[i] = 1
+		}
+		if x := p[i] - k.lo[i]; x < d && i < 2 {
+			n, d = vec{}, x
+			n[i] = -1
+		}
+	}
+	return n, d
+}
+
 // corners are three-sided corners that open upwards, turned at random, as deck
 // fittings, frames and brackets make them. side is their mean size in metres.
 func (b *builder) corners(n int, k block, side float64) {
@@ -129,7 +179,7 @@ func (b *builder) corners(n int, k block, side float64) {
 // corner opens towards turn, radians from the nose to the right.
 func (b *builder) corner(p vec, turn, side float64) {
 	s, c := math.Sincos(turn - math.Pi/4)
-	b.add(part{kind: trihedral, p: p, n: vec{c, s, 0}, a: vec{-s, c, 0}, b: up, la: side, gain: 0.5, cross: 0.06})
+	b.add(part{kind: trihedral, p: p, n: vec{c, s, 0}, a: vec{-s, c, 0}, b: up, la: side, sa: 0.009, gain: 0.5, cross: 0.06})
 }
 
 // hollow is an opening such as an inlet or a cargo hold. Of the power that goes
