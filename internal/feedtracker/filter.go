@@ -35,9 +35,11 @@ type dynamics struct {
 	terrain float64   // m²/s of wander in altitude for things that follow the ground
 }
 
+// Things on the surface climb too: roads by a few percent, and ships heave with
+// the waves by some tenths of a metre a second.
 var domains = [4]dynamics{
-	wire.Ground:   {[2]motion{{14, 900, 0, 1}, {12, 90, 0, 1}}, 0.35, 180, 45, 13, 2},
-	wire.Maritime: {[2]motion{{6, 180e3, 0, 1}, {6, 1200, 0, 1}}, 0.15, 1200, 32, 7, 0},
+	wire.Ground:   {[2]motion{{14, 900, 0.7, 30}, {12, 90, 0.7, 30}}, 0.35, 180, 45, 13, 2},
+	wire.Maritime: {[2]motion{{6, 180e3, 0.3, 3}, {6, 1200, 0.3, 3}}, 0.15, 1200, 32, 7, 0},
 	wire.Air:      {[2]motion{{200, 1.5e6, 1.5, 600}, {130, 250, 7, 100}}, 0.2, 200, 450, 140, 0},
 }
 

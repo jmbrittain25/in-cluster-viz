@@ -270,7 +270,7 @@ func (tr *Tracker) assign(dets []*feed.Detection) {
 			if o.kind == wire.Air {
 				reach += 1000
 			}
-			if !t.near(o.lon, o.lat, o.t, reach) {
+			if !t.near(o.lon, o.lat, o.t, reach) || t.stillAt(o.t) {
 				continue
 			}
 			m := t.match(o)

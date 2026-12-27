@@ -22,11 +22,15 @@ func fromReport(r *feed.Report) measurement {
 	// Speed and course are as good as the receiver's: about half a metre a second.
 	m.vel[0] = velocity{1, 0, 0, r.Speed * s, 0.7}
 	m.vel[1] = velocity{0, 1, 0, r.Speed * c, 0.7}
+	m.still = r.Speed < stopped
 	if k == wire.Air {
 		m.vel[2] = velocity{0, 0, 1, r.Climb, 1.5}
 	}
 	return m
 }
+
+// stopped is the reported speed, in m/s, below which a thing stands still.
+const stopped = 0.5
 
 // solid is how close in time radar must have seen a track for a report of its
 // address to need no search for a better one.
@@ -41,7 +45,7 @@ func (tr *Tracker) report(r *feed.Report) {
 	key := r.System + "/" + r.Address
 	t := tr.byAddr[key]
 	if t == nil || !t.radarNear(m.t, solid) {
-		f := tr.fits(&o, 200, func(c *track) bool { return c.address == "" && c.radar > 0 })
+		f := tr.fits(&o, 200, func(c *track) bool { return c.address == "" && c.radar > 0 && !(m.still && c.radarAfter(m.t)) })
 		if len(f) > 0 && clearly(f) && f[0].gain > 3 && (t == nil || f[0].t.agrees(t)) {
 			found := f[0].t
 			if t != nil {
@@ -61,16 +65,14 @@ func (tr *Tracker) report(r *feed.Report) {
 			if t.strikes++; t.strikes < 2 {
 				return
 			}
-			t.address, t.name, t.system = "", "", ""
-			delete(tr.byAddr, key)
-			if t.radar == 0 {
-				tr.drop(t)
-			} else {
-				t.dirty = true
-			}
+			tr.unname(t)
 			t = nil
-		} else {
-			t.strikes = 0
+		} else if t.strikes = 0; m.still && t.radarAfter(m.t) {
+			// It stood still, yet radar saw the track go on: most likely another
+			// thing that set out from the same harbour. If it is the same after
+			// all, the next report under way joins the two again.
+			tr.unname(t)
+			t = nil
 		}
 	}
 	if t == nil {
@@ -81,6 +83,17 @@ func (tr *Tracker) report(r *feed.Report) {
 	tr.revive(t)
 	tr.hit(t, m, r.ID)
 	tr.check(t)
+}
+
+// unname takes the address from a track, which goes on if radar has seen it.
+func (tr *Tracker) unname(t *track) {
+	delete(tr.byAddr, t.address)
+	t.address, t.name, t.system = "", "", ""
+	if t.radar == 0 {
+		tr.drop(t)
+	} else {
+		t.dirty = true
+	}
 }
 
 // name gives a track what a report says about who it is.
