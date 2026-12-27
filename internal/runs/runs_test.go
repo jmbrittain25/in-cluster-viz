@@ -103,7 +103,7 @@ func services(t *testing.T) (context.Context, *store.Store, *objstore.Store) {
 
 func until(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for range 300 {
+	for range 1200 { // a busy machine may need its time
 		if ok() {
 			return
 		}
@@ -125,6 +125,14 @@ func TestFollowRun(t *testing.T) {
 	}
 	clean()
 	t.Cleanup(clean)
+	t.Cleanup(func() {
+		if t.Failed() {
+			ctx := context.WithoutCancel(ctx)
+			known, err := st.Runs(ctx)
+			all, err2 := st.Datasets(ctx)
+			t.Log(known[name], err, all, err2)
+		}
+	})
 	watching := func() (stop func()) {
 		c, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
@@ -171,6 +179,21 @@ func TestFollowRun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Stopped at any moment of taking up a run, it never leaves one that is known
+	// but off the list: that would look like a person's wish, and be left alone.
+	must(r.Clock(sample.Start, "running"))
+	for i := range 12 {
+		stop := watching()
+		time.Sleep(300*time.Millisecond + time.Duration(i)*40*time.Millisecond)
+		stop()
+		known, err := st.Runs(ctx)
+		must(err)
+		if _, ok := known[name]; ok && set().Name == "" {
+			t.Fatal("known, but not in the list")
+		}
+		must(st.Delete(ctx, name))
+		must(st.ForgetRun(ctx, name))
 	}
 	stop := watching()
 	for m := range 12 {

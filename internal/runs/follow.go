@@ -85,7 +85,12 @@ func (f *follower) follow(ctx context.Context, known *store.Run) error {
 		}
 		f.run = store.Run{Dataset: f.name, Prefix: f.prefix, Identity: id, Clock: clock, Stored: clock.Start}
 		f.set = store.Dataset{Name: f.name, Prefix: f.prefix, Status: "running", From: clock.Start, To: clock.Start, Created: time.Now().UTC()}
-		if err := errors.Join(f.st.SaveRun(ctx, f.run), f.st.SaveDataset(ctx, f.set)); err != nil {
+		// The list first. Stopped in between, a run that is known but not in the
+		// list would look like one that a person took off it, and stay away.
+		if err := f.st.SaveDataset(ctx, f.set); err != nil {
+			return err
+		}
+		if err := f.st.SaveRun(ctx, f.run); err != nil {
 			return err
 		}
 		slog.Info("following a run", "run", f.prefix, "dataset", f.name)
