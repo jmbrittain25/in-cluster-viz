@@ -330,7 +330,7 @@ func (tr *Tracker) assign(dets []*feed.Detection) {
 				if op.t == tracks[c] {
 					tr.hit(op.t, ms[j], dets[j].ID)
 					op.t.score += op.gain
-					op.t.belief.add(looks[j].fit(op.m.course, op.m.wide), lookPower)
+					op.t.belief.add(looks[j].fit(op.m.course, op.m.wide), op.t.lookPower())
 					tr.check(op.t)
 				}
 			}
@@ -338,9 +338,10 @@ func (tr *Tracker) assign(dets []*feed.Detection) {
 	}
 }
 
-// lookPower is how much one more radar look counts: looks of the same thing
-// from much the same side repeat each other.
-const lookPower = 0.3
+// lookPower is how much one more radar look says about the class: looks of the
+// same thing from much the same side repeat each other, so many looks together
+// must not outweigh a good image or the thing's own word.
+func (t *track) lookPower() float64 { return 0.5 / (1 + float64(t.radar)/3) }
 
 // resembles compares the size and strength of a detection with what the track
 // is taken for, against those of anything in the same search mode.
@@ -368,7 +369,7 @@ func (tr *Tracker) begin(d *feed.Detection, m *measurement, l *radarLook) {
 	t := &track{id: trackID("T", d.ID), born: m.t, belief: newBelief()}
 	tr.live = append(tr.live, t)
 	tr.hit(t, *m, d.ID)
-	t.belief.add(l.fit(0, 9), lookPower)
+	t.belief.add(l.fit(0, 9), t.lookPower())
 }
 
 // hit gives a measurement to a track.

@@ -60,6 +60,9 @@ func (s *scene) header(name string, collected, delay float64, x string) feed.Hea
 
 func (s *scene) detect(x *thing, t float64, dwell string) {
 	d := &feed.Detection{Header: s.header("mti", t, 3+s.r.Float64(), x.name), Mode: x.mode, Dwell: dwell, RateSigma: 0.3, RCS: 15, RCSSigma: 1, Grazing: 40}
+	if x.length > 100 {
+		d.RCS = 47
+	}
 	lon, lat := geo.Step(x.lon, x.lat, -3e5, 4e5)
 	d.Platform.Pos = geo.ToECEF(lon, lat, 5e5)
 	cov := geo.Cov3{60 * 60, 15 * 60, 0, 40 * 40, 0, 9}
@@ -390,5 +393,47 @@ func TestSameAgain(t *testing.T) {
 	}
 	if a, b := run(false), run(true); a != b || len(a) < 10000 {
 		t.Error("the points differ")
+	}
+}
+
+// An image tells the class of a ship under way, a signal supports it, and what
+// stands still at a berth becomes a track of its own at the second image.
+func TestImagesAndSignals(t *testing.T) {
+	s := newScene(14)
+	x := &thing{name: "a", mode: "maritime", lon: 28, lat: 33, speed: 7, course: 1, length: 200}
+	s.play([]*thing{x}, 0, 3600, 300)
+	cov := geo.Cov3{100, 0, 0, 100, 0, 100}
+	found := func(name string, lon, lat, at, delay, sure float64) {
+		h := s.header("cls", at, delay, name)
+		h.Feed = feed.Classification
+		s.items = append(s.items, &feed.Classified{Header: h, Position: feed.FromENU(lon, lat, 0, cov), Domain: "maritime", Length: 180, Width: 30,
+			Classes: []feed.Guess{{Name: "tanker", Prob: 0.8}, {Name: "bulk_carrier", Prob: 0.2}}, Confidence: sure})
+	}
+	found("a", x.lon, x.lat, 3600, 3000, 0.9)
+	found("berth", 28.5, 33.2, 3600, 3000, 0.6)
+	found("berth", 28.5001, 33.2, 9000, 600, 0.7)
+	h := s.header("sig", 3600, 2000, "a")
+	h.Feed = feed.Signals
+	p := feed.FromENU(x.lon+0.01, x.lat, 0, geo.Cov3{1e6, 0, 0, 1e6, 0, 1e4})
+	s.items = append(s.items, &feed.Signal{Header: h, Level: "geolocation", Position: &p, Emitters: []feed.Guess{{Name: "marine_navigation_radar_x", Prob: 0.9}}})
+	s.play([]*thing{x}, 3600, 9600, 300)
+	ps, tr := s.track()
+	last := map[string]Point{}
+	for _, p := range ps {
+		last[p.ID] = p
+	}
+	of, mixed := s.score(t, ps)
+	if len(of["a"]) != 1 || len(of["berth"]) != 1 || mixed > 0 {
+		t.Fatal(of, mixed)
+	}
+	a, b := last[of["a"][0]], last[of["berth"][0]]
+	if a.Classes[0].Name != "tanker" || a.Classes[0].Prob < 0.7 {
+		t.Error("ship under way:", a.Classes)
+	}
+	if b.Hits != 2 || b.Classes[0].Name != "tanker" || b.Kind != wire.Maritime {
+		t.Errorf("ship at berth: %+v", b)
+	}
+	if _, _, still := tr.Count(); still != 1 {
+		t.Error(still, "still objects")
 	}
 }
