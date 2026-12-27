@@ -67,7 +67,7 @@ The S3 comparison, throughput and memory were measured just before a last small 
 ## Plots
 
 ![Map](../plots/tracker/map.png)
-Tracks lie on the roads, lanes and airways. Straight orange lines across bends are gaps; the few across the sea are wrong joins.
+Tracks lie on the roads, lanes and airways. Straight orange lines across bends are gaps; the few across the sea can only be wrong joins.
 
 ![Errors](../plots/tracker/errors.png)
 Ships match theory. The ground excess sits in the last bin, 12 and more: mostly wrong associations, as more process noise did not help. Projections grow about as stated.
@@ -81,7 +81,7 @@ Nearly all moving ships have a track. Aircraft are fewer because radar sees fewe
 ## Known limits
 
 - **Ground traffic is the weak spot.** Convoys and close cars on one road swap tracks at a revisit of minutes. More process noise did not help; road maps or multiple hypotheses would.
-- About one in twenty named ships carries another's name, mostly small craft near ports.
+- About one in twenty named ships carries another's name.
 - Car, box truck, tracked and amphibious vehicles look alike to HRR at this signal strength.
 - Stops are not modelled: a halted vehicle is lost and starts a new track.
 - Still objects were tested with synthetic files only: no classification reached them within the 4 h of this run. They are not linked to the track that left or arrived.
