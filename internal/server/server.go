@@ -47,7 +47,11 @@ const (
 	maxTrail    = 6 * time.Hour // for paths that are not selected
 )
 
-var errNotFound = errors.New("no such dataset")
+var (
+	errNotFound = errors.New("no such dataset")
+	errNoItem   = errors.New("no such measurement in this run")
+	errGone     = errors.New("the file is no longer in S3")
+)
 
 type badRequest string
 
@@ -58,6 +62,7 @@ type Server struct {
 	st      *store.Store
 	obj     *objstore.Store
 	tiles   *cache
+	files   *cache // raw images and what was made from them
 	batch   *batcher
 	draw    gate                // limits concurrent drawing to the cores there are
 	gather  gate                // limits how many pictures hold their data at once
@@ -77,6 +82,7 @@ func New(ctx context.Context, st *store.Store, obj *objstore.Store, stale time.D
 	gather := gate(make(chan struct{}, max(cores, min(4*cores, memory.Share(4<<30)>>25))))
 	paper := int64(memory.Share(1 << 30))
 	return &Server{
+		RunStale: stale, files: newCache(memory.Share(384 << 20)),
 		d:     &data{st: st, stale: stale, plans: map[string]*plan{}, cache: newCache(memory.Share(512 << 20))},
 		batch: &batcher{st: st, base: ctx, gather: gather, open: map[string]*batch{}},
 		st:    st, obj: obj, tiles: newCache(memory.Share(256 << 20)), draw: make(gate, cores), gather: gather, base: ctx,
@@ -85,6 +91,7 @@ func New(ctx context.Context, st *store.Store, obj *objstore.Store, stale time.D
 }
 
 func (s *Server) Handler() http.Handler {
+	s.d.runStale = s.RunStale
 	mux := http.NewServeMux()
 	root, _ := fs.Sub(web, "web")
 	files := http.FileServerFS(root)
@@ -106,6 +113,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/histogram/{ds}", s.handle(s.histogram))
 	mux.HandleFunc("GET /api/scores/{ds}", s.handle(s.scores))
 	mux.HandleFunc("GET /api/worst/{ds}", s.handle(s.worst))
+	mux.HandleFunc("GET /api/runs/{ds}", s.handle(s.clock))
+	mux.HandleFunc("POST /api/runs/{ds}/control", s.handle(s.control))
+	mux.HandleFunc("GET /api/feeds/{ds}", s.handle(s.feeds))
+	mux.HandleFunc("GET /api/history/{ds}", s.handle(s.history))
+	mux.HandleFunc("GET /api/item/{ds}/{id}", s.handle(s.item))
+	mux.HandleFunc("GET /api/item/{ds}/{id}/raw", s.handle(s.raw))
+	mux.HandleFunc("GET /api/item/{ds}/{id}/picture", s.handle(s.picture))
+	mux.HandleFunc("GET /api/item/{ds}/{id}/boxes", s.handle(s.boxes))
 	mux.HandleFunc("GET /api/datasets", s.handle(s.listDatasets))
 	mux.HandleFunc("POST /api/datasets", s.handle(s.loadDataset))
 	mux.HandleFunc("DELETE /api/datasets/{ds}", s.handle(s.deleteDataset))
@@ -132,7 +147,7 @@ func (s *Server) handle(f func(http.ResponseWriter, *http.Request) error) http.H
 		switch {
 		case errors.As(err, &bad):
 			code = 400
-		case errors.Is(err, errNotFound):
+		case errors.Is(err, errNotFound), errors.Is(err, errNoItem), errors.Is(err, errGone):
 			code = 404
 		default:
 			slog.Error("request failed", "path", r.URL.Path, "query", r.URL.RawQuery, "err", err)
@@ -247,6 +262,8 @@ type request struct {
 	conf        float64
 	selKind     string
 	selID       string
+	byArrival   bool // items of a run show by when they arrived, not when they were measured
+	known       bool // items that had not arrived by the selected time are left out
 	fast        bool // time runs so fast that measurements up to a minute late will do
 }
 
@@ -300,6 +317,7 @@ func (s *Server) parse(r *http.Request) (*request, error) {
 	for _, l := range strings.Split(v.Get("layers"), ",") {
 		q.layers[l] = true
 	}
+	q.byArrival, q.known = v.Get("by") == "arrival", v.Get("known") != "0"
 	q.fast = v.Get("fast") == "1"
 	q.selKind, q.selID, _ = strings.Cut(v.Get("sel"), ":")
 	return q, err
@@ -307,6 +325,10 @@ func (s *Server) parse(r *http.Request) (*request, error) {
 
 // fresh reports whether data near the selected time may still be arriving.
 func (q *request) fresh() bool {
+	if q.set.Growing() {
+		// With what was known by a moment in the past, nothing changes any more.
+		return !q.at.Before(q.set.To) || !q.known && !q.byArrival
+	}
 	return q.set.Status == "loading" || (q.set.Status == "live" && time.Since(q.at) < 2*time.Minute)
 }
 
@@ -559,6 +581,18 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	}
 	g, ctx := errgroup.WithContext(ctx)
 	g.SetLimit(4)
+	if q.set.Run {
+		g.Go(func() error { return s.fillItems(ctx, q, v, sc) })
+		if q.layers["truth"] {
+			g.Go(func() error {
+				a, err := s.about(ctx, q.set)
+				if err == nil {
+					sc.Sites = a.list
+				}
+				return err
+			})
+		}
+	}
 	wantTrack := func(k wire.Kind) bool {
 		if len(q.filter.Kinds) == 0 {
 			return true
@@ -650,7 +684,7 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	if q.selKind == "track" && q.set.Truth > 0 && q.layers["truth"] {
 		g.Go(func() error { l, err := s.link(ctx, q); sc.Link = l; return err })
 	}
-	if q.layers["ellipses"] && q.layers["measurements"] {
+	if q.layers["ellipses"] && q.layers["measurements"] && !q.set.Run {
 		g.Go(func() error {
 			ms, err := s.st.Measurements(ctx, q.set.Name, v, q.window(), q.filter, MaxEllipses+1, false)
 			if len(ms) <= MaxEllipses {
@@ -756,10 +790,22 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) error {
 		Tasks        int    `json:"tasks"`
 		Upcoming     int    `json:"upcoming"`
 		MaxEllipses  int    `json:"maxEllipses"`
+		// For runs: files in view by feed, whether or not they show.
+		Feeds map[string]uint64 `json:"feeds,omitempty"`
 	}
 	out.MaxEllipses = MaxEllipses
 	g, ctx := errgroup.WithContext(r.Context())
 	g.Go(func() (err error) {
+		if q.set.Run {
+			f := q.itemFilter()
+			shown := f.Feeds
+			f.Feeds = feedNames
+			out.Feeds, err = s.st.CountItems(ctx, q.set.Name, v, f)
+			for _, n := range shown {
+				out.Measurements += out.Feeds[n]
+			}
+			return
+		}
 		out.Measurements, err = s.st.Count(ctx, q.set.Name, v, q.window(), q.filter)
 		return
 	})

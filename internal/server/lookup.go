@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -17,19 +18,22 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/run"
 	"github.com/jmbrittain25/in-cluster-viz/internal/render"
 	"github.com/jmbrittain25/in-cluster-viz/internal/store"
 )
 
 // hit is one thing found under the pointer.
 type hit struct {
-	Kind  string  `json:"kind"` // track, satellite, truth, task or measurement
+	Kind  string  `json:"kind"` // track, satellite, truth, task, measurement or item
 	ID    string  `json:"id"`
 	Title string  `json:"title"`
 	Note  string  `json:"note"`
 	Lon   float64 `json:"lon"`
 	Lat   float64 `json:"lat"`
+	Feed  string  `json:"feed,omitempty"` // of an item
 	dist  float64
 	Data  any `json:"data,omitempty"`
 }
@@ -63,7 +67,7 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 		for i := range ts {
 			t := &ts[i]
 			if d := far(t.Lon, t.Lat); d < reach && kindWanted(q.filter.Kinds, t.Kind) {
-				out = append(out, hit{Kind: "track", ID: t.ID, Title: t.ID, Note: t.Kind.String() + " track", Lon: t.Lon, Lat: t.Lat, dist: d})
+				out = append(out, hit{Kind: "track", ID: t.ID, Title: t.Title(), Note: trackNote(t), Lon: t.Lon, Lat: t.Lat, dist: d})
 			}
 		}
 	}
@@ -72,9 +76,19 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		names := &about{}
+		if q.set.Run {
+			if names, err = s.about(r.Context(), q.set); err != nil {
+				return err
+			}
+		}
 		for _, t := range ts {
 			if d := far(t.Lon, t.Lat); d < reach {
-				out = append(out, hit{Kind: "truth", ID: t.ID, Title: t.ID, Note: "true " + t.Kind.String() + " object", Lon: t.Lon, Lat: t.Lat, dist: d + 1})
+				h := hit{Kind: "truth", ID: t.ID, Title: t.ID, Note: "true " + t.Kind.String() + " object", Lon: t.Lon, Lat: t.Lat, dist: d + 1}
+				if e, ok := names.entities[t.ID]; ok {
+					h.Title, h.Note = e.Name, "truth: "+lower(e.Title)+" "+t.ID
+				}
+				out = append(out, h)
 			}
 		}
 	}
@@ -93,11 +107,21 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
+	var around []hit
+	if q.set.Run {
+		near, images, err := s.itemHits(r.Context(), q, store.View{Level: uint(z + 8), W: 1, H: 1}, lon, lat, reach)
+		if err != nil {
+			return err
+		}
+		out, around = append(out, near[:min(len(near), 40)]...), images
+	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].dist < out[j].dist })
-	if len(out) > 12 {
+	if q.set.Run {
+		out = append(out[:min(len(out), 24)], around[:min(len(around), 6)]...)
+	} else if len(out) > 12 {
 		out = out[:12]
 	}
-	if q.layers["measurements"] {
+	if q.layers["measurements"] && !q.set.Run {
 		half := render.PointSize(z-1) + 2
 		v := store.View{Level: uint(z + 8), X0: int64(px) - int64(half), Y0: int64(py) - int64(half), W: 2*half + 1, H: 2*half + 1}
 		ms, err := s.st.Measurements(r.Context(), q.set.Name, v, q.window(), q.filter, 8, true)
@@ -117,6 +141,13 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	return reply(w, out)
+}
+
+func trackNote(t *store.Track) string {
+	if t.Note.Class == "" {
+		return t.Kind.String() + " track"
+	}
+	return "track " + t.ID + ", " + lower(words(t.Note.Class))
 }
 
 func inside(poly [][2]float64, lon, lat float64) bool {
@@ -243,6 +274,9 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 				{"Heading", strconv.FormatFloat(hdg, 'f', 0, 64) + "°"},
 				{"Uncertainty", ellipse(t.EE, t.EN, t.NN, q.conf)},
 				{"Last report", stamp(t.T) + ", " + ago(q.at.Sub(t.T)) + " earlier"}}
+			if n := t.Note; n.Status != "" {
+				out.Title, out.Note = t.Title(), trackNote(t)+", "+n.Status
+			}
 			if n := len(t.Projected); n > 0 {
 				out.Facts = append(out.Facts, fact{"Projected to", stamp(t.Projected[n-1].T)})
 			}
@@ -261,12 +295,30 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		var what *run.Entry
+		if q.set.Run {
+			a, err := s.about(r.Context(), q.set)
+			if err != nil {
+				return err
+			}
+			if e, ok := a.entities[q.selID]; ok {
+				what = &e
+			}
+		}
 		for i := range ts {
 			if t := &ts[i]; t.ID == q.selID {
 				out.Note, out.Lon, out.Lat = "true "+t.Kind.String()+" object", &t.Lon, &t.Lat
 				out.Facts = []fact{{"Position", position(t.Lon, t.Lat)}, {"Altitude", metres(float64(t.Alt))},
 					{"Speed", strconv.FormatFloat(math.Hypot(float64(t.VE), float64(t.VN)), 'f', 1, 64) + " m/s"}}
+				if st, err := s.st.StatesAt(r.Context(), q.set.Name, q.at, t.ID); err == nil && what != nil && st[t.ID].Phase != "" {
+					out.Facts = append(out.Facts, fact{"Doing", st[t.ID].Phase}, fact{"Heading", bearing(st[t.ID].Heading)})
+				}
 			}
+		}
+		if what != nil {
+			out.Title, out.Note = what.Name, "Truth: "+lower(what.Title)+" "+what.ID
+			out.Facts = append(out.Facts, fact{"Size", fmt.Sprintf("%.1f × %.1f × %.1f m", what.Length, what.Width, what.Height)}, fact{"Run by", what.Persona},
+				fact{"Callsign", what.Callsign}, fact{"Address", what.Address})
 		}
 		m, err := s.st.MatchFor(r.Context(), q.set.Name, "", q.selID, q.at)
 		if err != nil {
@@ -429,6 +481,7 @@ func (s *Server) histogram(w http.ResponseWriter, r *http.Request) error {
 	if set.Status == "live" {
 		to = time.Now()
 	}
+	arrival := r.URL.Query().Get("by") == "arrival"
 	steps := []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 3 * time.Hour}
 	step := steps[len(steps)-1]
 	for _, d := range steps {
@@ -437,10 +490,10 @@ func (s *Server) histogram(w http.ResponseWriter, r *http.Request) error {
 			break
 		}
 	}
-	key := "hist|" + set.Key() + strconv.FormatInt(to.Unix()/60, 10)
+	key := "hist|" + set.Key() + strconv.FormatBool(arrival) + strconv.FormatInt(to.Unix()/60, 10)
 	v, ok := s.d.cache.get(key)
 	if !ok {
-		bins, err := s.st.Histogram(r.Context(), set.Name, store.Window{From: from, To: to}, step)
+		bins, err := s.bins(r.Context(), set, store.Window{From: from, To: to}, step, arrival)
 		if err != nil {
 			return err
 		}
@@ -448,6 +501,28 @@ func (s *Server) histogram(w http.ResponseWriter, r *http.Request) error {
 		s.d.cache.put(key, v, 40*len(bins), 5*time.Minute)
 	}
 	return reply(w, map[string]any{"step": step.Seconds(), "bins": v})
+}
+
+// bins counts measurements over time, those of a run by its files.
+func (s *Server) bins(ctx context.Context, set *store.Dataset, w store.Window, step time.Duration, arrival bool) ([]store.Bin, error) {
+	if !set.Run {
+		return s.st.Histogram(ctx, set.Name, w, step)
+	}
+	all, err := s.st.ItemHistogram(ctx, set.Name, w, step, arrival)
+	if err != nil {
+		return nil, err
+	}
+	at := map[time.Time]int{}
+	var out []store.Bin
+	for _, b := range all {
+		i, ok := at[b.T]
+		if !ok {
+			i = len(out)
+			at[b.T], out = i, append(out, store.Bin{T: b.T})
+		}
+		out[i].N += b.N
+	}
+	return out, nil
 }
 
 func (s *Server) scores(w http.ResponseWriter, r *http.Request) error {
@@ -515,6 +590,9 @@ func (s *Server) recordings(w http.ResponseWriter, r *http.Request) error {
 		slots.leave()
 		if err != nil {
 			return err
+		}
+		if slices.ContainsFunc(subs, func(f string) bool { return path.Base(f) == feed.In }) {
+			return nil // a run of the simulator, which the watcher brings in by itself
 		}
 		for _, f := range subs {
 			switch path.Base(f) {

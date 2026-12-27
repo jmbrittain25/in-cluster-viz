@@ -60,6 +60,12 @@ type Scene struct {
 	Icons  bool // draw track and satellite icons
 	Labels bool
 
+	// For runs of the simulator.
+	Items     []store.Item
+	ByArrival bool // items fade with the time since they arrived
+	Pictures  []Picture
+	Sites     []Site // from the truth
+
 	SelKind, SelID string
 	Link           *Link // selected track to its true object
 }
@@ -226,8 +232,11 @@ func (f *frame) area(ring [][2]float64, shade float64, s raster.Stroke) (centre 
 // Overlay draws a scene over a transparent (or already painted) canvas.
 func Overlay(c *raster.Canvas, v store.View, s *Scene) {
 	f := &frame{c: c, v: v, world: float64(v.World()), zoom: float64(v.Level) - 8, near: around(v)}
+	f.pictures(s)
 	f.tasks(s)
 	f.satellites(s)
+	f.sites(s)
+	f.items(s)
 	for _, t := range s.TruthTrails {
 		sel := s.SelKind == "truth" && s.SelID == t.ID
 		f.trail(&t, s, Truth, 1, sel)
@@ -320,6 +329,7 @@ const (
 	bySatellite
 	byActive
 	byUpcoming
+	byItem
 )
 
 func first(selected bool, otherwise int) int {
@@ -568,7 +578,7 @@ func (f *frame) tracks(s *Scene) {
 			}
 			icon(f.c, x, y, z, t.Kind, math.Atan2(float64(t.VE), float64(t.VN)), col)
 			if (labels && x > 0 && x < W && y > 0 && y < H) || sel {
-				f.label(label{text: t.ID, x: x + z + 5, y: y + 4, size: 11, col: Ink, rank: first(sel, byTrack)})
+				f.label(label{text: t.Title(), x: x + z + 5, y: y + 4, size: 11, col: Ink, rank: first(sel, byTrack)})
 			}
 		})
 	}
