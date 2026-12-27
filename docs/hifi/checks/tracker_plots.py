@@ -73,6 +73,8 @@ def plot_map(run, out):
     axes[1].set_title("The busiest place, enlarged; dots are track points")
     axes[0].legend([plt.Line2D([], [], color=COLOR[d], lw=2) for d in DOMAINS] + [plt.Line2D([], [], color="#9b9b9b", lw=2)], DOMAINS + ["truth"], loc="upper right", frameon=True, facecolor="white", edgecolor="none", framealpha=0.85)
     fig.savefig(f"{out}/map.png")
+    from PIL import Image  # fewer colours make the file small
+    Image.open(f"{out}/map.png").convert("RGB").quantize(128).save(f"{out}/map.png", optimize=True)
     plt.close(fig)
 
 
@@ -110,7 +112,7 @@ def plot_errors(run, out):
     axes[2].set(xlabel="Minutes ahead", ylabel="Horizontal, km", title="Projected positions", yscale="log")
     for a in axes:
         grid(a)
-    axes[0].legend(loc="upper left", fontsize=7.5)
+    axes[0].legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), fontsize=8)
     axes[1].legend(loc="upper right", fontsize=8)
     fig.tight_layout()
     fig.savefig(f"{out}/errors.png")
