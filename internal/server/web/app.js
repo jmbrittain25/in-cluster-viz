@@ -452,7 +452,8 @@ async function refreshRun() {
     if (ds !== S.ds) return 0;
     const stored = Date.parse(r.stored), now = Date.parse(c.now), was = S.set.status;
     runEdge = Math.max(Date.parse(S.set.from), Math.min(now, stored > 0 ? stored : now));
-    if (r.box && !placed) { placed = ds; map.fitBounds([[r.box[1], r.box[0]], [r.box[3], r.box[2]]], { animate: false, maxZoom: 7, paddingTopLeft: innerWidth > 760 ? [230, 60] : [0, 60] }); }
+    if (r.box && !placed) { placed = ds; const wide = innerWidth > 760; // a little of the rim may lie under the edges, for a zoom step more
+      map.fitBounds(L.latLngBounds([r.box[1], r.box[0]], [r.box[3], r.box[2]]).pad(wide ? -.07 : 0), { animate: false, maxZoom: 7, paddingTopLeft: wide ? [230, 50] : [0, 60] }); }
     if (was !== r.status) { S.set.status = r.status; pollSets(); }
     // A clock that stands still although it should run tells of a program that ended.
     const quiet = c.state !== 'done' && Date.now() + skew - Date.parse(c.wall) > 20e3;
@@ -469,16 +470,16 @@ async function refreshRun() {
     return runEdge;
   } catch (e) { if (S.live) toast(e.message); return 0; }
 }
-async function control(paused) {
+async function control(paused, pace) {
   runBusy = true;
   try {
     await api(`api/runs/${S.ds}/control`, { method: 'POST', body: JSON.stringify({ speed: +$('run-speed').value, paused }) });
-    toast(paused ? 'The simulation pauses within a second or two.' : 'The simulation changes its pace within a second or two.');
+    toast(paused && pace ? 'It will run at this pace once you resume it.' : paused ? 'The simulation pauses within a second or two.' : 'The simulation changes its pace within a second or two.');
   } catch (e) { trouble(e); }
   setTimeout(() => runBusy = false, 2500);
 }
 $('run-pause').onclick = () => { const pause = $('run-pause').textContent === 'Pause'; control(pause); $('run-pause').textContent = pause ? 'Resume' : 'Pause'; };
-$('run-speed').onchange = () => { control(false); $('run-pause').textContent = 'Pause'; };
+$('run-speed').onchange = () => control($('run-pause').textContent === 'Resume', true); // one that stands still stays so
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.live) goLive(true); });
 addEventListener('hashchange', () => location.reload()); // a link to another view, pasted into this page

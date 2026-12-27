@@ -26,7 +26,7 @@ export function profile(h, ext, col) {
   g.append(text(right ? W - R - 2 : L + 4, y(h.noise_dbsm) + 13, 'mean noise', { 'text-anchor': right ? 'end' : 'start', class: 'strong halo' }));
   if (ext) {
     const a = x(ext.from), b = x(ext.to), m = Math.max(L + 40, Math.min(W - R - 40, (a + b) / 2));
-    g.append(line(a, T - 2, b, T - 2, { stroke: 'var(--ink)' }), line(a, T - 5, a, T + 1, { stroke: 'var(--ink)' }), line(b, T - 5, b, T + 1, { stroke: 'var(--ink)' }), text(m, T - 7, `about ${ext.metres.toFixed(0)} m`, { 'text-anchor': 'middle', class: 'strong' }));
+    g.append(line(a, T - 2, b, T - 2, { stroke: 'var(--ink)' }), line(a, T - 5, a, T + 1, { stroke: 'var(--ink)' }), line(b, T - 5, b, T + 1, { stroke: 'var(--ink)' }), text(m, T - 7, ext.metres < 1 ? 'one point' : `about ${ext.metres.toFixed(0)} m`, { 'text-anchor': 'middle', class: 'strong' }));
   }
   // What lies under the pointer.
   const mark = line(0, T, 0, H - B, { stroke: 'var(--ink)', opacity: 0 }), said = text(W - R, 9, '', { 'text-anchor': 'end', class: 'strong' });

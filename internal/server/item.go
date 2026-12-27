@@ -356,6 +356,9 @@ func (a *answer) describe(v any) {
 		what := "something " + along(v.RangeRate)
 		if a.Extent = standOut(v.HRR); a.Extent != nil {
 			a.Summary = fmt.Sprintf(" The echo is about %.0f m long along the line of sight.", a.Extent.Metres)
+			if a.Extent.Metres < 1 {
+				a.Summary = " Only one point of it stands out of the noise, which says little about its length."
+			}
 		}
 		a.Summary = fmt.Sprintf("Radar satellite %s saw %s, while it searched for %s. The radar was to the %s, %.0f° above the horizon.", v.Sensor, what, looking, compass(v.LookBearing), v.Grazing) + a.Summary
 		a.place(&v.Position)
