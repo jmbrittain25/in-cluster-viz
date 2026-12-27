@@ -101,9 +101,10 @@ func inside(poly [][2]float64, x, y float64) bool {
 
 // view is a cell as one satellite sees it now.
 type view struct {
-	cell             int
-	dist, u, w       float64
-	grazing, quality float64
+	cell       int
+	dist, u, w float64
+	grazing    float64
+	credit     [3]float64 // how much a look counts, 0 to 1
 }
 
 // views lists the cells within the field of regard.
@@ -127,14 +128,12 @@ func (s *System) views(f *frame, out []view) []view {
 		if math.Abs(u) > uMax {
 			continue
 		}
-		// Prefer near cells, where a dwell gives cleaner profiles, and geometries in
-		// which radial speeds are large; but not by so much that a cell at the edge
-		// is never looked at.
-		q := min(1, 1500e3/dist)
-		if sg > 0.8 {
-			q *= 0.75
+		v := view{cell: i, dist: dist, u: u, w: w, grazing: math.Asin(sg) / geo.Deg}
+		for m := range s.modes {
+			gain, _, _ := s.budget(m, c.size, dist, u, w, sg)
+			v.credit[m] = min(1, gain*s.enough[m])
 		}
-		out = append(out, view{i, dist, u, w, math.Asin(sg) / geo.Deg, q})
+		out = append(out, v)
 	}
 	return out
 }
@@ -159,10 +158,11 @@ func (s *System) plan(views []view, t float64) []job {
 			}
 			mode := s.modes[m]
 			late := (t - c.last[m]) * c.boost / mode.Goal
-			if late < mode.Rest || late*v.quality <= least {
+			score := late * v.credit[m]
+			if late < mode.Rest || score <= least {
 				continue
 			}
-			s.jobs = append(s.jobs, job{v, m, late * v.quality})
+			s.jobs = append(s.jobs, job{v, m, score})
 			if len(s.jobs) >= 4*keep { // keep only the best, to save time
 				s.sortJobs()
 				s.jobs = s.jobs[:keep]

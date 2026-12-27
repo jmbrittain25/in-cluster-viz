@@ -25,19 +25,22 @@ const (
 )
 
 type System struct {
-	env    hifi.Env
-	cfg    Config
-	sats   []*space.Satellite
-	free   []float64 // for each satellite, when it can start the next dwell, in seconds since the start
-	cells  []cell
-	centre geo.Vec3 // of the cells, with the distance to the farthest
-	radius float64
-	modes  [3]*Mode
-	looks  [3]int     // cells of range and coherent intervals that the detector adds up
-	limits [3]float64 // threshold for their sum
-	models []*signature.Model
-	rnd    *rand.Rand
-	made   int
+	env        hifi.Env
+	cfg        Config
+	sats       []*space.Satellite
+	free       []float64 // for each satellite, when it can start the next dwell, in seconds since the start
+	cells      []cell
+	centre     geo.Vec3 // of the cells, with the distance to the farthest
+	radius     float64
+	modes      [3]*Mode
+	looks      [3]int     // cells of range and coherent intervals that the detector adds up
+	limits     [3]float64 // threshold for their sum
+	wavelength float64
+	power      [3]float64 // what of the radar equation is the same for all dwells of a mode
+	enough     [3]float64 // m² that a dwell should be able to see, over the energy that takes
+	models     []*signature.Model
+	rnd        *rand.Rand
+	made       int
 	// OnDwell, if set, is told of every dwell. Checks use it.
 	OnDwell func(*Dwell)
 
@@ -91,10 +94,16 @@ func New(env hifi.Env, cfg Config) (*System, error) {
 		return nil, err
 	}
 	s.free = make([]float64, len(s.sats))
+	r := &s.cfg.Radar
+	s.wavelength = lightSpeed / r.Frequency
 	s.modes = [3]*Mode{&s.cfg.Ground, &s.cfg.Maritime, &s.cfg.Air}
 	for i, m := range s.modes {
 		s.looks[i] = len(m.PRFs) * max(1, int(math.Round(m.Cell*2*m.Bandwidth/lightSpeed)))
 		s.limits[i] = threshold(s.looks[i], m.PFA)
+		area := r.Length * r.Height * r.Efficiency
+		s.power[i] = r.Power * m.Dwell() * 4 * math.Pi * area * area / (s.wavelength * s.wavelength) /
+			(16 * math.Pi * math.Pi * boltzmann * 290 * undB(r.NoiseFigure+r.Loss))
+		s.enough[i] = m.Target / undB(m.Enough)
 	}
 	for i := range env.World.Entities() {
 		e := &env.World.Entities()[i]
@@ -151,7 +160,9 @@ func (s *System) Step(ctx context.Context, emit hifi.Emit) error {
 			d := s.point(i, j, at)
 			for _, v := range s.view {
 				if math.Abs(v.u-d.u) < d.uHalf && math.Abs(v.w-d.w) < d.wHalf {
-					s.cells[v.cell].last[j.mode] = mid
+					// A weak look counts in part.
+					last := &s.cells[v.cell].last[j.mode]
+					*last = max(*last, mid-(1-v.credit[j.mode])*mode.Goal)
 				}
 			}
 			if s.OnDwell != nil {
@@ -188,7 +199,7 @@ func rotates(class string, st *world.State) bool {
 
 // point aims a satellite at a cell and works out what the beam then does.
 func (s *System) point(sat int, j job, at time.Time) *Dwell {
-	r, c, mode, e := &s.cfg.Radar, &s.cells[j.v.cell], s.modes[j.mode], &s.cfg.Errors
+	r, c, e := &s.cfg.Radar, &s.cells[j.v.cell], &s.cfg.Errors
 	pos, vel := s.sats[sat].At(at)
 	d := &Dwell{Sat: sat, Mode: j.mode, Mid: at, Lon: c.lon, Lat: c.lat, cellNum: j.v.cell, truth: newFrame(pos, vel)}
 	d.ID = fmt.Sprintf("%s-%s", s.sats[sat].Name, at.Format("20060102T150405.000"))
@@ -196,26 +207,14 @@ func (s *System) point(sat int, j job, at time.Time) *Dwell {
 	sg := c.pos.Sub(pos).Dot(c.up) / -d.dist
 	d.Grazing = math.Asin(sg) / geo.Deg
 
-	wavelength := lightSpeed / r.Frequency
-	cw := math.Cos(d.w)
-	uBeam, wBeam := halfPower*wavelength/r.Length, halfPower*wavelength/(r.Height*cw)
-	// The transmit beam is widened until the footprint holds the cell, and that
-	// many receive beams are formed at the same time.
-	d.Beams = math.Ceil(1.25 * c.size * math.Sqrt(1-d.u*d.u) / d.dist / uBeam)
-	d.Rows = max(1, 1.25*c.size*sg/d.dist/wBeam)
-	d.uHalf, d.wHalf = d.Beams*uBeam/2, d.Rows*wBeam/2
+	d.gain, d.Beams, d.Rows = s.budget(j.mode, c.size, d.dist, d.u, d.w, sg)
+	d.uHalf = d.Beams * halfPower * s.wavelength / r.Length / 2
+	d.wHalf = d.Rows * halfPower * s.wavelength / (r.Height * math.Cos(d.w)) / 2
 
 	w := s.env.World.Weather(c.lon, c.lat, at)
 	d.rain, d.seaState, d.wind = w.Rain, w.SeaState, math.Hypot(w.WindE, w.WindN)
 
-	// The radar equation for energy: average power times time, two gains, over
-	// noise. Losses of the scan apply on both ways.
-	area := r.Length * r.Height * r.Efficiency
-	scan := math.Pow(math.Sqrt(1-d.u*d.u)*cw, r.ScanLoss)
-	tx := 4 * math.Pi * area / (wavelength * wavelength) * scan / (d.Beams * d.Rows)
-	noise := boltzmann * 290 * undB(r.NoiseFigure+r.Loss)
-	d.gain = r.Power * mode.Dwell() * tx * area * scan * attenuation(d.Grazing, d.rain) /
-		(16 * math.Pi * math.Pi * math.Pow(d.dist, 4) * noise)
+	d.gain *= attenuation(d.Grazing, d.rain)
 
 	n := s.rnd.NormFloat64
 	shift := geo.Vec3{n(), n(), n()}.Scale(e.Ephemeris)
@@ -223,6 +222,22 @@ func (s *System) point(sat int, j job, at time.Time) *Dwell {
 	d.along, d.elevation = n()*e.Along, n()*e.Elevation
 	d.biasRange, d.biasGain = n()*e.Range, n()*e.Gain
 	return d
+}
+
+// budget is the radar equation for energy: average power times time and two
+// gains over noise. It gives the signal to noise that 1 m² returns in the middle
+// of a dwell in clear air, without the loss in the air. The transmit beam is
+// widened until the footprint holds a cell of the given size, and that many
+// receive beams are formed at the same time.
+func (s *System) budget(mode int, size, dist, u, w, sinGrazing float64) (gain, beams, rows float64) {
+	r := &s.cfg.Radar
+	cu, cw := math.Sqrt(1-u*u), math.Cos(w)
+	beams = math.Ceil(1.25 * size * cu / dist / (halfPower * s.wavelength / r.Length))
+	rows = max(1, 1.25*size*sinGrazing/dist*r.Height*cw/(halfPower*s.wavelength))
+	loss := cu * cw // of the scan, on both ways
+	loss = loss * loss * math.Sqrt(loss)
+	d2 := dist * dist
+	return s.power[mode] * loss / (beams * rows * d2 * d2), beams, rows
 }
 
 // beamLoss is the loss of a target off the middle of its beam, there and back.
@@ -245,13 +260,12 @@ type contact struct {
 	angle         float64 // the part of it that tells the angle
 	kept          float64 // share of energy that clutter leaves
 	height, slack float64 // above ground, and how well elevation tells it
-	rotating      bool
 }
 
 type member struct {
 	state world.State
 	num   int
-	model *signature.Model
+	model *signature.Model // nil for a part that turns
 	look  signature.Look
 	rcs   float64 // m²
 	dist  float64
@@ -289,6 +303,11 @@ func (s *System) illuminate(d *Dwell, mode *Mode, st world.State, found []contac
 	if math.Abs(du) >= d.uHalf || math.Abs(dw) >= d.wHalf {
 		return found
 	}
+	// The radar knows the coast: it leaves ships to the maritime mode and vehicles
+	// to the ground mode, except within half a kilometre of the shore.
+	if d.Mode != air && st.Domain != wire.Air && !nearShore(st.Lon, st.Lat, d.Mode == maritime) {
+		return found
+	}
 	if st.Alt < 6000 && !world.Visible(st.Pos, d.truth.pos) {
 		return found
 	}
@@ -309,7 +328,6 @@ func (s *System) illuminate(d *Dwell, mode *Mode, st world.State, found []contac
 		found = append(found, b)
 	}
 	if rotates(e.Class.ID, &st) {
-		c.rotating = true
 		c.members = []member{{state: st, num: st.Num, model: nil, look: look, dist: dist}}
 		c.extent = 1
 		if e.Class.ID == "helicopter" {
@@ -331,10 +349,21 @@ func (s *System) illuminate(d *Dwell, mode *Mode, st world.State, found []contac
 	return found
 }
 
+// nearShore reports whether there is water, or else land, within about 500 m.
+func nearShore(lon, lat float64, water bool) bool {
+	const d = 0.0045 // degrees of latitude
+	for _, o := range [5][2]float64{{0, 0}, {d, 0}, {-d, 0}, {0, d}, {0, -d}} {
+		if world.IsWater(lon+o[0]*1.2, lat+o[1]) == water {
+			return true
+		}
+	}
+	return false
+}
+
 // merge joins contacts that the radar cannot tell apart: next to each other in
 // range, with the same Doppler shift, within one receive beam.
 func (s *System) merge(d *Dwell, mode *Mode, found []contact) []contact {
-	rate := lightSpeed / s.cfg.Radar.Frequency / (2 * mode.CPI)
+	rate := s.wavelength / (2 * mode.CPI)
 	beam := 2 * d.uHalf / d.Beams
 	for i := 0; i < len(found); i++ {
 		for j := i + 1; j < len(found); j++ {
@@ -350,8 +379,10 @@ func (s *System) merge(d *Dwell, mode *Mode, found []contact) []contact {
 			// The angle that comes out lies between them, nearer to the stronger.
 			a.u += (b.u - a.u) * q / (p + q)
 			a.w += (b.w - a.w) * q / (p + q)
-			a.extent += b.extent / 2
-			a.members = append(a.members, b.members...)
+			if a.members[0].num != b.members[0].num { // not a rotor and its own helicopter
+				a.extent += b.extent / 2
+				a.members = append(a.members, b.members...)
+			}
 			found = append(found[:j], found[j+1:]...)
 			j = i // the joined contact may now touch others
 		}
@@ -370,10 +401,9 @@ func (c *contact) power() float64 {
 // competing is the clutter around a contact.
 func (s *System) competing(d *Dwell, mode *Mode, gain float64) clutter {
 	c := &s.cells[d.cellNum]
-	wavelength := lightSpeed / s.cfg.Radar.Frequency
 	// One Doppler bin of one coherent interval, by one cell of resolved range.
 	area := lightSpeed / (2 * mode.Bandwidth * math.Cos(d.Grazing*geo.Deg)) *
-		d.dist * wavelength / (2 * d.truth.speed * mode.CPI) / math.Sqrt(1-d.u*d.u)
+		d.dist * s.wavelength / (2 * d.truth.speed * mode.CPI) / math.Sqrt(1-d.u*d.u)
 	land := landClutter(d.Grazing, c.relief)
 	sea := seaClutter(d.Grazing, d.seaState, s.cfg.Radar.Frequency/1e9, mode.Pol)
 	o := clutter{noise: undB(s.cfg.Radar.Mismatch)}
@@ -428,8 +458,7 @@ func (s *System) decide(d *Dwell, mode *Mode, c *contact, emit hifi.Emit) {
 func (s *System) falseAlarms(d *Dwell, mode *Mode, emit hifi.Emit) {
 	sg, cg := math.Sincos(d.Grazing * geo.Deg)
 	swath := 2 * d.wHalf * d.dist * cg / sg // in range
-	wavelength := lightSpeed / s.cfg.Radar.Frequency
-	bins := 2 * mode.MaxSpeed / (wavelength / (2 * mode.CPI))
+	bins := 2 * mode.MaxSpeed / (s.wavelength / (2 * mode.CPI))
 	cells := swath / mode.Cell * bins * d.Beams
 	c := &s.cells[d.cellNum]
 	add := func(note string, rate, power float64) {
