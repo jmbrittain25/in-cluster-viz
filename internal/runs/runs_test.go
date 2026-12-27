@@ -204,6 +204,10 @@ func TestFollowRun(t *testing.T) {
 	if n, err := st.CountItems(ctx, name, world, w); err != nil || n[feed.Classification] != 6 {
 		t.Errorf("6 arrived in that time, but got %v %v", n, err)
 	}
+	if last, err := st.NewestItems(ctx, name, []string{feed.MTI, feed.Classification}, sample.Start.Add(5*time.Minute), true); err != nil ||
+		last[feed.MTI] == 0 || last[feed.Classification] > sample.Start.Add(5*time.Minute).UnixMilli() {
+		t.Errorf("the newest by the fifth minute: %v %v", last, err)
+	}
 	if ls, err := st.LinksTo(ctx, name, "E-00001", store.Window{From: sample.Start.Add(-24 * time.Hour), To: sample.Start.Add(time.Hour)}, 100); err != nil || len(ls) < 12 {
 		t.Errorf("%d links, %v", len(ls), err)
 	}

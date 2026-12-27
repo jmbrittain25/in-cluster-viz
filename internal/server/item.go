@@ -645,7 +645,9 @@ func (s *Server) reality(ctx context.Context, set *store.Dataset, m *store.Item,
 		add("Role", cmp.Or(e.Persona, "unknown")+", "+e.Kind)
 		if ok {
 			add("Speed", speed(st.Speed, st.Kind.String()))
-			add("Course", bearing(math.Mod(math.Atan2(st.VE, st.VN)/geo.Deg+360, 360)))
+			if st.Speed >= 0.1 { // what stands still has no course
+				add("Course", bearing(math.Mod(math.Atan2(st.VE, st.VN)/geo.Deg+360, 360)))
+			}
 			phase := st.Phase
 			if p, ok := info.sites[st.Site]; ok {
 				phase += " at " + p.Name

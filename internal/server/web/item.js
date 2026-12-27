@@ -99,7 +99,7 @@ export class Items {
   truth(a) {
     const t = a.truth;
     if (!t) return null;
-    const box = part('What it really was');
+    const box = part(t.entities.length > 1 ? 'What was really there' : 'What it really was');
     box.classList.add('real');
     if (t.note) box.append(el('p', { textContent: t.note }));
     for (const e of t.entities) {
