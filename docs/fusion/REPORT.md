@@ -1,6 +1,13 @@
 # Feature-aided fusion beside a low-latency tracker
 
-@@SUMMARY@@
+*First version. All numbers are from simulated data: two days that nothing was learned from,
+8 hours each.*
+
+**The fusion raises identity F1, our score for keeping identities, from 0.59 to 0.77, without
+touching the tracker.** An entity is split over 1.9 identities instead of 3.5. Its class is
+right for 96 % of detections instead of 73 %. Entities that report themselves gain most.
+Silent vehicles improve from 0.30 to 0.48 and stay the hard case, and they are also mixed up
+more often than before.
 
 ![One truck, before and after](plots/example.png)
 
@@ -55,7 +62,10 @@ there yet. For the past it adds much:
 
 ![What is known now and later](plots/hindsight.png)
 
-@@HINDSIGHT@@
+For entities that report themselves, the place an hour ago is known 84 % of the time, and 51 %
+with the tracker alone. For silent ones it is 25 % against 16 %. "Known" means within 500 m of
+the truth (2 km in the air), at every minute from first to last sight, also in the gaps
+between satellite passes.
 
 ### Uncertainty of matches over time
 
@@ -64,7 +74,8 @@ there yet. For the past it adds much:
   of gap. The weights are learned. A truck that stopped for half an hour is no surprise.
 - A match also has to beat the chance that something new turned up there, which is higher
   on a busy road than on an empty sea.
-- Each match has a probability, and it goes into the record. @@CHANCES@@
+- Each match has a probability, and it goes into the record. Most matches are near 100 %, and those are right 98 % of the time. In the
+  middle the numbers are too modest: matches stated at about 50 % are right 73 % of the time.
 
 ![Stated and actual probabilities](plots/chances.png)
 
@@ -88,11 +99,16 @@ line of sight, for 37 angles, 6 elevations and 3 bandwidths. Aspect comes from t
 of travel. A track that heads an unknown way is compared at several angles.
 
 Many looks from one side say little more than one; looks from *different* sides add up. So
-size and class get clearer from pass to pass. @@CLASS@@
+size and class get clearer from pass to pass. With one tracker
+track as the memory, the class is right for 73 % of detections. With the fused entity it is
+96 %, and the length is off by 5 % on average. The library explains much of that; see the
+limits below.
 
 The tracker can use the same numbers: `Engine.Score` turns them into one log likelihood
 ratio to add to its own score for a pair of track and detection. It knows more than the
-tracker can, because reports, images and earlier passes are in it. @@HOOK@@
+tracker can, because reports, images and earlier passes are in it. With these scores the stand-in tracker gives slightly better tracks, and
+the fused result goes from 0.77 to 0.78. It is optional and off by default, and I would add
+it last.
 
 ### The entity memory
 
@@ -118,7 +134,10 @@ was then taught by one simulated run of 4 hours:
 
 ![A wrong library recovers](plots/library.png)
 
-@@LIBRARY@@
+The class is right for 53 % of detections with the wrong library, 83 % once taught, and 96 %
+with the right one. Keeping identities hardly depends on the library, because motion and
+reports carry most of it: F1 is 0.76 to 0.77 in all three. The wrong library does mix up
+more (purity 0.86, against 0.88 with the right one).
 
 The other rows of the table are learned from the simulator's truth so far. The same code can
 take labels from self reports. One trap is built in: **things that report are not like things
@@ -138,15 +157,70 @@ mixed-up tracks cost.
 
 ![Steps](plots/steps.png)
 
-@@STEPS@@
+Joining on motion alone gives nearly half of the gain. Features and self reports give most
+of the rest. Images and signals add almost nothing to this score: few entities are in an
+image, and signals go to entities that are mostly known by then. What they add is identity
+and class for the few they touch.
+
+| | Identity F1 (each day) | Purity | Identities per entity | Class right |
+|---|---|---|---|---|
+| Tracker alone | 0.588, 0.587 | 0.91 | 3.5 | 73 % |
+| Joined on kinematics | 0.671, 0.669 | 0.83 | 2.3 | 90 % |
+| + size, RCS, HRR, terrain | 0.703, 0.710 | 0.83 | 2.1 | 96 % |
+| + self reports | 0.758, 0.777 | 0.88 | 1.9 | 96 % |
+| + images | 0.759, 0.774 | 0.88 | 1.9 | 96 % |
+| + signals | 0.761, 0.777 | 0.88 | 1.9 | 96 % |
+| + scores for the tracker | 0.774, 0.784 | 0.89 | 1.9 | 96 % |
+| Everything except features in joining | 0.724, 0.735 | 0.87 | 2.1 | 92 % |
+
+Purity is the share of an identity's detections that belong to its main entity. The class
+always uses all looks of the identity; the rows differ in what was joined.
+
+A third day, recorded with a newer version of the simulator, gives the same picture: 0.574 for
+the tracker, 0.663 joined on kinematics, 0.700 with features and 0.758 with everything.
 
 ![Who gains](plots/groups.png)
 
-@@TABLE@@
+| Entities | Number per day | Identity F1 | Purity | Identities per entity |
+|---|---|---|---|---|
+| Ground, reports itself | 277 | 0.32 to 0.75 | 0.98 to 0.95 | 6.5 to 2.4 |
+| Ground, silent | 708 | 0.30 to 0.48 | 0.83 to 0.74 | 3.7 to 2.3 |
+| Cross-domain, silent | 16 | 0.25 to 0.46 | 0.96 to 0.91 | 8.5 to 4.2 |
+| Air, reports itself | 234 | 0.50 to 0.79 | 0.97 to 0.93 | 2.9 to 1.4 |
+| Air, silent | 80 | 0.49 to 0.54 | 1.00 to 0.93 | 1.2 to 1.0 |
+| Maritime, reports itself | 346 | 0.91 to 0.95 | 0.95 to 0.97 | 1.5 to 1.3 |
+| Maritime, silent | 80 | 0.79 to 0.92 | 0.98 to 0.97 | 1.9 to 1.4 |
+
+*From tracker alone to everything (without scores for the tracker).*
+
+Signals are matched to an entity only when it is clear: 26 % of them on these days, 83 % of
+those rightly. For single detections that no track claimed, 78 % of the matches are right.
+The threshold for both asks for 90 %, so these are overconfident.
 
 ## What to know before you rely on it
 
-@@LIMITS@@
+- **Everything is simulated, and the library is too good.** The RCS and HRR library comes from
+  the same reflection model that the simulator uses. Real features will be worth less at
+  first. The test with the wrong library shows how much less, and that it can recover.
+- **The baseline is not your tracker.** It is this repository's own simple one, not an MHT. A
+  good MHT breaks fewer tracks, so expect a smaller gain than here.
+- **Some numbers come from simulated truth**: motion, weights and flags were learned from one
+  simulated day (not one of the days measured here). Real data has to replace them.
+- **Joining costs purity.** Some things that were apart get mixed, mostly silent vehicles on
+  busy roads. Without reports this is a real loss.
+- **One range profile tells the class, not the individual.** Two trucks of a kind look the
+  same. Only the largest ships can be told apart a little.
+- **Images add little here**: few entities are in one, and they come hours late.
+- **Probabilities are too modest in the middle.** A match stated at 50 % is right more often
+  than that. The high end, where most matches are, is right.
+- **The place of an entity is scored kindly**: when several tracks hold parts of one entity, the
+  best one counts, for the tracker and for the fusion.
+- **Work grows with the length of a run.** Eight simulated hours with about 1,700 entities replay in 5
+  minutes on 4 cores, so there is room. But hour 8 took about 90 seconds and hour 4 about 12.
+  Runs of several days need old entities to be set aside first.
+- **The score for the tracker works inside one process only.** For another process it needs a
+  small service around `Engine.Score`.
+- **The map does not show fused tracks yet.** It reads the tracker's output prefix.
 
 ## Next steps
 

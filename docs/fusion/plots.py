@@ -82,7 +82,7 @@ def hindsight():
             y = [100 * mean("all", lambda r: r["Lag"][g][i][j]["Near"]) for i in range(len(lags))]
             ax.plot(range(len(lags)), y, color=color, marker="o", ms=6, mec="white", mew=1.2)
             ax.text(len(lags) - 0.85, y[-1], who, va="center", color=INK)
-        ax.set_xticks(range(len(lags)), ["now", "10 min", "30 min", "1 h", "2 h", "4 h"])
+        ax.set_xticks(range(len(lags)), ["now", "10 m", "30 m", "1 h", "2 h", "4 h"])
         ax.set_xlim(-0.2, len(lags) + 0.4)
         ax.set_ylim(0, 100)
         ax.grid(axis="x", visible=False)
