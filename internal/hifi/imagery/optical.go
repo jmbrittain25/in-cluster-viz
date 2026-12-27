@@ -27,7 +27,7 @@ var looks = [materials]surface{
 // wallAlb is the reflectance of upright faces; under vehicles and wings it is dark.
 var wallAlb = [materials]float32{rock: 0.2, roof: 0.38, metal: 0.25, target: 0.1, tree: 0.05, concrete: 0.25}
 
-// dist says how the seen world is made of light: directions in cells of the image.
+// light says where the light of an image comes from.
 type light struct {
 	sx, sy, sz float32 // unit vector to the sun, x and y along the image
 	cotSun     float64
@@ -212,16 +212,21 @@ func (s *scene) piece(img []float32, c *canvas, b *buffers, l *layout, flying []
 			most = max(most, p.top())
 		}
 	}
-	rim := 0
-	if most > 0 {
-		rim = int(math.Ceil(most*max(li.cotSun, li.cotView)/cell)) + 2
+	// A rim on the sides from which shadows and leaning things come in.
+	rim := func(sun, cam float64) int {
+		if most == 0 {
+			return 0
+		}
+		return int(math.Ceil(most*max(0, sun*li.cotSun, cam*li.cotView)/cell)) + 2
 	}
+	left, right := rim(-li.sunX, -li.camX), rim(li.sunX, li.camX)
+	top, bottom := rim(-li.sunY, -li.camY), rim(li.sunY, li.camY)
 	for i := range l.parts {
-		if p := &l.parts[i]; touches(p, float64(rim)*cell) {
+		if p := &l.parts[i]; touches(p, float64(max(left, right, top, bottom))*cell) {
 			todo = append(todo, p)
 		}
 	}
-	c.reset(&s.frame, x0*fine-rim, y0*fine-rim, w*fine+2*rim, h*fine+2*rim, fine)
+	c.reset(&s.frame, x0*fine-left, y0*fine-top, w*fine+left+right, h*fine+top+bottom, fine)
 	s.base(c, l)
 	for _, p := range todo {
 		c.draw(p)
@@ -276,7 +281,7 @@ func (s *scene) piece(img []float32, c *canvas, b *buffers, l *layout, flying []
 
 	for y := range h {
 		o := img[(y0+y)*s.n+x0:][:w]
-		r0, r1 := seen[(y*fine+rim)*c.w+rim:][:w*fine], seen[(y*fine+1+rim)*c.w+rim:][:w*fine]
+		r0, r1 := seen[(y*fine+top)*c.w+left:][:w*fine], seen[(y*fine+1+top)*c.w+left:][:w*fine]
 		for x := range o {
 			o[x] = (r0[2*x] + r0[2*x+1] + r1[2*x] + r1[2*x+1]) * 0.25
 		}
