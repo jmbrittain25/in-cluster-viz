@@ -225,17 +225,23 @@ func (s *scene) judge(o *hifi.Object, a *actor, l *layout) {
 // blocked tells whether something tall stands in the line from a place at
 // height top towards a direction.
 func (l *layout) blocked(e, n, top, bearing, elevation float64) bool {
+	if l.tall == nil {
+		for i := range l.parts {
+			if p := &l.parts[i]; p.top() > 2 && p.mat != tree {
+				l.tall = append(l.tall, outlineOf(&world.Shape{Poly: p.poly, Height: p.top()}))
+			}
+		}
+	}
 	sn, cs := math.Sincos(bearing)
 	t := math.Tan(elevation)
-	for i := range l.parts {
-		p := &l.parts[i]
-		if p.top() < top+1 || p.mat == tree {
+	for _, p := range l.tall {
+		// How far from the place it is still tall enough.
+		far := (p.Height - top) / t
+		if far <= 2 || p.lo[0] > e+far || p.hi[0] < e-far || p.lo[1] > n+far || p.hi[1] < n-far {
 			continue
 		}
-		// Is the polygon crossed within the distance at which it is tall enough?
-		far := (p.top() - top) / t
 		for d := 2.0; d < far; d += 4 {
-			if inside(p.poly, e+d*sn, n+d*cs) {
+			if p.holds(e+d*sn, n+d*cs) {
 				return true
 			}
 		}

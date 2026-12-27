@@ -28,8 +28,28 @@ type layout struct {
 	parts  []part
 	floats []part // held up in the air, such as the arm of a crane
 	things []thing
-	covers []world.Shape // where people have built
-	fence  [][2]float64  // around all of that but the roads
+	covers []*outline   // where people have built
+	ground []*outline   // water, land and quays, the topmost first
+	tall   []*outline   // parts that can hide or shade others, made when first needed
+	fence  [][2]float64 // around an airfield or a ground site
+}
+
+// outline is a shape with the square around it, to pass over it quickly.
+type outline struct {
+	*world.Shape
+	lo, hi [2]float64
+}
+
+func outlineOf(s *world.Shape) *outline {
+	o := &outline{s, [2]float64{math.Inf(1), math.Inf(1)}, [2]float64{math.Inf(-1), math.Inf(-1)}}
+	for _, v := range s.Poly {
+		o.lo[0], o.hi[0], o.lo[1], o.hi[1] = min(o.lo[0], v[0]), max(o.hi[0], v[0]), min(o.lo[1], v[1]), max(o.hi[1], v[1])
+	}
+	return o
+}
+
+func (o *outline) holds(e, n float64) bool {
+	return e >= o.lo[0] && e <= o.hi[0] && n >= o.lo[1] && n <= o.hi[1] && inside(o.Poly, e, n)
 }
 
 // box2 is a rectangle on the ground: middle, unit vector along, half sizes.
@@ -78,41 +98,57 @@ func (l *layout) near(e, n, size float64) bool {
 
 func newLayout(st *world.Site, f *frame) *layout {
 	l := &layout{st: st, f: f, reach: float64(f.n) * f.gsd * 0.72}
-	for _, s := range st.Shapes {
+	for i := range st.Shapes {
+		s := &st.Shapes[i]
+		o := outlineOf(s)
+		if o.lo[0] > f.ce+l.reach || o.hi[0] < f.ce-l.reach || o.lo[1] > f.cn+l.reach || o.hi[1] < f.cn-l.reach {
+			continue // out of the picture
+		}
+		switch s.Kind {
+		case "water", "land", "quay", "breakwater":
+			l.ground = append(l.ground, o)
+		}
 		if s.Kind != "land" && s.Kind != "water" && s.Kind != "field" {
-			l.covers = append(l.covers, s)
+			l.covers = append(l.covers, o)
+		}
+		if s.Kind == "field" && st.Kind == world.Airfield {
+			l.fence = s.Poly
 		}
 	}
-	// The natural ground first, then its fields, then what people built.
+	slices.Reverse(l.ground)
+	// Sea and natural ground first, then the fields, then what people built.
 	for _, s := range st.Shapes {
-		if s.Kind == "land" {
-			l.parts = append(l.parts, part{poly: s.Poly, mat: scrub, alb: 0.17, solid: true})
+		switch s.Kind {
+		case "land":
+			l.parts = append(l.parts, part{poly: s.Poly, h: s.Height, mat: scrub, alb: 0.17, solid: true})
+		case "water":
+			l.parts = append(l.parts, part{poly: s.Poly, mat: water, alb: 0.03, solid: true})
 		}
 	}
 	// Within the fence there are no fields: mown grass on an airfield, bare
 	// ground elsewhere.
-	l.fence = hull(l.covers, 45)
+	m, alb := grass, float32(0.155)
+	if st.Kind == world.Ground {
+		l.fence = hull(l.covers, 15)
+		m, alb = soil, 0.2
+	}
 	if len(l.fence) > 2 {
-		m, alb := soil, float32(0.19)
-		if st.Kind == world.Airfield {
-			m, alb = grass, 0.155
-		}
 		l.parts = append(l.parts, part{poly: l.fence, profile: decal, mat: m, alb: alb, only: true, over: scrub})
 	}
 	l.fields()
 	for i, s := range st.Shapes {
-		if s.Kind != "land" && len(s.Poly) > 2 {
+		if s.Kind != "land" && s.Kind != "water" && len(s.Poly) > 2 {
 			l.shape(s, rand.New(rand.NewPCG(uint64(st.Num)<<16|uint64(i), 21)))
 		}
 	}
 	return l
 }
 
-// hull is the convex outline of everything but roads and walls, moved outwards.
-func hull(shapes []world.Shape, out float64) [][2]float64 {
+// hull is the convex outline of everything but roads and trees, moved outwards.
+func hull(shapes []*outline, out float64) [][2]float64 {
 	var p [][2]float64
 	for _, s := range shapes {
-		if s.Kind == "road" || s.Kind == "wall" || s.Kind == "breakwater" || s.Kind == "trees" {
+		if s.Kind == "road" || s.Kind == "trees" {
 			continue
 		}
 		for _, v := range s.Poly {
@@ -200,7 +236,25 @@ func (l *layout) plot(b *body, w, h float64, r *rand.Rand, town float64) {
 		}
 		l.add(b)
 	}
-	switch k := r.Float64(); {
+	k := r.Float64()
+	if near := l.built(b.e, b.n); near < 0.3*math.Hypot(w, h)+70 {
+		// Between buildings, quays and aprons nothing is farmed.
+		switch {
+		case l.st.Kind == world.Airfield:
+			paint(grass, 0.14+0.03*r.Float64(), 0, 0)
+		case k < 0.4:
+			paint(gravel, 0.16+0.08*r.Float64(), 0, 0)
+		case k < 0.6:
+			paint(asphalt, 0.13+0.05*r.Float64(), 0, 0)
+		default:
+			paint(soil, 0.17+0.07*r.Float64(), 0, 0)
+			if k > 0.85 {
+				l.houses(b, w, h, r)
+			}
+		}
+		return
+	}
+	switch {
 	case k < town:
 		paint(soil, 0.17+0.08*r.Float64(), 0, 0)
 		l.houses(b, w, h, r)
@@ -226,14 +280,29 @@ func (l *layout) plot(b *body, w, h float64, r *rand.Rand, town float64) {
 	}
 }
 
+// built is the distance to the nearest place that people have built on.
+func (l *layout) built(e, n float64) float64 {
+	least := math.Inf(1)
+	for _, s := range l.covers {
+		if s.Kind == "road" || s.Kind == "trees" || s.Kind == "wall" || s.Kind == "breakwater" {
+			continue
+		}
+		least = min(least, math.Hypot(max(s.lo[0]-e, e-s.hi[0], 0), max(s.lo[1]-n, n-s.hi[1], 0)))
+	}
+	return least
+}
+
 // natural tells whether a place is open ground: not built on, not under water.
 func (l *layout) natural(e, n, margin float64) bool {
 	if inside(l.fence, e, n) {
 		return false
 	}
 	for _, s := range l.covers {
+		if e < s.lo[0]-margin || e > s.hi[0]+margin || n < s.lo[1]-margin || n > s.hi[1]+margin {
+			continue
+		}
 		for _, d := range [5][2]float64{{0, 0}, {margin, 0}, {-margin, 0}, {0, margin}, {0, -margin}} {
-			if inside(s.Poly, e+d[0], n+d[1]) {
+			if s.holds(e+d[0], n+d[1]) {
 				return false
 			}
 		}
@@ -241,11 +310,20 @@ func (l *layout) natural(e, n, margin float64) bool {
 	return !l.wet(e, n)
 }
 
+// floor is the height of the ground at a place: that of the quays of a port, or 0.
+func (l *layout) floor(e, n float64) float64 {
+	for _, s := range l.ground {
+		if s.holds(e, n) {
+			return s.Height
+		}
+	}
+	return 0
+}
+
 // wet tells whether a place is water, by the site's shapes and else by the map.
 func (l *layout) wet(e, n float64) bool {
-	for i := len(l.st.Shapes) - 1; i >= 0; i-- {
-		s := &l.st.Shapes[i]
-		if inside(s.Poly, e, n) {
+	for _, s := range l.ground {
+		if s.holds(e, n) {
 			return s.Kind == "water"
 		}
 	}
@@ -256,9 +334,10 @@ func (l *layout) tree(at [2]float64, r, h float64) {
 	if !l.near(at[0], at[1], 10) || !l.natural(at[0], at[1], r) {
 		return
 	}
-	b := newBody(at[0], at[1], 0, 0, tree)
+	b := newBody(at[0], at[1], 0, l.floor(at[0], at[1]), tree)
+	b.z += h * 0.2
 	p := b.disc(0, 0, r, h, 0.07)
-	p.profile, p.o, p.w, p.z0, p.h = dome, at, r*1.05, h*0.25, h*0.75
+	p.profile, p.o, p.w, p.h = dome, at, r*1.05, h
 	l.add(b)
 }
 
@@ -273,7 +352,7 @@ func (l *layout) houses(b *body, w, h float64, r *rand.Rand) {
 				continue
 			}
 			hd := math.Atan2(b.se, b.sn) + float64(r.IntN(2))*math.Pi/2
-			hb := newBody(at[0], at[1], hd, 0, roof)
+			hb := newBody(at[0], at[1], hd, l.floor(at[0], at[1]), roof)
 			a, c, z := 9+7*r.Float64(), 8+4*r.Float64(), 3.2+3.1*float64(r.IntN(3))
 			l.building(hb, a, c, z, r, r.Float64() < 0.35)
 			if r.Float64() < 0.6 {
@@ -309,14 +388,18 @@ func (l *layout) shape(s world.Shape, r *rand.Rand) {
 	if !l.near(g.e, g.n, math.Hypot(g.a, g.b)) {
 		return
 	}
-	area := func(m material, alb, h float64) {
-		l.parts = append(l.parts, part{poly: s.Poly, h: h, mat: m, alb: float32(alb), solid: true})
+	base := 0.0
+	switch s.Kind {
+	case "quay", "breakwater":
+	default:
+		base = l.floor(g.e, g.n)
 	}
-	b := g.body(0, asphalt)
+	area := func(m material, alb, h float64) {
+		l.parts = append(l.parts, part{poly: s.Poly, z0: base, h: h, mat: m, alb: float32(alb), solid: true})
+	}
+	b := g.body(base, asphalt)
 	line := func(x0, x1, y0, y1, alb float64) { b.paint(x0, x1, y0, y1, alb) }
 	switch s.Kind {
-	case "water":
-		area(water, 0.03, 0)
 	case "quay":
 		area(concrete, 0.27, s.Height)
 		b.mat = concrete
@@ -371,7 +454,7 @@ func (l *layout) shape(s world.Shape, r *rand.Rand) {
 	case "hangar":
 		b.mat = metal
 		p := b.box(-g.a, g.a, -g.b, g.b, 0, pick(r, 0.45, 0.38, 0.55))
-		p.profile, p.z0, p.h, p.o, p.w, p.solid = tube, s.Height*0.6, s.Height*0.4, b.at(0, 0), g.b*1.15, true
+		p.profile, p.z0, p.h, p.o, p.w, p.solid = tube, base+s.Height*0.6, s.Height*0.4, b.at(0, 0), g.b*1.15, true
 		p.n = [2]float64{b.sn, -b.se}
 		p.rows = 0.04
 		l.thing("hangar", &g, s.Height, 0.45)
@@ -391,10 +474,13 @@ func (l *layout) shape(s world.Shape, r *rand.Rand) {
 		area(asphalt, 0.17, 0)
 		l.containers(b, &g, s, r)
 	case "crane":
-		l.crane(&g, s.Height)
+		l.crane(&g, base, s.Height)
 	case "trees":
-		l.parts = append(l.parts, part{poly: s.Poly, profile: canopy, h: max(s.Height, 5), mat: tree, alb: 0.075})
+		l.parts = append(l.parts, part{poly: s.Poly, profile: canopy, z0: base, h: max(s.Height, 5), mat: tree, alb: 0.075})
 	case "field":
+		if l.st.Kind == world.Airfield {
+			return // the grass within the fence
+		}
 		area(crop, 0.12+0.12*r.Float64(), 0)
 		p := &l.parts[len(l.parts)-1]
 		p.rows, p.o, p.w = 0.08, b.at(0, 0), 3
@@ -483,12 +569,23 @@ func (l *layout) containers(b *body, g *box2, s world.Shape, r *rand.Rand) {
 }
 
 // crane draws a gantry crane: legs, a frame, and an arm high above the water.
-func (l *layout) crane(g *box2, h float64) {
-	b := g.body(0, metal)
+func (l *layout) crane(g *box2, base, h float64) {
+	b := g.body(base, metal)
 	alb := 0.4
 	high := max(h*0.62, 10)
-	gauge := min(g.a*0.45, 15)
-	half := min(max(g.b, 6), 13)
+	gauge := min(g.a*0.8, 15)
+	half := min(max(g.b*0.8, 6), 13)
+	// The arm reaches out over the water, whichever side that is.
+	back, front := -g.a-14, g.a+2.2*(high-10)
+	if g.a > 40 {
+		back, front = -g.a, g.a
+	}
+	if p := b.at(g.a+25, 0); !l.wet(p[0], p[1]) {
+		if p = b.at(-g.a-25, 0); l.wet(p[0], p[1]) {
+			g = &box2{g.e, g.n, -g.ae, -g.an, g.a, g.b}
+			b = g.body(base, metal)
+		}
+	}
 	for _, x := range []float64{-gauge, gauge} {
 		for _, y := range []float64{-half, half} {
 			b.box(x-0.9, x+0.9, y-0.9, y+0.9, high, alb)
@@ -496,11 +593,11 @@ func (l *layout) crane(g *box2, h float64) {
 		b.box(x-0.8, x+0.8, -half, half, 4, alb)
 	}
 	l.add(b)
-	air := g.body(0, metal)
+	air := g.body(base, metal)
 	for _, y := range []float64{-3.2, 3.2} {
-		air.box(-g.a, g.a, y-0.7, y+0.7, high, alb*1.2)
+		air.box(back, front, y-0.7, y+0.7, high, alb*1.2)
 	}
-	for x := -g.a; x <= g.a; x += max(4, g.a/6) {
+	for x := back; x <= front; x += 8 {
 		air.box(x-0.3, x+0.3, -3, 3, high, alb*1.1)
 	}
 	for _, x := range []float64{-gauge, gauge} {
@@ -508,7 +605,7 @@ func (l *layout) crane(g *box2, h float64) {
 	}
 	air.box(-gauge-8, -gauge+2, -4, 4, high+4, 0.6)      // machinery
 	air.box(gauge-0.8, gauge+0.8, -3.5, 3.5, h, alb*1.1) // top of the frame
-	air.line(gauge, 0, g.a*0.95, 0, 0.5, high+(h-high)/2, alb)
+	air.line(gauge, 0, front*0.95, 0, 0.5, high+(h-high)/2, alb)
 	air.line(gauge, 0, -gauge, 0, 0.5, high+(h-high)/2, alb)
 	l.floats = append(l.floats, air.parts...)
 }

@@ -103,23 +103,6 @@ func (s *scene) populate(l *layout) (flying []part) {
 	return flying
 }
 
-// floor is the height of the paved ground at a place, such as a quay.
-func (l *layout) floor(e, n float64) float64 {
-	for i := len(l.st.Shapes) - 1; i >= 0; i-- {
-		s := &l.st.Shapes[i]
-		if !inside(s.Poly, e, n) {
-			continue
-		}
-		if s.Kind == "quay" || s.Kind == "breakwater" {
-			return s.Height
-		}
-		if s.Kind == "water" || s.Kind == "land" {
-			break
-		}
-	}
-	return 0
-}
-
 // wake is the track of a moving boat: broken water behind it, and the two arms
 // of its bow wave at 19.5 degrees (Kelvin).
 func wake(a *actor) []part {
