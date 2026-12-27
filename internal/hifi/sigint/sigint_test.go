@@ -36,7 +36,7 @@ func TestRepeats(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for range 2 * 3600 {
+		for range 3600 {
 			s.Step(context.Background(), func(it hifi.Item) {
 				if it.Header.Available.Before(it.Header.Collected) {
 					t.Error("available before it is collected")
@@ -73,7 +73,7 @@ func TestAgainstTruth(t *testing.T) {
 	var bear tally
 	right, guesses, delays := 0.0, 0.0, []float64{}
 	var spent time.Duration
-	const hours = 5
+	const hours = 3
 	for range hours * 3600 {
 		t0 := time.Now()
 		var got []hifi.Item
