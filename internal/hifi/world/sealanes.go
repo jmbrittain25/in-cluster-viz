@@ -87,8 +87,28 @@ func clearSea(a, b [2]float64, margin float64) bool {
 }
 
 // lane is the route between two ends (ports by their number, then gates) as
-// longitude, latitude and room to land.
+// longitude, latitude and room to land. The routes were checked for land along
+// lines that are straight in degrees; over 700 km a straight course leaves such
+// a line by kilometres, so long legs get points in between.
 func (p *places) lane(a, b int) [][3]float64 {
+	r := p.route(a, b)
+	var o [][3]float64
+	for i, q := range r {
+		o = append(o, q)
+		if i+1 == len(r) {
+			break
+		}
+		e := r[i+1]
+		n := math.Ceil(geo.Distance(q[0], q[1], e[0], e[1]) / 50e3)
+		for k := 1.0; k < n; k++ {
+			o = append(o, [3]float64{q[0] + (e[0]-q[0])*k/n, q[1] + (e[1]-q[1])*k/n, q[2]})
+		}
+	}
+	return o
+}
+
+// route is a stored route in the direction asked for.
+func (p *places) route(a, b int) [][3]float64 {
 	for i := range p.Routes {
 		r := &p.Routes[i]
 		if r.A == a && r.B == b {

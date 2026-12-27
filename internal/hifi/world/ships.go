@@ -265,10 +265,18 @@ func (h *helm) offing(p *place) []corner {
 	var cs []corner
 	for i, q := range p.Approach {
 		if i > 0 || len(p.Approach) == 1 {
-			cs = append(cs, h.corner(q[0], q[1], min(h.speed, 6), h.ph))
+			cs = append(cs, h.near(q, min(h.speed, 6)))
 		}
 	}
 	return cs
+}
+
+// near is a corner close to land: a wide turn back there would go ashore.
+func (h *helm) near(q [3]float64, v float64) corner {
+	c := h.corner(q[0], q[1], v, h.ph)
+	c.r = min(c.r, 0.4*q[2])
+	c.ramp = c.r / 2
+	return c
 }
 
 // moor is undock in reverse: the last part of a way in, and what follows it.
@@ -331,7 +339,7 @@ func (w *World) lane(h *helm, a, b int) []corner {
 			out = dir(q[0], q[1], l[i+1][0], l[i+1][1])
 		}
 		if i == 0 || i+1 == len(l) {
-			cs = append(cs, h.corner(q[0], q[1], v, h.ph)) // where approaches and gates join
+			cs = append(cs, h.near(q, v)) // where approaches and gates join
 			continue
 		}
 		half := wrap(out-in) / 2
