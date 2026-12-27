@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/feedtracker"
 	"github.com/jmbrittain25/in-cluster-viz/internal/fusion"
 	"github.com/jmbrittain25/in-cluster-viz/internal/fusion/lab"
 )
@@ -46,6 +47,8 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	out := fs.String("o", "", "file for the results as JSON")
 	walk := fs.Int("walk", 30, "sweeps to estimate how sure matches are")
 	name := fs.String("name", "", "label of the result")
+	hook := fs.Bool("hook", false, "let the tracker ask for scores")
+	library := fs.String("library", "", "library to use, instead of the one that comes with the program")
 	l := fusion.Trained()
 	fs.Float64Var(&l.Strays, "strays", l.Strays, "how many more things there are that no entity explains")
 	model := fs.String("learned", "", "learned numbers to use, instead of those that come with the program")
@@ -72,6 +75,16 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		}
 		fs.Parse(args) // flags go over the file
 	}
+	libs := fusion.Physics()
+	if *library != "" {
+		b, err := os.ReadFile(*library)
+		if err != nil {
+			return err
+		}
+		if libs, err = fusion.DecodeLibraries(b); err != nil {
+			return err
+		}
+	}
 	r, err := lab.Load(*in)
 	if err != nil {
 		return err
@@ -79,10 +92,15 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	if *hours > 0 {
 		r.Cut(time.Duration(*hours * float64(time.Hour)))
 	}
-	pts := r.Kinematic(nil)
 	began := time.Now()
-	e := fusion.NewEngine(cfg, l, fusion.Physics())
-	r.Fuse(ctx, e, pts, nil)
+	e := fusion.NewEngine(cfg, l, libs)
+	var pts []feedtracker.Point
+	if *hook {
+		pts = r.Together(ctx, e)
+	} else {
+		pts = r.Kinematic(nil)
+		r.Fuse(ctx, e, pts, nil)
+	}
 	e.Doubt(0, *walk)
 	rep := lab.Measure(r, pts, e)
 	rep.Name, rep.Seconds = *name, time.Since(began).Seconds()

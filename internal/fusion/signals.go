@@ -22,12 +22,14 @@ type Heard struct {
 // Print is the fingerprint of an emitter: no two sets work at quite the same
 // frequency and pulse interval.
 type Print struct {
-	Type       string
-	Freq, SF   float64 // MHz
-	PRI, SP    float64 // us; 0 without pulses
-	Collected  float64
-	ID         string
-	Confidence float64
+	Type       string  `json:"type"`
+	Freq       float64 `json:"frequency_mhz"`
+	SF         float64 `json:"frequency_sigma_mhz"`
+	PRI        float64 `json:"pri_us"` // 0 without pulses
+	SP         float64 `json:"pri_sigma_us"`
+	Collected  float64 `json:"-"`
+	ID         string  `json:"signal"`
+	Confidence float64 `json:"probability"` // that this entity sent it
 }
 
 // platforms is general knowledge of who carries what, for as long as nothing

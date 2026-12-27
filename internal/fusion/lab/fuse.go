@@ -31,6 +31,34 @@ func (r *Recording) Fuse(ctx context.Context, e *fusion.Engine, points []feedtra
 	e.Round()
 }
 
+// Together runs tracker and fusion side by side, and lets the tracker ask the
+// fusion for scores.
+func (r *Recording) Together(ctx context.Context, e *fusion.Engine) []feedtracker.Point {
+	tr := feedtracker.NewTracker()
+	e.Advise()
+	tr.Scorer = e.Score
+	var out []feedtracker.Point
+	for i := range r.Items {
+		if ctx.Err() != nil {
+			return out
+		}
+		if d := r.Items[i].Detection; d != nil {
+			pts := tr.Add(d)
+			for j := range pts {
+				e.Add(&pts[j].TrackPoint)
+			}
+			out = append(out, pts...)
+		}
+		e.Add(r.Items[i].Value())
+	}
+	for _, p := range tr.Finish() {
+		out = append(out, p)
+		e.Add(&p.TrackPoint)
+	}
+	e.Round()
+	return out
+}
+
 // Entities maps each detection to its fused entity.
 func Entities(e *fusion.Engine) map[string]string {
 	o := map[string]string{}

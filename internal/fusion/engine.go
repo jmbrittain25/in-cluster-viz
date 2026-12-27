@@ -26,6 +26,11 @@ type Config struct {
 	Trace func(pieces, nodes, streams int)
 	// OnlyPieces makes nodes but does not match them, to prepare for learning.
 	OnlyPieces bool
+	// Count keeps count, during the rounds, of how often each match comes up. Set
+	// it to have probabilities at any time.
+	Count bool
+	// Told, if set, is called at the end of every round.
+	Told func()
 }
 
 func DefaultConfig() Config {
@@ -52,6 +57,12 @@ type Engine struct {
 	Matched []Attached // interceptions that found their carrier
 	rounds  int
 	rnd     *rand.Rand
+	hook    *hook // nil unless the tracker asks for scores
+}
+
+// Advise makes ready for Score.
+func (e *Engine) Advise() {
+	e.hook = &hook{map[string]*Template{}, map[string]Evidence{}}
 }
 
 func NewEngine(cfg Config, l *Learned, libs Libraries) *Engine {
@@ -83,6 +94,9 @@ func (e *Engine) Add(v any) {
 		e.Advance(float64(v.Issued) / 1000)
 		for _, p := range e.cutter.Track(v) {
 			e.changed[p] = true
+			if e.hook != nil {
+				e.hook.follow(e, p)
+			}
 		}
 	case *feed.Report:
 		e.Advance(seconds(v.Available))
@@ -125,6 +139,9 @@ func parallel(n int, f func(i int)) {
 func (e *Engine) Round() {
 	g := e.Graph
 	g.Now = e.now
+	if e.hook != nil {
+		clear(e.hook.recent)
+	}
 	pieces := make([]*Piece, 0, len(e.changed))
 	for p := range e.changed {
 		pieces = append(pieces, p)
@@ -134,6 +151,9 @@ func (e *Engine) Round() {
 	parallel(len(pieces), func(i int) { pieces[i].Finish(e.Libs, e.Learned.Tune) })
 	var fresh []*Node
 	for _, p := range pieces {
+		if p.done {
+			p.release()
+		}
 		n := e.nodes[p]
 		if n == nil {
 			n = &Node{ID: p.ID, Piece: p}
@@ -176,6 +196,7 @@ func (e *Engine) Round() {
 			ks = append(ks, ReportState(r))
 		}
 		s := g.Report(k, rs[0].ID, wire.ParseKind(rs[0].Domain), ks, ReportEvidence(rs[len(rs)-1]))
+		s.last = rs[len(rs)-1]
 		streams = append(streams, s)
 		heard[s] = ks[0].T
 		for _, x := range ks {
@@ -231,8 +252,21 @@ func (e *Engine) Round() {
 	if e.Trace != nil {
 		e.Trace(len(pieces), len(work), len(streams))
 	}
-	e.think(work, streams, e.Draws, false)
+	if e.Count {
+		// Afresh for all that this round looks at.
+		for _, n := range work {
+			clear(n.counts)
+			n.draws = 0
+		}
+		for _, s := range streams {
+			s.counts = nil
+		}
+	}
+	e.think(work, streams, e.Draws, e.Count)
 	e.attach()
+	if e.Told != nil {
+		e.Told()
+	}
 }
 
 // attach finds an entity for what has no chain of its own.

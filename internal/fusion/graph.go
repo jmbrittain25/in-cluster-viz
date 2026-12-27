@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
@@ -62,6 +63,7 @@ type Stream struct {
 	fitting []*Node // nodes that fit
 	version int
 	counts  map[*Entity]int
+	last    *feed.Report
 }
 
 // fit is how a node and a stream go together.
@@ -97,6 +99,7 @@ type Graph struct {
 	Use      Uses
 	prints   *prints
 	seq      int
+	told     map[*Entity]told // what the outside knows
 	sweeps   int
 }
 

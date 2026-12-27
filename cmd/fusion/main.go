@@ -56,6 +56,8 @@ func main() {
 		if b, err = fusion.PhysicsLibraries(*looks, 7).Encode(); err == nil {
 			err = os.WriteFile(*out, b, 0o644)
 		}
+	case "run":
+		err = liveRun(ctx, fs, os.Args[2:])
 	case "learn":
 		err = learn(ctx, fs, os.Args[2:])
 	case "eval":
@@ -70,6 +72,6 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: fusion record|library|learn|eval [flags]")
+	fmt.Fprintln(os.Stderr, "usage: fusion run|record|library|learn|eval [flags]")
 	os.Exit(2)
 }

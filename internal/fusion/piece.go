@@ -64,7 +64,8 @@ type Piece struct {
 	Looks Evidence
 	Ev    Evidence // all that the piece says about class and size
 	Speed float64
-	done  bool // no more hits will come
+	Sides []Side // the sides that the radars saw
+	done  bool   // no more hits will come
 	steps []Step
 	tip   Kin // of a plain filter over the hits, to judge the next one
 }
@@ -152,6 +153,21 @@ func (p *Piece) At(t float64) Kin {
 	return back(&mid, &pred, &p.Path[i], m)
 }
 
+// Side sums up the looks at one side of a thing.
+type Side struct {
+	Az  float64 `json:"azimuth_deg"` // from the bow, 0 to 180: left and right look the same
+	El  float64 `json:"elevation_deg"`
+	N   int     `json:"looks"`
+	RCS float64 `json:"rcs_dbsm"` // mean of the decibels
+}
+
+// release frees the profiles once no more hits will come. What they said stays.
+func (p *Piece) release() {
+	for _, h := range p.Hits {
+		h.raw, h.look, h.ev = nil, nil, nil
+	}
+}
+
 // Tune holds the numbers that decide how much features count. They are learned
 // from labelled data; the defaults are the ones learned so far.
 type Tune struct {
@@ -189,7 +205,7 @@ func (p *Piece) weigh(libs Libraries, tu Tune) {
 		s.n++
 		s.hits = append(s.hits, i)
 	}
-	p.Looks = NewEvidence()
+	p.Looks, p.Sides = NewEvidence(), nil
 	for _, b := range keys(sides) {
 		s := sides[b]
 		// A few looks, spread over the time, stand for the rest.
@@ -198,6 +214,14 @@ func (p *Piece) weigh(libs Libraries, tu Tune) {
 			use = []int{s.hits[0], s.hits[s.n/2], s.hits[s.n-1]}
 		}
 		w := effective(float64(s.n), tu.Repeat) / float64(len(use))
+		sum := Side{N: s.n}
+		for _, i := range s.hits {
+			h := p.Hits[i]
+			sum.Az += h.look.Az / float64(s.n)
+			sum.El += h.look.El / float64(s.n)
+			sum.RCS += h.RCS / float64(s.n)
+		}
+		p.Sides = append(p.Sides, sum)
 		for _, i := range use {
 			h := p.Hits[i]
 			if h.ev == nil {

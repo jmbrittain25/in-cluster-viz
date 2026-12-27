@@ -64,6 +64,7 @@ func (c *Cutter) Track(tp *feed.TrackPoint) []*Piece {
 		if p != nil && h.Obs.T >= p.Hits[len(p.Hits)-1].Obs.T {
 			if c.cut.splitAt(p, h) {
 				p.done = true
+				mark() // a last time
 				p = nil
 			}
 		}
@@ -78,6 +79,7 @@ func (c *Cutter) Track(tp *feed.TrackPoint) []*Piece {
 	}
 	if tp.Status == "dropped" && p != nil {
 		p.done = true
+		mark()
 		delete(c.open, tp.ID)
 	}
 	return changed
