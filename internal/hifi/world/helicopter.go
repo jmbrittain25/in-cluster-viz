@@ -97,12 +97,7 @@ func (h *rotor) fly(w *World, m *mover, st *State) bool {
 	for i := n - 2; i >= 0; i-- {
 		z[i] = max(z[i], z[i+1]-grade*(path[i+1].s-path[i].s))
 	}
-	for range 4 {
-		last := z[0]
-		for i := 1; i+1 < n; i++ {
-			last, z[i] = z[i], (last+2*z[i]+z[i+1])/4
-		}
-	}
+	z = path.soften(z, 400)
 	for i := range path {
 		s := path[i].s
 		z[i] = min(z[i], z0+0.13*max(0, s-60), z1+0.11*max(0, total-s-60))

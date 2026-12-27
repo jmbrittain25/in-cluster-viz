@@ -85,8 +85,9 @@ func (a *amphibian) cross(w *World, m *mover) bool {
 	t.roads(way, r)
 	t.cs[len(t.cs)-1].mark, t.cs[len(t.cs)-1].v = markField, 5
 	// Down the beach, across, and up the other side.
-	x[2], x[3] = shore([2]float64{x[0], x[1]}, [2]float64{(x[2] + x[4]) / 2, (x[3] + x[5]) / 2})
-	x[4], x[5] = shore([2]float64{x[6], x[7]}, [2]float64{(x[2] + x[4]) / 2, (x[3] + x[5]) / 2})
+	mid := [2]float64{(x[2] + x[4]) / 2, (x[3] + x[5]) / 2}
+	x[2], x[3] = shore([2]float64{x[0], x[1]}, mid)
+	x[4], x[5] = shore([2]float64{x[6], x[7]}, mid)
 	h := dir(x[2], x[3], x[4], x[5])
 	sin, cos := math.Sincos(h)
 	at := func(lon, lat, d float64) (float64, float64) { return geo.Step(lon, lat, d*sin, d*cos) }
@@ -113,14 +114,16 @@ func (a *amphibian) cross(w *World, m *mover) bool {
 	return true
 }
 
-// shore is where a straight way from land first meets water, just beyond it.
+// shore is where a straight way from land last leaves it, just beyond the edge.
 func shore(a, b [2]float64) (lon, lat float64) {
 	n := int(geo.Distance(a[0], a[1], b[0], b[1]) / 4)
-	for i := range n {
+	at := func(i int) (float64, float64) {
 		u := float64(i) / float64(n)
-		lon, lat = a[0]+(b[0]-a[0])*u, a[1]+(b[1]-a[1])*u
-		if IsWater(lon, lat) {
-			return lon, lat
+		return a[0] + (b[0]-a[0])*u, a[1] + (b[1]-a[1])*u
+	}
+	for i := n; i > 0; i-- {
+		if lon, lat := at(i - 1); !IsWater(lon, lat) {
+			return at(i)
 		}
 	}
 	return b[0], b[1]

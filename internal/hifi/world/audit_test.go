@@ -67,6 +67,12 @@ func audit(w *World, seconds int) (worst, map[string]int) {
 			if (n+i)%30 == 0 {
 				h := ground().relief(b.Lon, b.Lat)
 				wet := IsWater(b.Lon, b.Lat)
+				if b.Phase == "ramp" || b.Phase == "swimming" {
+					// The water's edge is known to 5 m at ports and 90 m elsewhere.
+					if want := b.Domain == wire.Maritime; waterWithin(b.Lon, b.Lat, 60, want) {
+						wet = want
+					}
+				}
 				switch b.Domain {
 				case wire.Air:
 					if b.Alt < h-5 {
@@ -90,6 +96,16 @@ func audit(w *World, seconds int) (worst, map[string]int) {
 		}
 	}
 	return m, bad
+}
+
+// waterWithin reports whether there is water (or land) within d metres.
+func waterWithin(lon, lat, d float64, want bool) bool {
+	for _, q := range [5][2]float64{{}, {-d, 0}, {d, 0}, {0, -d}, {0, d}} {
+		if x, y := geo.Step(lon, lat, q[0], q[1]); IsWater(x, y) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // nearBridge reports whether a place is on or beside a road bridge.

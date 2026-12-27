@@ -227,7 +227,6 @@ func (w *World) begin(m *mover, st *State, t float64) {
 	}
 	m.i = m.path.find(m.s)
 	m.path.put(m.i, m.s, st)
-	st.VE, st.VN, st.VU = 0, 0, 0
 	w.whereabouts(m, st)
 }
 

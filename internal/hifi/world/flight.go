@@ -219,7 +219,7 @@ func (fl *flight) build(w *World) path {
 				u = min(u, c.v)
 			}
 			if bend > 1e-4 {
-				u = min(u, math.Sqrt(0.8/bend))
+				u = min(u, math.Sqrt(0.8/bend), 0.21/bend) // 12 degrees a second
 			}
 			k.v2 = float32(u * u)
 			continue

@@ -30,7 +30,7 @@ func newWeather(seed uint64, start time.Time) *weather {
 		x := &w.waves[i]
 		x.kx, x.ky = k*math.Cos(a), k*math.Sin(a)
 		x.om = k * (6 + 6*r.Float64()) * 3.6 // per hour
-		x.ph, x.amp = r.Float64()*2*math.Pi, l/1500*2.6
+		x.ph, x.amp = r.Float64()*2*math.Pi, l/1500*1.55
 	}
 	return w
 }
@@ -90,12 +90,9 @@ func (w *weather) at(lon, lat float64, now time.Time, water bool) Weather {
 	// Cloud drifts with the systems. Large shapes from the pressure, then cells.
 	cx, cy := x-26*h, y-7*h
 	a := 0.55*w.noise(cx/310, cy/210, h/14) + 0.28*w.noise(cx/95+40, cy/70, h/6) + 0.17*w.noise(cx/28, cy/24+9, h/2.5)
-	d := 1.9*a - 0.055*p + 0.02
+	d := 1.9*a - 0.092*p + 0.06
 	cloud := 1 / (1 + math.Exp(-5.2*d))
-	o := Weather{Cloud: cloud, WindE: e, WindN: n}
-	if cloud < 0.03 {
-		o.Cloud = 0
-	}
+	o := Weather{Cloud: max(0, cloud*1.04-0.04), WindE: e, WindN: n}
 	// Rain falls from the thickest parts, in cells.
 	if r := d - 0.62 + 0.45*w.noise(cx/20+7, cy/18, h*1.2); r > 0 && cloud > 0.8 {
 		o.Rain = min(25, 9*r+22*r*r)

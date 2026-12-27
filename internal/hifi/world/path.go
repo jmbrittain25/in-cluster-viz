@@ -407,3 +407,24 @@ func (p path) grade() {
 		}
 	}
 }
+
+// soften rounds off a quantity given at the knots over two steps of d metres
+// either side.
+func (p path) soften(z []float64, d float64) []float64 {
+	n := len(p)
+	out := make([]float64, n)
+	at := [4]int{} // the stretches move along with the knots
+	for i := range p {
+		sum := 3 * z[i]
+		for k, w := range [4][2]float64{{-2, 1}, {-1, 2}, {1, 2}, {2, 1}} {
+			s := max(0, min(p[n-1].s, p[i].s+w[0]*d))
+			for at[k]+2 < n && p[at[k]+1].s < s {
+				at[k]++
+			}
+			j := at[k]
+			sum += w[1] * (z[j] + (z[j+1]-z[j])*(s-p[j].s)/(p[j+1].s-p[j].s))
+		}
+		out[i] = sum / 9
+	}
+	return out
+}

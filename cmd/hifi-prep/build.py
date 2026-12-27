@@ -41,13 +41,19 @@ def stamp(water, site, wet):
     water[w] = np.where(inside, wet[r, c], water[w])
 
 
-def level(h, site, r):
-    """Flattens the ground of a site. Bilinear heights are then exact within r."""
+def level(h, sites):
+    """Flattens the ground of sites. Bilinear heights are then exact within their
+    radius. Where two are neighbours each takes what is nearer to it."""
     lon, lat = W + np.arange(h.shape[1]) / 120, S + np.arange(h.shape[0]) / 120
-    r0, r1 = np.searchsorted(lat, [site.lat - 0.06, site.lat + 0.06])
-    c0, c1 = np.searchsorted(lon, [site.lon - 0.08, site.lon + 0.08])
-    e, n = np.meshgrid((lon[c0:c1] - site.lon) * site.kx, (lat[r0:r1] - site.lat) * site.ky)
-    h[r0:r1, c0:c1] = np.where(np.hypot(e, n) < r + 1350, site.alt, h[r0:r1, c0:c1])
+    near = np.full(h.shape, 1350.0)
+    for s in sites:
+        r0, r1 = np.searchsorted(lat, [s.lat - 0.06, s.lat + 0.06])
+        c0, c1 = np.searchsorted(lon, [s.lon - 0.08, s.lon + 0.08])
+        e, n = np.meshgrid((lon[c0:c1] - s.lon) * s.kx, (lat[r0:r1] - s.lat) * s.ky)
+        d = np.hypot(e, n) - s.radius
+        w = np.s_[r0:r1, c0:c1]
+        h[w] = np.where(d < near[w], s.alt, h[w])
+        near[w] = np.minimum(near[w], d)
 
 
 # ---- airfields
@@ -170,7 +176,7 @@ def crossings(n=16):
             L = sea.metres(a, b)
             if L < 2000:
                 continue
-            t = (np.arange(int(L / 40)) + .5) / int(L / 40)
+            t = (np.arange(int(L / 10)) + .5) / int(L / 10)
             w = LAND_W(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
             flips = np.nonzero(np.diff(w.astype(int)))[0]
             if len(flips) != 2 or w[0] or w[-1] or t[flips[0]] * L > 1300 or (1 - t[flips[1]]) * L > 1300 or (t[flips[1]] - t[flips[0]]) * L < 1500:
@@ -301,9 +307,6 @@ if __name__ == "__main__":
         har = pool.map(one_port, range(len(ports.PORTS)), 1)
     for s, wet in har:
         stamp(water, s, wet)
-        level(H, s, s.radius)
-    for s, *_ in air:  # after the ports: aircraft need their runway's height
-        level(H, s, s.radius)
     print("ports", len(har), flush=True)
     SITES = [s for s, *_ in air] + [s for s, _ in har]
     SEA = sea.Sea(water)
@@ -327,8 +330,7 @@ if __name__ == "__main__":
     routes = SEA.routes(ends + [p for _, p in gates])
     print("sea routes", len(routes), flush=True)
     gs = ground_sites()
-    for s in gs:
-        level(H, s, s.radius)
+    level(H, SITES + gs)
     print("ground sites", len(gs), [s.name for s in gs])
     # Everything onto the road network.
     for s in SITES:
