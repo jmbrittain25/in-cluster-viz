@@ -220,11 +220,17 @@ func (s *System) listen(g *group, now time.Time, states []world.State, emit hifi
 		i := g.rng.IntN(len(caught))
 		caught = slices.Delete(caught, i, i+1)
 	}
-	for i := range caught {
-		s.report(g, &caught[i], &states[caught[i].u.Entity], now, end, pos, vel, axis, emit)
-	}
+	// In any order, or IDs would rise with the entities' numbers and end with the ghost.
+	g.rng.Shuffle(len(caught), func(i, j int) { caught[i], caught[j] = caught[j], caught[i] })
+	ghost := -1
 	if g.rng.Float64() < s.cfg.Ghosts*float64(len(caught)) {
-		s.ghost(g, d, now, end, pos, vel, axis, emit)
+		ghost = g.rng.IntN(len(caught))
+	}
+	for i := range caught {
+		if i == ghost {
+			s.ghost(g, d, now, end, pos, vel, axis, emit)
+		}
+		s.report(g, &caught[i], &states[caught[i].u.Entity], now, end, pos, vel, axis, emit)
 	}
 }
 

@@ -184,3 +184,32 @@ func TestUse(t *testing.T) {
 		}
 	}
 }
+
+// IDs must not tell which entity a signal comes from.
+func TestIDsHideEntities(t *testing.T) {
+	env := newEnv(t, 1)
+	s, err := New(env, Defaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, pairs := 0, 0
+	var last hifi.Item
+	for range 2400 {
+		s.Step(context.Background(), func(it hifi.Item) {
+			if len(it.Entities) == 0 {
+				return
+			}
+			if len(last.Entities) > 0 && it.Header.Sensor == last.Header.Sensor && it.Header.Collected.Equal(last.Header.Collected) {
+				pairs++
+				if it.Entities[0] > last.Entities[0] {
+					up++
+				}
+			}
+			last = it
+		})
+		env.World.Step()
+	}
+	if share := float64(up) / float64(pairs); pairs < 50 || share < 0.3 || share > 0.7 {
+		t.Errorf("in %.2f of %d pairs the entity number rises with the ID", share, pairs)
+	}
+}

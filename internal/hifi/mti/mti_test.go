@@ -139,7 +139,9 @@ func TestStandingIsNotDetected(t *testing.T) {
 	// Nor would the detector pass a ship at rest if it were looked at.
 	c := contact{gain: 10, dist: 1500e3, extent: 200, members: []member{{rcs: 1e5}}}
 	d := &Dwell{Mode: maritime, Grazing: 30, dist: 1500e3, truth: frame{speed: 7000}, uHalf: 0.01, wHalf: 0.01, Beams: 8, Rows: 1}
-	s.decide(d, s.modes[maritime], &c, func(hifi.Item) { t.Error("a ship at rest was detected") })
+	if s.decide(d, s.modes[maritime], &c); len(s.batch) > 0 {
+		t.Error("a ship at rest was detected")
+	}
 }
 
 func TestSameSeedSameFiles(t *testing.T) {
@@ -174,4 +176,26 @@ func BenchmarkStep(b *testing.B) {
 		b.StartTimer()
 	}
 	b.ReportMetric(float64(n)/float64(b.N), "files/op")
+}
+
+// IDs must not tell which entity a detection comes from.
+func TestIDsHideEntities(t *testing.T) {
+	s, w := newSystem(t, 1, nil)
+	last, lastDwell := "", ""
+	up, pairs := 0, 0
+	collect(t, s, w, 120, func(it hifi.Item, d *feed.Detection, _ []world.State) {
+		if len(it.Entities) == 0 {
+			return
+		}
+		if d.Dwell == lastDwell {
+			pairs++
+			if it.Entities[0] > last {
+				up++
+			}
+		}
+		last, lastDwell = it.Entities[0], d.Dwell
+	})
+	if share := float64(up) / float64(pairs); pairs < 100 || share < 0.3 || share > 0.7 {
+		t.Errorf("in %.2f of %d pairs within a dwell the entity number rises with the ID", share, pairs)
+	}
 }
