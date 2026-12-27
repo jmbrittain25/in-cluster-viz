@@ -161,6 +161,9 @@ func (f *follower) watchClock(ctx context.Context) error {
 			f.set.From, f.set.To = c.Start, run.Stored
 			run.Clock.Wall = time.Time{} // says nothing new by itself
 			if b, _ := json.Marshal([]any{run, f.set}); string(b) != saved {
+				if gone, err := f.st.Removed(ctx, f.name); err == nil && gone {
+					return errOver // or saving it would bring it back
+				}
 				run.Clock.Wall = c.Wall
 				if err := errors.Join(f.st.SaveRun(ctx, run), f.st.SaveDataset(ctx, f.set)); err != nil {
 					slog.Warn("saving the state of a run", "err", err)
