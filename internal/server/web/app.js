@@ -222,13 +222,13 @@ async function refreshSummary() {
 }
 
 // settle brings everything to full detail, then drops the rough picture.
-let settling = 0, settled = 0;
+let settling = 0, settled = 0, counted = 0;
 async function settle() {
   if (!S.set) return;
   const id = ++settling;
   saveState(); refreshDetails(); refreshTasks();
   await Promise.all([refreshTiles(), refreshOverlay()]);
-  if (id === settling) refreshSummary(); activity.refresh(); // the picture comes first, then the numbers
+  if (id === settling) refreshSummary().then(() => counted = id); activity.refresh(); // the picture comes first, then the numbers
   settled = id;
   if (id === settling && !busy()) { frame?.remove(); frame = null; setRough(false); }
 }
@@ -518,13 +518,18 @@ async function useDataset(name, keepTime) {
   if (S.playing) togglePlay(false);
   const changed = S.ds !== name;
   S.ds = name; S.set = set; map.setMaxZoom(set.run ? 18 : 14);
-  if (changed) { items.closeAll(); runEdge = 0; if (placed && placed !== name) placed = ''; }
+  if (changed) { items.closeAll(); $('counts').replaceChildren(); runEdge = 0; if (set.run && placed !== name) placed = ''; }
   $('dataset-name').textContent = name === 'live' ? 'Live data' : name;
   document.querySelector('#dataset .dot').className = 'dot ' + set.status;
   $('live').hidden = set.status !== 'live' && !growing(); $('run').hidden = true;
   $('feeds-section').hidden = $('feeds-open').hidden = !set.run; $('meas-section').hidden = !!set.run;
   $('search').placeholder = set.run ? 'Find a track, name or satellite' : 'Find a track, satellite or task';
-  if (set.run && !FEEDS.some(f => S.layers.has(f)) && !start.has('layers')) { for (const f of FEEDS) S.layers.add(f); showLayers(); }
+  // A link may ask for a run without any of its feeds. Otherwise they all show.
+  if (set.run && !FEEDS.some(f => S.layers.has(f)) && !(start.has('layers') && start.get('ds') === name)) { for (const f of FEEDS) S.layers.add(f); showLayers(); }
+  if (!set.run) {
+    for (const f of FEEDS) S.layers.delete(f);
+    if (placed && changed) { placed = ''; map.setView([25, 10], 3, { animate: false }); } // the run's area says nothing here
+  }
   activity.show(activity.open && !!set.run);
   clearInterval(runTimer); if (set.run) { await refreshRun(); runTimer = setInterval(() => S.live || document.hidden || refreshRun().then(() => growing() && bounds()), 2000); }
   $('truth-section').hidden = $('scores-open').hidden = !(set.truth > 0);
@@ -857,10 +862,10 @@ try {
   const t = start.get('t');
   if (t && t !== 'live') S.t = +t || 0;
   const want = S.ds && S.sets.some(s => s.name === S.ds) ? S.ds
-    : (S.sets.find(s => s.status === 'live' && s.measurements) || S.sets.find(s => s.measurements) || S.sets[0])?.name;
+    : (S.sets.find(s => s.status === 'live' && s.measurements) || S.sets.find(growing) || S.sets.find(s => s.measurements) || S.sets[0])?.name;
   if (want) { const keep = S.t > 0; S.ds = keep ? want : '';  await useDataset(want, keep); } else $('dataset').click();
   if (S.sets.some(s => s.status === 'loading')) pollSets();
 } catch (e) { trouble(e); }
 
 // For browser tests and the console.
-window.viz = { state: S, map, items, slider, get frames() { return frames; }, get settled() { return !busy() && settled === settling; } };
+window.viz = { state: S, map, items, slider, get frames() { return frames; }, get settled() { return !busy() && settled === settling && (S.live || counted === settling); } };

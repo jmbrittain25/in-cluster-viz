@@ -272,7 +272,9 @@ func (f *frame) signalArea(m *store.Item, fade float64, sel bool, n map[string]i
 		}
 		f.c.Tint(Signal, 0.3*fade)
 	}
-	if !sel && n[m.Level] > 60 {
+	if !sel && n[m.Level] > 400 { // a weave of lines, which should not hide the rest
+		st.Alpha *= 0.22
+	} else if !sel && n[m.Level] > 60 {
 		st.Alpha *= 0.5
 	}
 	f.line(f.path(len(l), func(i int) (float64, float64) { return l[i][0], l[i][1] }), st)

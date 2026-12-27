@@ -8,7 +8,7 @@ export class Activity {
   }
   show(open) {
     this.open = open; this.box.hidden = !open; this.button.ariaExpanded = open; this.button.classList.toggle('on', open);
-    this.last = 0;
+    this.last = -1e9;
     if (open) this.refresh();
   }
   async refresh() {
