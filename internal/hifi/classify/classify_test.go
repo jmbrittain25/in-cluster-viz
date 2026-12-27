@@ -146,3 +146,18 @@ func TestDetectionGrowsWithPixels(t *testing.T) {
 		t.Error("SAR finds more than an optical image")
 	}
 }
+
+// Boats do not lie in fields, nor lorries on the open sea.
+func TestMisplaced(t *testing.T) {
+	at := func(lon, lat float64) *look {
+		return &look{Shot: hifi.Shot{ToGround: func(x, y float64) (float64, float64) { return lon, lat }}}
+	}
+	sea, land := at(28, 34), at(32.8, 39.9) // south of Crete, Ankara
+	o := &hifi.Object{}
+	if !sea.misplaced(o, "ground") || sea.misplaced(o, "maritime") || sea.misplaced(o, "air") {
+		t.Error("wrong at sea")
+	}
+	if land.misplaced(o, "ground") || !land.misplaced(o, "maritime") {
+		t.Error("wrong on land")
+	}
+}
