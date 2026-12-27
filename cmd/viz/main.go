@@ -2,6 +2,7 @@
 //
 //	viz serve     the web page, map tiles, overlays and lookups
 //	viz ingest    live data from Kafka and the tasking service into the store
+//	viz watch     runs of the high-fidelity simulator, from S3 as they are written
 //	viz archive   the same live data into S3, for replay
 //	viz load      load a recording from S3 as a dataset
 //	viz score     compare a dataset's tracks with its truth
@@ -25,6 +26,7 @@ import (
 	"github.com/jmbrittain25/in-cluster-viz/internal/ingest"
 	"github.com/jmbrittain25/in-cluster-viz/internal/memory"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
+	"github.com/jmbrittain25/in-cluster-viz/internal/runs"
 	"github.com/jmbrittain25/in-cluster-viz/internal/score"
 	"github.com/jmbrittain25/in-cluster-viz/internal/server"
 	"github.com/jmbrittain25/in-cluster-viz/internal/store"
@@ -32,7 +34,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: viz serve|ingest|receive|archive|load|score [flags]")
+		fmt.Fprintln(os.Stderr, "usage: viz serve|ingest|watch|receive|archive|load|score [flags]")
 		os.Exit(2)
 	}
 	memory.Respect()
@@ -54,6 +56,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 	switch cmd {
 	case "serve":
 		addr := fs.String("addr", env("VIZ_ADDR", ":8080"), "listen address")
+		watch := fs.Bool("watch", os.Getenv("VIZ_WATCH") == "1", "also do the work of viz watch")
 		fs.Parse(args)
 		st, obj, err := open(ctx)
 		if err != nil {
@@ -63,7 +66,15 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if err := obj.EnsureBucket(ctx); err != nil {
 			slog.Warn("the S3 bucket cannot be reached; live data still works", "err", err)
 		}
+		if *watch {
+			go func() {
+				if err := runs.Watch(ctx, st, obj, runsRoot(), runStale()); err != nil && ctx.Err() == nil {
+					slog.Error("no longer watching for runs", "err", err)
+				}
+			}()
+		}
 		s := server.New(ctx, st, obj, stale())
+		s.RunStale = runStale()
 		s.After = func(ctx context.Context, name string) error { return scoreSet(ctx, st, name) }
 		srv := &http.Server{Addr: *addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
@@ -85,6 +96,18 @@ func run(ctx context.Context, cmd string, args []string) error {
 		}
 		defer st.Close()
 		return ingest.Run(ctx, live, st)
+	case "watch":
+		root := fs.String("root", runsRoot(), "prefix in the bucket that holds the runs")
+		fs.Parse(args)
+		st, obj, err := open(ctx)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		if err := obj.EnsureBucket(ctx); err != nil {
+			slog.Warn("the S3 bucket cannot be reached yet", "err", err)
+		}
+		return runs.Watch(ctx, st, obj, *root, runStale())
 	case "receive":
 		addr := fs.String("addr", env("VIZ_RECEIVE_ADDR", ":8070"), "listen address")
 		fs.Parse(args)
@@ -163,6 +186,14 @@ func scoreSet(ctx context.Context, st *store.Store, name string) error {
 func stale() time.Duration {
 	return time.Duration(number("VIZ_TRACK_STALE_SECONDS", 300)) * time.Second
 }
+
+// runStale is the same for the tracks of runs. Satellites come by only now and
+// then, so those have to last longer.
+func runStale() time.Duration {
+	return time.Duration(number("VIZ_RUN_TRACK_STALE_SECONDS", 3600)) * time.Second
+}
+
+func runsRoot() string { return env("RUNS_PREFIX", "runs") }
 
 func env(k, d string) string {
 	if v := os.Getenv(k); v != "" {

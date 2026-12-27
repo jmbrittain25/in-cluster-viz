@@ -65,7 +65,9 @@ type Server struct {
 	most    int64               // all of paper
 	loading atomic.Pointer[string]
 	base    context.Context
-	After   func(ctx context.Context, dataset string) error // runs once a dataset has loaded
+	// RunStale is how long a track of a run counts after its last report.
+	RunStale time.Duration
+	After    func(ctx context.Context, dataset string) error // runs once a dataset has loaded
 }
 
 func New(ctx context.Context, st *store.Store, obj *objstore.Store, stale time.Duration) *Server {
