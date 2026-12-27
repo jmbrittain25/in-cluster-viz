@@ -42,7 +42,7 @@ func (tr *Tracker) report(r *feed.Report) {
 	t := tr.byAddr[key]
 	if t == nil || !t.radarNear(m.t, solid) {
 		f := tr.fits(&o, 200, func(c *track) bool { return c.address == "" && c.radar > 0 })
-		if len(f) > 0 && clearly(f) && f[0].gain > 3 {
+		if len(f) > 0 && clearly(f) && f[0].gain > 3 && (t == nil || f[0].t.agrees(t)) {
 			found := f[0].t
 			if t != nil {
 				if t.match(&o).d2 > 2*o.gate() {
@@ -57,7 +57,7 @@ func (tr *Tracker) report(r *feed.Report) {
 		}
 	}
 	if t != nil && t.address == key {
-		if t.match(&o).d2 > 3*o.gate() {
+		if t.match(&o).d2 > 1.5*o.gate() {
 			if t.strikes++; t.strikes < 2 {
 				return
 			}
@@ -100,6 +100,21 @@ func (tr *Tracker) name(t *track, key string, r *feed.Report) {
 		}
 	}
 	t.belief.add(l, 1)
+}
+
+// agrees says whether what is known of another track also fits this one, for the
+// time in which this one was seen: one report may match by chance, not all.
+func (t *track) agrees(o *track) bool {
+	for i := range o.past {
+		m := &o.past[i].m
+		if m.t < t.past[0].m.t || m.t > t.last {
+			continue
+		}
+		if ob := m.observation(); t.match(&ob).d2 > 1.5*ob.gate() {
+			return false
+		}
+	}
+	return true
 }
 
 // unite joins two tracks and keeps the books.
@@ -221,9 +236,7 @@ func carries(emitter string, c *class.Class) float64 {
 
 // told notes a file that changed the class of a track but not its motion.
 func (tr *Tracker) told(t *track, id string) {
-	if len(t.sources) < 64 {
-		t.sources = append(t.sources, id)
-	}
+	t.sources = append(t.sources, id)
 	if !t.dead {
 		t.dirty = true
 		tr.due(t)

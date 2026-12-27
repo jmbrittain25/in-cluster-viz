@@ -25,7 +25,7 @@ import (
 var Feeds = []string{feed.MTI, feed.Signals, feed.Classification, feed.SelfReports}
 
 const (
-	version   = 2 // of the tracks: raise it when the same input gives others
+	version   = 3 // of the tracks: raise it when the same input gives others
 	pollEvery = 500 * time.Millisecond
 	settle    = 3 * time.Second // real time after which a file has no late neighbours
 	quiet     = 10 * time.Second
