@@ -23,6 +23,9 @@ func TestRunOnS3(t *testing.T) {
 	}
 	ctx := t.Context()
 	store, err := objstore.Open(objstore.FromEnv())
+	if err == nil {
+		err = store.EnsureBucket(ctx)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

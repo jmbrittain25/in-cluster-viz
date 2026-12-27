@@ -461,6 +461,15 @@ func (g *Graph) Report(id, first string, dom wire.Kind, reports []Kin, ev Eviden
 	return s
 }
 
+// before is the time of the last report before t.
+func (s *Stream) before(t float64) float64 {
+	i := sort.Search(len(s.Reports), func(i int) bool { return s.Reports[i].T >= t })
+	if i == 0 {
+		return math.Inf(-1)
+	}
+	return s.Reports[i-1].T
+}
+
 // Match finds which nodes fit a stream.
 func (g *Graph) Match(s *Stream, nodes []*Node) {
 	for _, n := range nodes {

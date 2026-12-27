@@ -211,6 +211,7 @@ func (e *Engine) Round() {
 	}
 	g.Connect(fresh)
 	var streams []*Stream
+	var news []*Stream
 	heard := map[*Stream]float64{} // since when there is something new
 	for _, k := range sortedKeys(e.reports) {
 		var ks []Kin
@@ -225,12 +226,24 @@ func (e *Engine) Round() {
 		for _, x := range ks {
 			heard[s] = min(heard[s], x.T)
 		}
-		g.Match(s, g.Nodes)
+		news = append(news, s)
 	}
 	clear(e.reports)
 	isFresh := map[*Node]bool{}
 	for _, n := range fresh {
 		isFresh[n] = true
+	}
+	for _, s := range news {
+		// A new report changes nothing for what ended before the report that
+		// comes before it.
+		var near []*Node
+		from := s.before(heard[s])
+		for _, n := range g.Nodes {
+			if n.B.T >= from || isFresh[n] {
+				near = append(near, n)
+			}
+		}
+		g.Match(s, near)
 	}
 	if len(fresh) > 0 {
 		for _, k := range sortedKeys(g.Streams) {

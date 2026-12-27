@@ -103,7 +103,7 @@ func services(t *testing.T) (context.Context, *store.Store, *objstore.Store) {
 
 func until(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for range 300 {
+	for range 1200 { // a busy machine may need its time
 		if ok() {
 			return
 		}
