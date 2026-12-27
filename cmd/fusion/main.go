@@ -24,7 +24,7 @@ func main() {
 	defer stop()
 	if path := os.Getenv("FUSION_PROFILE"); path != "" { // for go tool pprof
 		if f, err := os.Create(path); err == nil && pprof.StartCPUProfile(f) == nil {
-			defer pprof.StopCPUProfile()
+			fmt.Fprintln(os.Stderr, "profiling into", path)
 		}
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
@@ -51,9 +51,16 @@ func main() {
 	case "library":
 		looks := fs.Int("looks", 48, "looks behind each page")
 		out := fs.String("o", "internal/fusion/physics.gob.zst", "file to write")
+		wrong := fs.Float64("wrong", 0, "spoil the library that comes with the program by so many decibels instead, to test with")
 		fs.Parse(os.Args[2:])
 		var b []byte
-		if b, err = fusion.PhysicsLibraries(*looks, 7).Encode(); err == nil {
+		var l fusion.Libraries
+		if *wrong > 0 {
+			l = fusion.Physics().Wrong(*wrong, 1)
+		} else {
+			l = fusion.PhysicsLibraries(*looks, 7)
+		}
+		if b, err = l.Encode(); err == nil {
 			err = os.WriteFile(*out, b, 0o644)
 		}
 	case "run":
@@ -65,6 +72,7 @@ func main() {
 	default:
 		usage()
 	}
+	pprof.StopCPUProfile()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fusion:", err)
 		os.Exit(1)

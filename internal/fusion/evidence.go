@@ -82,7 +82,19 @@ func (e Evidence) Add(o Evidence, weight float64) {
 	}
 }
 
+// expTable holds the exponential from -14 to 0, because logSum is what the
+// whole fusion spends most of its time on.
+var expTable = func() (t [14*expSteps + 2]float64) {
+	for i := range t {
+		t[i] = math.Exp(float64(i)/expSteps - 14)
+	}
+	return
+}()
+
+const expSteps = 32
+
 func logSum(e Evidence, prior Evidence) float64 {
+	prior = prior[:len(e)]
 	m := math.Inf(-1)
 	for i := range e {
 		m = max(m, e[i]+prior[i])
@@ -93,7 +105,10 @@ func logSum(e Evidence, prior Evidence) float64 {
 	s := 0.0
 	for i := range e {
 		if d := e[i] + prior[i] - m; d > -14 { // the rest adds less than one in ten thousand
-			s += math.Exp(d)
+			x := (d + 14) * expSteps
+			k := int(x)
+			lo := expTable[k]
+			s += lo + (x-float64(k))*(expTable[k+1]-lo)
 		}
 	}
 	return m + math.Log(s)

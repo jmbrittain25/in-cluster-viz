@@ -25,6 +25,7 @@ type Hit struct {
 	course  float64  // when the look was taken
 	ev      Evidence // of the look, once it was used
 	arrived float64
+	next    float64 // when to look for its entity again
 	bogus   float64 // probability of a false alarm, by the gate
 }
 
@@ -191,7 +192,7 @@ func (p *Piece) weigh(libs Libraries, tu Tune) {
 	for i, h := range p.Hits {
 		// The course becomes clearer as the piece grows: look again if it moved.
 		k := &p.Path[i]
-		course, doubt := k.Course(), courseDoubt(k)
+		course, doubt := k.Course(), k.CourseDoubt()
 		if h.look == nil || math.Abs(math.Remainder(course-h.course, 2*math.Pi)) > 0.05 || h.look.Doubt > 5 && doubt < 0.8*h.look.Doubt*geo.Deg {
 			l := Prepare(h.raw, course, doubt)
 			h.look, h.course, h.ev = &l, course, nil
@@ -272,8 +273,8 @@ func modeEvidence(air float64) Evidence {
 // effective is how many independent pieces of evidence n correlated ones make.
 func effective(n, rho float64) float64 { return n / (1 + (n-1)*rho) }
 
-// courseDoubt is one sigma of the course in radians.
-func courseDoubt(k *Kin) float64 {
+// CourseDoubt is one sigma of the course in radians.
+func (k *Kin) CourseDoubt() float64 {
 	v := max(k.Speed(), 0.1)
 	return min(math.Sqrt(max((k.P[2][2]+k.P[3][3])/2, 0))/v, 2)
 }

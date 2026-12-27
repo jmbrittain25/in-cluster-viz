@@ -82,6 +82,7 @@ type Learned struct {
 	Emitters map[string][]float64 `json:"emitters,omitempty"`
 	Strays   float64              `json:"strays"` // how many more things there are that no entity explains
 	Gate     *GateModel           `json:"gate,omitempty"`
+	Join     float64              `json:"join"` // added to every link: above zero if the rest is too shy
 	Tune     Tune                 `json:"tune"`
 }
 

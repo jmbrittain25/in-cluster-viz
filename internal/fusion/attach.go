@@ -17,6 +17,10 @@ const (
 	patience = 6 * 3600 // seconds for which something may wait for its entity
 )
 
+// again is when to try once more: what is known around a time grows ever more
+// slowly.
+func again(now, t float64) float64 { return now + max(1200, (now-t)/2) }
+
 // Attached is the match of one file with one entity, for the record.
 type Attached struct {
 	ID     string
@@ -67,18 +71,21 @@ func (g *Graph) Hear(hs []*Heard, beliefs func(*Entity) []float64) (waiting []*H
 	})
 	parallel(len(hs), func(i int) {
 		h := hs[i]
+		if g.Now < h.next {
+			return
+		}
 		// Emitters on things that nobody tracks: so many in the region.
 		none := math.Log(150 / 1.2e12)
 		total := none
 		var best *Entity
 		top := math.Inf(-1)
 		for _, e := range all {
-			from, to := e.Span()
-			if h.t < from-reach || h.t > to+reach {
+			near, wait := e.rough(h.t)
+			if wait > reach || !math.IsInf(h.reach, 1) && near.far(h.lon, h.lat, wait, h.reach, e.Domain()) {
 				continue
 			}
-			k, wait, ok := e.At(h.t)
-			if !ok || wait > reach {
+			k, _, ok := e.At(h.t)
+			if !ok {
 				continue
 			}
 			l := h.from(&k)
@@ -106,6 +113,9 @@ func (g *Graph) Hear(hs []*Heard, beliefs func(*Entity) []float64) (waiting []*H
 		r := res[i]
 		if r.best == nil || r.prob < sure {
 			if h.t > g.Now-patience {
+				if g.Now >= h.next {
+					h.next = again(g.Now, h.t)
+				}
 				waiting = append(waiting, h)
 			}
 			continue
@@ -200,6 +210,9 @@ func (g *Graph) Collect(hits []*Hit) (waiting []*Hit) {
 	best := make([]*Entity, len(hits))
 	parallel(len(hits), func(i int) {
 		h := hits[i]
+		if g.Now < h.next {
+			return
+		}
 		o := &h.Obs
 		// What else it could be: a false alarm, or something that nobody tracks.
 		none := math.Log(6e-10)
@@ -213,11 +226,12 @@ func (g *Graph) Collect(hits []*Hit) (waiting []*Hit) {
 		}
 		total, top := none, math.Inf(-1)
 		for _, e := range all {
-			from, to := e.Span()
-			if o.T < from-reach || o.T > to+reach {
+			d := e.Domain()
+			if d != kindOf(h) && (d == wire.Air || h.Mode == wire.Air) {
 				continue
 			}
-			if d := e.Domain(); d != kindOf(h) && (d == wire.Air || h.Mode == wire.Air) {
+			near, wait := e.rough(o.T)
+			if wait > reach || near.far(o.Lon, o.Lat, wait, 6*math.Sqrt(o.R[0]+o.R[2]), d) {
 				continue
 			}
 			k, wait, ok := e.At(o.T)
@@ -246,6 +260,9 @@ func (g *Graph) Collect(hits []*Hit) (waiting []*Hit) {
 			}
 			h.raw = nil
 		} else if h.Obs.T > g.Now-patience/2 {
+			if g.Now >= h.next {
+				h.next = again(g.Now, h.Obs.T)
+			}
 			waiting = append(waiting, h)
 		}
 	}

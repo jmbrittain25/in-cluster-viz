@@ -17,6 +17,31 @@ type Heard struct {
 	ev    Evidence
 	area  float64 // of the region, m²
 	dom   wire.Kind
+	next  float64 // when to try again
+	// A circle around all places that it can come from.
+	lon, lat, reach float64
+}
+
+// circle finds that circle.
+func (h *Heard) circle() {
+	s := h.s
+	if s.Position != nil {
+		c := s.Position.ENU()
+		h.lon, h.lat, h.reach = s.Position.Lon, s.Position.Lat, 6*math.Sqrt(c[0]+c[3])+100
+		return
+	}
+	ps := s.Region
+	if s.Bearing != nil && len(s.Bearing.Line) > 1 {
+		h.reach = math.Inf(1) // the line and its width: the angle is as quick to check
+		return
+	}
+	for _, p := range ps {
+		h.lon += p[0] / float64(len(ps))
+		h.lat += p[1] / float64(len(ps))
+	}
+	for _, p := range ps {
+		h.reach = max(h.reach, geo.Distance(h.lon, h.lat, p[0], p[1]))
+	}
 }
 
 // Print is the fingerprint of an emitter: no two sets work at quite the same
@@ -87,6 +112,7 @@ func (l *Learned) hear(s *feed.Signal) *Heard {
 	h.print.SF = math.Hypot(s.Params.FrequencySigma, rel*s.Params.Frequency)
 	h.print.SP = math.Hypot(s.Params.PRISigma, 1e-4*s.Params.PRI)
 	h.area = polygonArea(s.Region)
+	h.circle()
 	return h
 }
 

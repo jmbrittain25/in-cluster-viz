@@ -144,7 +144,7 @@ func Learn(l *Learned, runs [][]Labelled, ends []float64, say func(string, ...an
 	// The weights: which of the possible predecessors, or none, is the true one?
 	o.Kinematic, o.Feature = 1, 1
 	hint := o.Hint
-	o.Hint = 0
+	o.Hint, o.Join = 0, 0
 	type choice struct {
 		base, dens, feat, hint []float64 // the first is "none"
 		right                  int
@@ -197,12 +197,12 @@ func Learn(l *Learned, runs [][]Labelled, ends []float64, say func(string, ...an
 			cs = append(cs, c)
 		}
 	}
-	score := func(k, f, h float64) float64 {
+	score := func(k, f, h, j float64) float64 {
 		s := 0.0
 		for _, c := range cs {
 			t, r := math.Inf(-1), 0.0
 			for i := range c.base {
-				v := c.base[i] + k*c.dens[i] + f*c.feat[i] + h*c.hint[i]
+				v := c.base[i] + k*c.dens[i] + f*c.feat[i] + h*c.hint[i] + j
 				if i == 0 {
 					v = 0
 				}
@@ -215,30 +215,32 @@ func Learn(l *Learned, runs [][]Labelled, ends []float64, say func(string, ...an
 		}
 		return s / float64(max(1, len(cs)))
 	}
-	k, f, h := 1.0, 1.0, hint
-	best := score(k, f, h)
-	say("%d choices; log score %.4f without weights, %.4f without features", len(cs), best, score(k, 0, h))
+	k, f, h, j := 1.0, 1.0, hint, 0.0
+	best := score(k, f, h, j)
+	say("%d choices; log score %.4f without weights, %.4f without features", len(cs), best, score(k, 0, h, j))
 	for step := 0.4; step > 0.02; step /= 2 {
 		for moved := true; moved; {
 			moved = false
-			for _, d := range [][3]float64{{step, 0, 0}, {-step, 0, 0}, {0, step, 0}, {0, -step, 0}, {0, 0, 2 * step}, {0, 0, -2 * step}} {
+			for _, d := range [][4]float64{{step}, {-step}, {0, step}, {0, -step}, {0, 0, 2 * step}, {0, 0, -2 * step}, {0, 0, 0, 2 * step}, {0, 0, 0, -2 * step}} {
 				if k+d[0] < 0.05 || f+d[1] < 0 {
 					continue
 				}
-				if s := score(k+d[0], f+d[1], h+d[2]); s > best+1e-6 {
-					best, k, f, h, moved = s, k+d[0], f+d[1], h+d[2], true
+				if s := score(k+d[0], f+d[1], h+d[2], j+d[3]); s > best+1e-6 {
+					best, k, f, h, j, moved = s, k+d[0], f+d[1], h+d[2], j+d[3], true
 				}
 			}
 		}
 	}
-	o.Kinematic, o.Feature, o.Hint = k, f, h
+	o.Kinematic, o.Feature, o.Hint, o.Join = k, f, h, j
 	nof := math.Inf(-1)
 	for kk := 0.1; kk < 1.6; kk += 0.1 {
-		for hh := -1.0; hh < 7; hh += 0.5 {
-			nof = max(nof, score(kk, 0, hh))
+		for hh := -1.0; hh < 7; hh += 1 {
+			for jj := -4.0; jj <= 4; jj++ {
+				nof = max(nof, score(kk, 0, hh, jj))
+			}
 		}
 	}
-	say("log score %.4f with kinematics %.2f, features %.2f, hint %.2f; %.4f with the best weights but no features", best, k, f, h, nof)
+	say("log score %.4f with kinematics %.2f, features %.2f, hint %.2f, join %.2f; %.4f with the best weights but no features", best, k, f, h, j, nof)
 	o.Note = fmt.Sprintf("learned from %d links and %d choices", links, len(cs))
 	return &o
 }

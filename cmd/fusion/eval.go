@@ -47,12 +47,14 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	out := fs.String("o", "", "file for the results as JSON")
 	walk := fs.Int("walk", 30, "sweeps to estimate how sure matches are")
 	name := fs.String("name", "", "label of the result")
+	study := fs.String("study", "", "write here a library that has learned from entities that report their class")
 	hook := fs.Bool("hook", false, "let the tracker ask for scores")
 	library := fs.String("library", "", "library to use, instead of the one that comes with the program")
 	l := fusion.Trained()
 	fs.Float64Var(&l.Strays, "strays", l.Strays, "how many more things there are that no entity explains")
 	model := fs.String("learned", "", "learned numbers to use, instead of those that come with the program")
 	fs.Float64Var(&l.Hint, "hint", l.Hint, "weight of the tracker's own links")
+	fs.Float64Var(&l.Join, "join", l.Join, "added to every link")
 	fs.Float64Var(&l.Feature, "feature", l.Feature, "weight of features")
 	fs.Float64Var(&l.Kinematic, "kinematic", l.Kinematic, "weight of kinematics")
 	fs.Float64Var(&l.Tune.HRRTrust, "trust", l.Tune.HRRTrust, "power of one profile")
@@ -99,7 +101,24 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		pts = r.Together(ctx, e)
 	} else {
 		pts = r.Kinematic(nil)
-		r.Fuse(ctx, e, pts, nil)
+		hour := 0
+		r.Fuse(ctx, e, pts, func(now float64) {
+			if h := int(now-float64(r.Start.Unix())) / 3600; h > hour {
+				hour = h
+				fmt.Fprintf(os.Stderr, "%s: hour %d after %.0f s\n", *name, h, time.Since(began).Seconds())
+			}
+		})
+	}
+	if *study != "" {
+		better, looks := r.Study(e)
+		fmt.Printf("%.0f looks at entities that say what they are\n", looks)
+		b, err := better.Encode()
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(*study, b, 0o644); err != nil {
+			return err
+		}
 	}
 	e.Doubt(0, *walk)
 	rep := lab.Measure(r, pts, e)

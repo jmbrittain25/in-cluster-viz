@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
 
@@ -78,6 +79,49 @@ func (e *Entity) At(t float64) (k Kin, wait float64, ok bool) {
 	x, y := a.Predict(t, m), b.Back(t, m)
 	// What both know of each other's end is little when the gap is long.
 	return Fuse(&x, &y), min(t-a.T, b.T-t), true
+}
+
+// rough is the nearest thing that was seen of an entity around a time, and how
+// far off in time that is: enough to rule most entities out at little cost.
+func (e *Entity) rough(t float64) (k *Kin, wait float64) {
+	wait = math.Inf(1)
+	take := func(x *Kin) {
+		if d := math.Abs(x.T - t); d < wait {
+			k, wait = x, d
+		}
+	}
+	i := sort.Search(len(e.Nodes), func(i int) bool { return e.Nodes[i].A.T > t })
+	if i < len(e.Nodes) {
+		take(&e.Nodes[i].A)
+	}
+	if i > 0 {
+		n := e.Nodes[i-1]
+		take(&n.B)
+		if n.Piece != nil && n.B.T > t {
+			p := n.Piece.Path
+			j := sort.Search(len(p), func(j int) bool { return p[j].T >= t })
+			take(&p[min(j, len(p)-1)])
+			take(&p[max(j-1, 0)])
+		}
+	}
+	if s := e.Stream; s != nil {
+		r := s.Reports
+		j := sort.Search(len(r), func(i int) bool { return r[i].T > t })
+		if j < len(r) {
+			take(&r[j])
+		}
+		if j > 0 {
+			take(&r[j-1])
+		}
+	}
+	return
+}
+
+// far says that an entity last seen at k can't have come within reach metres of
+// a place in the time between.
+func (k *Kin) far(lon, lat, wait, reach float64, d wire.Kind) bool {
+	reach += topSpeed[d]*1.3*wait + 6*math.Sqrt(k.P[0][0]+k.P[1][1]) + 200
+	return math.Abs(k.Lat-lat)*110e3 > reach || geo.Distance(k.Lon, k.Lat, lon, lat) > reach
 }
 
 // Domain is the domain that the newest sighting was in.

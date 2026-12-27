@@ -88,5 +88,5 @@ func (h *hook) follow(e *Engine, p *Piece) {
 			r.Add(TerrainEvidence(hit.Water), 1)
 		}
 	}
-	r.Add(e.look(hit.raw, p.tip.Course(), courseDoubt(&p.tip)), 0.5)
+	r.Add(e.look(hit.raw, p.tip.Course(), p.tip.CourseDoubt()), 0.5)
 }

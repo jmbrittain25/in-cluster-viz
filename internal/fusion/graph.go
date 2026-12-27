@@ -252,7 +252,7 @@ func (g *Graph) link(a, b *Node) float64 {
 		return math.Inf(-1)
 	}
 	again, _ := g.L.Waits(dt, a.Dom)
-	k := g.L.Kinematic*(g.L.Density(&a.B, &b.A, dom)-b.place) + again - b.rate + pen
+	k := g.L.Kinematic*(g.L.Density(&a.B, &b.A, dom)-b.place) + again - b.rate + pen + g.L.Join
 	if b.hint == a {
 		k += g.L.Hint
 	}
@@ -322,9 +322,11 @@ func (g *Graph) Connect(changed []*Node) {
 		if len(n.preds) > maxPreds {
 			// Keep the best by all that is known, not only by kinematics.
 			if g.Use.Features {
-				slices.SortStableFunc(n.preds, func(a, b edge) int {
-					return cmp.Compare(b.kin+Same(b.from.Ev, n.Ev, g.prior), a.kin+Same(a.from.Ev, n.Ev, g.prior))
-				})
+				key := map[*Node]float64{}
+				for _, p := range n.preds {
+					key[p.from] = p.kin + g.L.Feature*clamp(g.pair(p.from, n), -maxFeature, maxFeature)
+				}
+				slices.SortStableFunc(n.preds, func(a, b edge) int { return cmp.Compare(key[b.from], key[a.from]) })
 			}
 			for _, p := range n.preds[maxPreds:] {
 				p.from.succs = slices.DeleteFunc(p.from.succs, func(x *Node) bool { return x == n })
@@ -559,6 +561,15 @@ func (g *Graph) spanOf(nodes []*Node) span {
 		}
 	}
 	return s
+}
+
+// pair is how much better two nodes fit one entity than two, by their features.
+func (g *Graph) pair(a, b *Node) float64 {
+	var sum [600]float64
+	s := Evidence(sum[:len(a.Ev)])
+	copy(s, a.Ev)
+	s.Add(b.Ev, 1)
+	return logSum(s, g.prior) - a.self - b.self
 }
 
 // worth of the entity made of span a, then b, with stream s.
