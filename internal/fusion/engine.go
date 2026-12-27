@@ -9,7 +9,6 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
-	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
 
@@ -243,7 +242,7 @@ func (e *Engine) Round() {
 	in := map[*Node]bool{}
 	var work []*Node
 	add := func(n *Node) {
-		if !n.gone && !in[n] {
+		if !in[n] {
 			in[n] = true
 			work = append(work, n)
 		}
@@ -337,9 +336,6 @@ func (e *Engine) think(nodes []*Node, streams []*Stream, draws int, record bool)
 		}
 		// Only what is near a change can still improve.
 		nodes = slices.DeleteFunc(slices.Clone(nodes), func(n *Node) bool {
-			if n.gone {
-				return true
-			}
 			if n.ent.moved == g.sweeps {
 				return false
 			}
@@ -356,7 +352,7 @@ func (e *Engine) Doubt(since float64, draws int) {
 	g := e.Graph
 	var nodes []*Node
 	for _, n := range g.Nodes {
-		if !n.gone && n.B.T >= since {
+		if n.B.T >= since {
 			nodes = append(nodes, n)
 			clear(n.counts)
 			n.draws = 0
@@ -369,5 +365,3 @@ func (e *Engine) Doubt(since float64, draws int) {
 	}
 	e.think(nodes, streams, draws, true)
 }
-
-var _ = geo.Deg

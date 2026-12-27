@@ -28,31 +28,6 @@ type Attached struct {
 	Prob   float64
 }
 
-// candidates lists entities with something seen within reach seconds of t.
-func (g *Graph) candidates(t, reach float64) []*Entity {
-	var o []*Entity
-	for e := range g.Entities {
-		from, to := e.Span()
-		if from-reach <= t && t <= to+reach {
-			o = append(o, e)
-		}
-	}
-	slices.SortFunc(o, func(a, b *Entity) int {
-		if a.ID < b.ID {
-			return -1
-		}
-		return 1
-	})
-	return o
-}
-
-// where caches the places of entities at times that many files share.
-type where struct {
-	e *Entity
-	k Kin
-	b []float64 // shares of the classes
-}
-
 // Hear matches interceptions. Those that find no entity with enough certainty
 // are returned to wait for more data.
 func (g *Graph) Hear(hs []*Heard, beliefs func(*Entity) []float64) (waiting []*Heard, done []Attached) {

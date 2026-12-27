@@ -188,7 +188,7 @@ func (g *Graph) relink(n *Node, temperature float64, r *rand.Rand) bool {
 	}
 	for _, p := range n.preds {
 		o := p.from.ent
-		if o == e || p.from.gone {
+		if o == e {
 			continue
 		}
 		k := slices.Index(o.Nodes, p.from) + 1
@@ -264,9 +264,7 @@ func (g *Graph) move(n *Node, temperature float64, r *rand.Rand) bool {
 		try(p.from.ent)
 	}
 	for _, s := range n.succs {
-		if !s.gone {
-			try(s.ent)
-		}
+		try(s.ent)
 	}
 	for _, s := range n.streams {
 		try(s.ent)
@@ -297,7 +295,7 @@ func (g *Graph) placeStream(s *Stream, temperature float64, r *rand.Rand) bool {
 	seen := map[*Entity]bool{e: true}
 	for _, n := range s.fitting {
 		x := n.ent
-		if n.gone || seen[x] {
+		if seen[x] {
 			continue
 		}
 		seen[x] = true
@@ -359,9 +357,6 @@ func (g *Graph) Sweep(nodes []*Node, streams []*Stream, temperature float64, r *
 			continue
 		}
 		n := nodes[i]
-		if n.gone {
-			continue
-		}
 		if g.relink(n, temperature, r) {
 			changes++
 		}
@@ -371,9 +366,6 @@ func (g *Graph) Sweep(nodes []*Node, streams []*Stream, temperature float64, r *
 	}
 	if record {
 		for _, n := range nodes {
-			if n.gone {
-				continue
-			}
 			n.counts[n.Before()]++
 			n.draws++
 		}

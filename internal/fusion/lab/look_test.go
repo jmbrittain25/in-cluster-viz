@@ -18,7 +18,7 @@ func TestLooksAlike(t *testing.T) {
 	if path == "" {
 		t.Skip("LAB_RECORDING is not set")
 	}
-	r, err := Load(path)
+	r, err := Load(path, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

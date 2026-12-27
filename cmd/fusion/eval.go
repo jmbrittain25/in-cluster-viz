@@ -48,6 +48,7 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	walk := fs.Int("walk", 30, "sweeps to estimate how sure matches are")
 	name := fs.String("name", "", "label of the result")
 	study := fs.String("study", "", "write here a library that has learned from entities that report their class")
+	examples := fs.String("examples", "", "write here what happened to some entities that the tracker lost often")
 	hook := fs.Bool("hook", false, "let the tracker ask for scores")
 	library := fs.String("library", "", "library to use, instead of the one that comes with the program")
 	l := fusion.Trained()
@@ -87,12 +88,9 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 			return err
 		}
 	}
-	r, err := lab.Load(*in)
+	r, err := lab.Load(*in, time.Duration(*hours*float64(time.Hour)))
 	if err != nil {
 		return err
-	}
-	if *hours > 0 {
-		r.Cut(time.Duration(*hours * float64(time.Hour)))
 	}
 	began := time.Now()
 	e := fusion.NewEngine(cfg, l, libs)
@@ -124,6 +122,15 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		}
 	}
 	e.Doubt(0, *walk)
+	if *examples != "" {
+		b, err := json.Marshal(r.Examples(pts, e, 60))
+		if err == nil {
+			err = os.WriteFile(*examples, b, 0o644)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	rep := lab.Measure(r, pts, e)
 	rep.Name, rep.Seconds = *name, time.Since(began).Seconds()
 	if past != nil {
@@ -159,4 +166,25 @@ func show(r *lab.Report) {
 		fmt.Printf("  known near %4.0f min ago   tracker %.3f, fused %.3f; silent ones %.3f, %.3f\n", lab.Lags[i]/60, k[0].Near, k[1].Near, q[0].Near, q[1].Near)
 	}
 	fmt.Printf("  signals %+v  loose detections %+v\n  chances %v\n", r.Signals, r.Loose, r.Calibration)
+}
+
+// gate scores the flagging of false alarms on a recording.
+func gate(fs *flag.FlagSet, args []string) error {
+	in := fs.String("i", "recording.gob.zst", "recording to flag")
+	out := fs.String("o", "", "file for the results as JSON")
+	fs.Parse(args)
+	r, err := lab.Load(*in, 0)
+	if err != nil {
+		return err
+	}
+	s := r.ScoreGate(fusion.Trained())
+	fmt.Printf("%d false alarms, %d detections of something, AUC %.4f, flags on [false, true] ones: %v\n", s.False, s.True, s.AUC, s.ByFlag)
+	if *out == "" {
+		return nil
+	}
+	b, err := json.MarshalIndent(s, "", " ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(*out, b, 0o644)
 }

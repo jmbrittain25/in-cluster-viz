@@ -37,7 +37,6 @@ type Node struct {
 	succs   []*Node
 	fits    map[*Stream]*fit
 	streams []*Stream // those that it fits well
-	gone    bool
 	counts  map[*Node]int // how often each predecessor was drawn; nil key: none
 	draws   int
 }
@@ -112,7 +111,7 @@ type Uses struct {
 }
 
 func NewGraph(l *Learned, u Uses) *Graph {
-	return &Graph{L: l, prior: l.Prior(), Streams: map[string]*Stream{}, Entities: map[*Entity]bool{}, starts: newStarts(), Use: u, prints: newPrints()}
+	return &Graph{L: l, prior: l.Prior(), Streams: map[string]*Stream{}, Entities: map[*Entity]bool{}, starts: newStarts(), Use: u, prints: newPrints(), told: map[*Entity]told{}}
 }
 
 const (
@@ -201,18 +200,6 @@ func (g *Graph) Add(n *Node) {
 	g.alone([]*Node{n}, nil)
 }
 
-// Remove takes a node out, because it changed or was a mistake.
-func (g *Graph) Remove(n *Node) {
-	n.gone = true
-	e := n.ent
-	i := slices.Index(e.Nodes, n)
-	e.Nodes = slices.Delete(slices.Clone(e.Nodes), i, i+1)
-	e.dirty = true
-	if len(e.Nodes) == 0 && e.Stream == nil {
-		delete(g.Entities, e)
-	}
-}
-
 func (g *Graph) alone(nodes []*Node, s *Stream) *Entity {
 	g.seq++
 	e := &Entity{ID: fmt.Sprintf("F%06d", g.seq), Nodes: nodes, Stream: s, dirty: true}
@@ -297,9 +284,6 @@ func (g *Graph) Connect(changed []*Node) {
 	parallel(len(changed), func(i int) {
 		n := changed[i]
 		for _, o := range g.Nodes {
-			if o.gone {
-				continue
-			}
 			found[i] = try(found[i], o, n)
 			if !isNew[o] {
 				found[i] = try(found[i], n, o)
@@ -318,7 +302,6 @@ func (g *Graph) Connect(changed []*Node) {
 	for n := range touched {
 		n.ent.dirty = true
 		slices.SortFunc(n.preds, func(a, b edge) int { return cmp.Or(cmp.Compare(b.kin, a.kin), cmp.Compare(a.from.ID, b.from.ID)) })
-		n.preds = slices.DeleteFunc(n.preds, func(e edge) bool { return e.from.gone })
 		if len(n.preds) > maxPreds {
 			// Keep the best by all that is known, not only by kinematics.
 			if g.Use.Features {

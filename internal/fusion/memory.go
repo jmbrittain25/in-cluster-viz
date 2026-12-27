@@ -67,9 +67,6 @@ func round(x float64, n int) float64 {
 // Changed lists the entities that took in or lost something since the last call,
 // and those that are gone.
 func (g *Graph) Changed() (changed []*Entity, gone []Gone) {
-	if g.told == nil {
-		g.told = map[*Entity]told{}
-	}
 	for _, e := range g.sorted() {
 		t := told{version: g.told[e].version}
 		t.sum, t.build = e.fingerprint()
@@ -90,7 +87,7 @@ func (g *Graph) Changed() (changed []*Entity, gone []Gone) {
 			continue
 		}
 		into := ""
-		if t.node != nil && !t.node.gone {
+		if t.node != nil {
 			into = t.node.ent.ID
 		} else if t.stream != nil {
 			into = t.stream.ent.ID

@@ -49,16 +49,3 @@ func Sources(points []feedtracker.Point) map[string]string {
 	}
 	return o
 }
-
-// featured is the stand-in with the comparison of size and strength that it
-// brings along itself.
-func (r *Recording) featured() []feedtracker.Point {
-	tr := feedtracker.NewTracker()
-	var out []feedtracker.Point
-	for i := range r.Items {
-		if d := r.Items[i].Detection; d != nil {
-			out = append(out, tr.Add(d)...)
-		}
-	}
-	return append(out, tr.Finish()...)
-}

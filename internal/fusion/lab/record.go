@@ -201,8 +201,8 @@ func (r *Recording) Save(path string) error {
 	return errors.Join(err, z.Close(), f.Close())
 }
 
-// Load reads a recording.
-func Load(path string) (*Recording, error) {
+// Load reads a recording, or only its first part if part is not zero.
+func Load(path string, part time.Duration) (*Recording, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -219,18 +219,19 @@ func Load(path string) (*Recording, error) {
 	if err := errors.Join(g.Decode(&h), g.Decode(&r.Beings)); err != nil {
 		return nil, err
 	}
-	r.Start, r.End, r.Items = h.Start, h.End, make([]Item, h.Items)
-	for i := range r.Items {
-		if err := g.Decode(&r.Items[i]); err != nil {
+	r.Start, r.End = h.Start, h.End
+	if part > 0 && h.Start.Add(part).Before(h.End) {
+		r.End = h.Start.Add(part)
+	}
+	for range h.Items {
+		var it Item
+		if err := g.Decode(&it); err != nil {
 			return nil, err
 		}
+		if !it.Header().Available.Before(r.End) && r.End.Before(h.End) {
+			break
+		}
+		r.Items = append(r.Items, it)
 	}
 	return r, nil
-}
-
-// Cut shortens a recording to its first hours.
-func (r *Recording) Cut(d time.Duration) {
-	end := r.Start.Add(d)
-	n, _ := slices.BinarySearchFunc(r.Items, end, func(it Item, t time.Time) int { return it.Header().Available.Compare(t) })
-	r.Items, r.End = r.Items[:n], end
 }

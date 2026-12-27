@@ -23,12 +23,9 @@ func learn(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	var gate *fusion.GateModel
 	var emitters map[string][]float64
 	for _, path := range fs.Args() {
-		r, err := lab.Load(path)
+		r, err := lab.Load(path, time.Duration(*hours*float64(time.Hour)))
 		if err != nil {
 			return err
-		}
-		if *hours > 0 {
-			r.Cut(time.Duration(*hours * float64(time.Hour)))
 		}
 		if *gateOf != "" {
 			l, err := fusion.ReadLearned(*gateOf)
