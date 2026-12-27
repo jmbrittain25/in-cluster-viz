@@ -80,6 +80,20 @@ func (s *Store) Remove(ctx context.Context, key string) error {
 	return s.c.RemoveObject(ctx, s.Bucket, key, minio.RemoveObjectOptions{})
 }
 
+// RemoveAll removes every object under a prefix, which must end in a slash.
+func (s *Store) RemoveAll(ctx context.Context, prefix string) error {
+	if len(prefix) < 2 || !strings.HasSuffix(prefix, "/") {
+		return fmt.Errorf("will not remove everything under %q", prefix)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	found := s.c.ListObjects(ctx, s.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true})
+	for e := range s.c.RemoveObjects(ctx, s.Bucket, found, minio.RemoveObjectsOptions{}) {
+		return e.Err
+	}
+	return nil
+}
+
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 	o, err := s.c.GetObject(ctx, s.Bucket, key, minio.GetObjectOptions{})
 	if err != nil {

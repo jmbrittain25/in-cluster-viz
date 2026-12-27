@@ -4,6 +4,8 @@
 //	sim world      simulate live: truth, satellites and measurements to Kafka
 //	sim tasker     serve the tasking API
 //	sim tracker    read measurements from Kafka, write tracks back
+//	sim hifi       the high-fidelity simulation: one file per measurement to S3
+//	sim feed-tracker  a basic tracker for those files, one file per track point
 //	sim load       send plain measurements at a fixed rate, to test limits
 package main
 
@@ -18,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/feedtracker"
+	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/run"
 	"github.com/jmbrittain25/in-cluster-viz/internal/memory"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 	"github.com/jmbrittain25/in-cluster-viz/internal/sim"
@@ -25,7 +29,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: sim scenario|world|tasker|tracker|load [flags]")
+		fmt.Fprintln(os.Stderr, "usage: sim scenario|world|tasker|tracker|hifi|feed-tracker|load [flags]")
 		os.Exit(2)
 	}
 	memory.Respect()
@@ -74,6 +78,34 @@ func main() {
 	case "tracker":
 		fs.Parse(os.Args[2:])
 		err = sim.LiveTracker(ctx, load(*config), split(*brokers))
+	case "hifi":
+		name := fs.String("run", env("RUN_PREFIX", "runs/demo"), "where in the bucket to write the run")
+		duration := fs.Duration("duration", 0, "length in simulated time (default from the settings, 72h)")
+		speed := fs.Float64("speed", -1, "simulated seconds per second; 0 is as fast as possible (default from the settings, 60)")
+		fresh := fs.Bool("fresh", false, "remove what the run holds and start it over")
+		fs.Parse(os.Args[2:])
+		var cfg run.Config
+		if cfg, err = run.Load(*config); err != nil {
+			fail(err)
+		}
+		if *duration > 0 {
+			cfg.Duration = *duration
+		}
+		if *speed >= 0 {
+			cfg.Speed = *speed
+		}
+		var store *objstore.Store
+		if store, err = openStore(ctx); err == nil {
+			err = run.Run(ctx, cfg, store, strings.Trim(*name, "/"), *fresh)
+		}
+	case "feed-tracker":
+		in := fs.String("in", env("FEED_IN_PREFIX", "runs/demo/in"), "prefix to read measurement files from")
+		out := fs.String("out", env("FEED_OUT_PREFIX", "runs/demo/out"), "prefix to write track files to")
+		fs.Parse(os.Args[2:])
+		var store *objstore.Store
+		if store, err = openStore(ctx); err == nil {
+			err = feedtracker.Run(ctx, store, strings.Trim(*in, "/"), strings.Trim(*out, "/"))
+		}
 	case "load":
 		rate := fs.Int("rate", 100_000, "measurements a second")
 		duration := fs.Duration("duration", time.Minute, "how long to send")
