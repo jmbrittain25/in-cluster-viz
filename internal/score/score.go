@@ -160,6 +160,12 @@ func (r *Scorer) moment(ctx context.Context, at time.Time) (bool, error) {
 		if seen, err = r.Seen(ctx, at); err != nil {
 			return false, err
 		}
+		// What the tracker gave up is no track any more, as on the map.
+		notes, err := st.TrackNotes(ctx, r.name, store.Window{From: at.Add(-r.stale), To: at})
+		if err != nil {
+			return false, err
+		}
+		tracks = slices.DeleteFunc(tracks, func(t store.TrackState) bool { return notes[t.ID].Status == "dropped" })
 		truth = slices.DeleteFunc(truth, func(o wire.Truth) bool { return at.Sub(seen[o.Object]) > Matchable })
 	}
 	for i := range truth {

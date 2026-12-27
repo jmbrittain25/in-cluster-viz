@@ -183,6 +183,7 @@ details summary { cursor: pointer; color: var(--soft); margin: 14px 0 6px; }
 /* ---- runs of the simulator ---- */
 :root { --signal: #a9e86a; --image: #e8e2d0; }
 .dot.running { background: var(--good); } .dot.paused { background: var(--warn); }
+#feeds-section > .row { gap: 6px; white-space: nowrap; }
 #layers .last { white-space: nowrap; padding: 0 3px; border: 0; background: none; color: var(--soft); font-size: 12px; text-decoration: underline dotted; }
 #layers .last:hover { color: var(--ink); }
 #layers output { margin-left: auto; color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -245,3 +246,4 @@ a.field { display: inline-flex; align-items: center; color: var(--ink); text-dec
   .photo { height: 260px; } #run { left: 12px; right: 12px; transform: none; top: 92px; } #layers { top: 134px; } #feeds-open, #scores-open { display: none; }
   #feeds-panel { left: 8px; right: 8px; width: auto; max-width: none; }
 }
+#scores-body > .note { margin-bottom: 14px; }
