@@ -207,7 +207,7 @@ async function refreshOverlay() {
 // to its newest file: images come hours apart, and are easily missed.
 function newest(t) {
   const at = new Date(t).toISOString().slice(11, 16), arrival = S.by === 'arrival';
-  return el('button', { className: 'last', textContent: `at ${at}`, title: arrival ? `Nothing arrived within the look back. Go to the last one, at ${at}` : `Nothing was measured within the look back. Look back to the last one, at ${at}`,
+  return el('button', { className: 'last', textContent: at, title: arrival ? `Nothing arrived within the look back. Go to the last one, at ${at}` : `Nothing was measured within the look back. Look back to the last one, at ${at}`,
     onclick: e => {
       e.preventDefault(); // or it would switch the layer
       if (arrival) { goLive(false); if (S.playing) togglePlay(false); return setTime(slider.clamp(t + 1000)); }

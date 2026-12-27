@@ -91,6 +91,17 @@ func TestWords(t *testing.T) {
 	}
 }
 
+func TestNoted(t *testing.T) {
+	for _, c := range [][3]string{
+		{"signals", "marine_navigation_radar_x pri_halved", "What was heard: a marine navigation radar (X band). The pulse interval came out as half of the true one."},
+		{"self_reports", "status_wrong", "The status that it reports is wrong."}, {"mti", "", ""}, {"", "other", ""},
+	} {
+		if got := noted(c[0], c[1]); got != c[2] {
+			t.Errorf("%s %s: %q", c[0], c[1], got)
+		}
+	}
+}
+
 func TestDistanceToABearing(t *testing.T) {
 	if d, x, y := toLine(-10, 5, 10, 5); math.Abs(d-5) > 1e-9 || x != 0 || y != 5 {
 		t.Errorf("a line 5 away is %v away", d)

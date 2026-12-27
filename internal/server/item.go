@@ -100,6 +100,35 @@ func speed(v float64, kind string) string {
 }
 
 // article puts the right article before a name.
+// noted puts in words what the truth remarks about a file.
+func noted(from, note string) string {
+	if note == "" {
+		return ""
+	}
+	if from == feed.Signals {
+		what, slip, _ := strings.Cut(note, " ")
+		out := "What was heard: " + article(lower(words(what))) + "."
+		switch slip {
+		case "pri_halved":
+			out += " The pulse interval came out as half of the true one."
+		case "pri_doubled":
+			out += " The pulse interval came out as twice the true one."
+		}
+		return out
+	}
+	if t := map[string]string{
+		"status_wrong":  "The status that it reports is wrong.",
+		"rotating_part": "The echo came from a part that turns, such as a rotor, so its speed is not that of the whole.",
+		"split":         "The classifier took one object for several.",
+		"duplicate":     "The classifier reported this object twice.",
+		"sea_spike":     "A false alarm: a breaking wave.",
+		"spurious":      "A false signal: no emitter was there.",
+	}[note]; t != "" || from == "" {
+		return t
+	}
+	return words(note) + "."
+}
+
 func article(name string) string {
 	// A letter that is said by its name, as in "an L band radar", has sounds of its own.
 	if strings.ContainsRune("aeiouAEIOU", rune((name + " ")[0])) || len(name) > 1 && name[1] == ' ' && strings.ContainsRune("FHLMNRSX", rune(name[0])) {
@@ -607,16 +636,11 @@ func (s *Server) reality(ctx context.Context, set *store.Dataset, m *store.Item,
 	if len(ids) == 0 {
 		out.Note = "A false alarm: nothing was there."
 		if note != "" && note != "false_alarm" {
-			out.Note = "Not an entity: " + strings.ReplaceAll(note, "_", " ") + "."
+			out.Note = cmp.Or(noted("", note), "Not an entity: "+strings.ReplaceAll(note, "_", " ")+".")
 		}
 		return out, nil
 	}
-	if note != "" {
-		out.Note = words(note) + "."
-		if m.Feed == feed.Signals {
-			out.Note = "What was heard: " + lower(words(note)) + "."
-		}
-	}
+	out.Note = noted(m.Feed, note)
 	at, err := s.st.StatesAt(ctx, set.Name, m.Collected, ids...)
 	if err != nil {
 		return nil, err
