@@ -69,11 +69,10 @@ type planner struct {
 // are on their way to the satellite then.
 const freeze = 40 * time.Minute
 
-func newPlanner(env hifi.Env, cfg Config, sats []*sat) *planner {
+func newPlanner(env hifi.Env, cfg Config, sats []*sat, sites []world.Site) *planner {
 	p := &planner{env: env, cfg: cfg, sats: sats, nextPlan: env.Start}
 	r := env.Rand("imagery needs")
 	hours := env.End.Sub(env.Start).Hours()
-	sites := env.World.Sites()
 	for i := range sites {
 		st := &sites[i]
 		n := &need{site: st, aims: aims(st, sats)}
