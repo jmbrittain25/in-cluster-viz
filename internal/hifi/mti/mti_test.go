@@ -199,3 +199,30 @@ func TestIDsHideEntities(t *testing.T) {
 		t.Errorf("in %.2f of %d pairs within a dwell the entity number rises with the ID", share, pairs)
 	}
 }
+
+// The ground mode has the finest bins and still shows the whole of a ship.
+func TestGroundModeShowsWholeShips(t *testing.T) {
+	s, w := newSystem(t, 1, nil)
+	seen, long := 0, 0
+	collect(t, s, w, 600, func(it hifi.Item, d *feed.Detection, truth []world.State) {
+		if d.Mode != "ground" || len(truth) != 1 || w.Entities()[truth[0].Num].Length < 150 {
+			return
+		}
+		first, last := -1, 0
+		for i, v := range d.HRR.Profile {
+			if float64(v) > d.HRR.Noise+10 {
+				if first < 0 {
+					first = i
+				}
+				last = i
+			}
+		}
+		seen++
+		if float64(last-first)*d.HRR.BinSpacing > 90 {
+			long++
+		}
+	})
+	if seen < 10 || long < seen/4 {
+		t.Errorf("%d of %d ships are longer than 90 m in their profile", long, seen)
+	}
+}
