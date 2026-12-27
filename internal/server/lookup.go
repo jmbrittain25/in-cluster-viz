@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"path"
@@ -412,12 +413,44 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) error {
 			out = append(out, hit{Kind: "task", ID: id, Title: t.Name, Note: "task " + id + ", " + stamp(t.Start)})
 		}
 	}
+	if q.set.Run {
+		return s.searchRun(w, r, q, has, out)
+	}
 	ts, err := s.st.Search(r.Context(), q.set.Name, text, q.at)
 	if err != nil {
 		return err
 	}
 	for _, t := range ts {
 		out = append(out, hit{Kind: "track", ID: t, Title: t, Note: "track"})
+	}
+	return reply(w, out)
+}
+
+// searchRun finds tracks also by the name and the class that the tracker gave
+// them, and true objects while the truth shows.
+func (s *Server) searchRun(w http.ResponseWriter, r *http.Request, q *request, has func(string) bool, out []hit) error {
+	ts, err := s.d.tracksAt(r.Context(), q.set, q.at, false)
+	if err != nil {
+		return err
+	}
+	most := len(out) + 12
+	for i := range ts {
+		if t := &ts[i]; len(out) < most && (has(t.ID) || has(t.Note.Name) || has(words(t.Note.Class))) {
+			out = append(out, hit{Kind: "track", ID: t.ID, Title: t.Title(), Note: trackNote(t)})
+		}
+	}
+	if !q.layers["truth"] {
+		return reply(w, out)
+	}
+	a, err := s.about(r.Context(), q.set)
+	if err != nil {
+		return err
+	}
+	most = len(out) + 8
+	for _, id := range slices.Sorted(maps.Keys(a.entities)) {
+		if e := a.entities[id]; len(out) < most && (has(id) || has(e.Name) || has(e.Title)) {
+			out = append(out, hit{Kind: "truth", ID: id, Title: e.Name, Note: "truth: " + lower(e.Title) + " " + id})
+		}
 	}
 	return reply(w, out)
 }

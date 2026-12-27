@@ -175,7 +175,7 @@ func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time, o
 	known := at
 	if set.Status != "live" && at.After(set.To) {
 		known = set.To
-	} else if now := time.Now(); at.After(now) {
+	} else if now := time.Now(); !set.Run && at.After(now) { // simulated time may be ahead of ours
 		known = now.Truncate(2 * time.Second)
 	}
 	key := fmt.Sprintf("tracks|%s|%d|%d", set.Key(), at.UnixMilli(), known.UnixMilli())
