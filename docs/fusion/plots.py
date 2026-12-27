@@ -169,6 +169,56 @@ def example():
     save(fig, "example")
 
 
+MEMORY = [("0.5", "30 min"), ("1", "1 h"), ("2", "2 h"), ("4", "4 h"), ("8", "8 h"), ("12", "12 h"), ("18", "18 h"), ("24", "24 h"), ("36", "36 h")]
+WORLDS = [("A", "36 hours, one simulated world", BLUE), ("B", "24 hours, another one", ORANGE)]
+
+
+def memory():
+    """What a longer memory costs and brings, as a curve to pick a point from."""
+    fig, (a, b) = plt.subplots(1, 2, figsize=(9.6, 4.2), gridspec_kw={"wspace": 0.28})
+    for w, label, color in WORLDS:
+        rows = [(name, load(f"mem{w}{h}")) for h, name in MEMORY if (HERE / "results" / f"mem{w}{h}.json").exists()]
+        a.plot([100 * (1 - r["Fused"]["Purity"]) for _, r in rows], [r["Fused"]["PerEntity"] for _, r in rows], "-o", color=color, ms=6, mec="white", mew=1.2, label=label)
+        b.plot([r["Remembered"] for _, r in rows], [r["Fused"]["F1"] for _, r in rows], "-o", color=color, ms=6, mec="white", mew=1.2)
+        for name, r in rows:
+            if name in ("30 min", "1 h", "12 h") and not (w == "B" and name == "1 h"):
+                a.annotate(name, (100 * (1 - r["Fused"]["Purity"]), r["Fused"]["PerEntity"]), xytext=(0, 8), textcoords="offset points", fontsize=8, color=INK, ha="center")
+            if name in ("30 min", "4 h", "12 h", "24 h"):
+                b.annotate(name, (r["Remembered"], r["Fused"]["F1"]), xytext=(0, 8), textcoords="offset points", fontsize=8, color=INK, ha="center")
+    title(a, "Broken against mixed up", "Down and to the left is better.")
+    a.set_xlabel("Detections that are mixed into another entity (%)")
+    a.set_ylabel("Identities per entity")
+    title(b, "What has to be kept at hand", "Up and to the left is better.")
+    b.set_xlabel("Entities within memory")
+    b.set_ylabel("Identity F1")
+    b.set_xlim(left=0)
+    b.set_ylim(0.5, 0.62)
+    a.set_ylim(3, 5)
+    a.legend(frameon=False, fontsize=8, loc="lower left")
+    save(fig, "memory")
+
+
+def tracker():
+    """Ways to run the tracker: alone, and with the fusion behind it."""
+    rows = [("Purely kinematic", "all"), ("Class and size in its state", "state"), ("Regions without handoffs", "tile2"), ("Always the right one of close choices", "oracle2")]
+    fig, ax = plt.subplots(figsize=(7.6, 2.9))
+    for i, (label, run) in enumerate(rows):
+        t, f = (mean(run, lambda r: r[k]["F1"]) for k in ("Tracker", "Fused"))
+        ax.plot([t, f], [i, i], color=GRID, lw=3, zorder=1)
+        ax.plot(t, i, "o", ms=9, color=GRAY, mec="white", mew=1.5, label="Tracker alone" if i == 0 else None)
+        ax.plot(f, i, "o", ms=9, color=BLUE, mec="white", mew=1.5, label="With the fusion behind it" if i == 0 else None)
+        ax.text(t - 0.012, i, f"{t:.2f}", ha="right", va="center", color=INK)
+        ax.text(f + 0.012, i, f"{f:.2f}", ha="left", va="center", color=INK)
+    ax.set_yticks(range(len(rows)), [r[0] for r in rows], color=INK)
+    ax.set_ylim(len(rows) - 0.4, -0.6)
+    ax.set_xlim(0.4, 1)
+    ax.grid(axis="y", visible=False)
+    ax.tick_params(length=0)
+    ax.legend(frameon=False, fontsize=8, loc="upper right")
+    title(ax, "What a different tracker would change", "Identity F1 over 8 hours, mean of two simulated days. The last row knows the truth: it is a ceiling.")
+    save(fig, "tracker")
+
+
 if __name__ == "__main__":
-    for f in [steps, groups, hindsight, library, chances, gate, example]:
+    for f in [steps, groups, hindsight, library, chances, gate, example, tracker, memory]:
         f()

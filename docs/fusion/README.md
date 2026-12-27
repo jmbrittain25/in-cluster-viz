@@ -11,13 +11,15 @@ them to a folder of its own. The tracker does not have to change.
 
 ```sh
 go run ./cmd/sim hifi -run runs/demo -duration 6h -speed 0                                # the simulator
-go run ./cmd/sim feed-tracker -feeds mti -in runs/demo/in -out runs/demo/kinematic        # stands in for your tracker
+go run ./cmd/sim feed-tracker -feeds mti -features none -in runs/demo/in -out runs/demo/kinematic        # stands in for your tracker
 go run ./cmd/fusion run -in runs/demo/in -tracks runs/demo/kinematic -out runs/demo/fusion
 ```
 
 With containers, `RUN=demo docker compose -f compose.hifi.yaml --profile fusion up -d` starts
 the simulator, both programs and the map. With `TRACKS=fusion` too, the map shows the fused tracks.
 The `S3_*` and `AWS_*` variables say where the bucket is, as for every other program here.
+`-forget 12h` (or `FUSION_FORGET`) says how long an entity without a sign is remembered; one that
+reports itself is always known again by its address.
 
 **With your own tracker**, leave out the second command and give its output prefix as
 `-tracks`. The fusion needs one file per track point, as `feed.TrackPoint` describes, and
@@ -58,6 +60,15 @@ An entity record (`fusion.Record`) holds:
 that was issued by then, and leave out those with status `merged`. Each version holds the whole
 path as it was seen at that time, so two versions show how the estimate changed.
 
+## Class and size in the state of a tracker
+
+`sim feed-tracker -features state` keeps an estimate of class and size for each track, uses it to
+match detections, and writes `classes`, `length_m` and `length_sigma_m` into the track points.
+`own` (the default) compares size and strength in a simpler way, and `none` is purely kinematic.
+With containers, `TRACKER_FEATURES` sets the same for the tracker beside the fusion, where `none`
+is the default. A folder of tracks belongs to one choice: with another one the tracker stops and
+asks for another `-out`. [REPORT.md](REPORT.md) says what it brings.
+
 ## Scores for a tracker that can take them
 
 `Engine.Score(track, detection, course, sigma)` gives the log likelihood ratio that a
@@ -74,6 +85,10 @@ fusion learn -hours 12 -o internal/fusion/learned.json day.zst
 fusion eval -i other.zst -hours 8 -o result.json     # tracker and fusion against the truth
 fusion eval ... -uses features,reports               # with some kinds of evidence only
 fusion eval ... -hook                                # the tracker asks for scores
+fusion eval ... -tracker state                       # another way for the tracker to use features
+fusion eval ... -tracker-oracle 2                    # the truth picks among close choices: a ceiling
+fusion eval ... -tracker-tile 2                      # a tracker for each 2 by 2 degrees, no handoffs
+fusion eval ... -forget 4 -brief                     # another memory time, in hours
 fusion eval ... -study better.zst                    # teach the RCS and HRR library
 fusion gate -i other.zst                             # score the flags
 fusion library -o internal/fusion/physics.gob.zst    # build the library from the signature model

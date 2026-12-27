@@ -117,26 +117,152 @@ section says how a tracker could take it.
 
 ### What to ask of the tracker's developers
 
-You said that they can add scores, estimate features and put them out, and that they are
-working on tracing each track back to its detections. In the order of what it brings:
+To put numbers on this, I built the alternatives into this repository's simple tracker and ran
+the fusion behind each of them, on the same two days as the results below.
 
-1. **The IDs of all detections behind each track point.** The fusion can't run beside your
-   tracker without them. The covariances that it puts out already are not needed for joining,
-   because the fusion smooths again from the detections.
-2. **An extra score for each pair of detection and track**, added to the kinematic log
-   likelihood ratio, with a limit (here -5 to +3) so that one odd look can't break a track.
-3. **Features in the track's state.** I suggest the 189 numbers: start them from the prior, add
-   those of each detection that the track takes, and the score for the next detection
-   follows from them. They stay apart from position and velocity, so the kinematic
-   filter does not change. For each hypothesis this is one addition of a short list.
-4. **Those numbers in the output**, or at least class probabilities and length with its
-   deviation.
+![What a different tracker would change](plots/tracker.png)
 
-One thing to watch: **evidence must count once.** If the tracker uses RCS and HRR for its
-matches, a track that looks alike all along no longer proves by itself that it was matched
-rightly. The fusion goes back to the detections, so it does not add the looks twice, but its
-weights have to be learned again on the output of such a tracker. For the same reason, the
-tracker should use scores from the fusion only for matching and not store them in its state.
+| Tracker | Identity F1, alone | with fusion | Purity, alone | with fusion | Class right, tracker alone |
+|---|---|---|---|---|---|
+| Purely kinematic (the baseline) | 0.59 | 0.77 | 0.91 | 0.88 | 73 % |
+| Compares size and strength in its own simple way | 0.61 | 0.77 | 0.91 | 0.88 | 74 % |
+| **Estimates class and size in the state of each track** | 0.63 | 0.78 | 0.91 | 0.88 | 91 % |
+| Asks the fusion for scores | 0.61 | 0.78 | 0.92 | 0.89 | 75 % |
+| Says where its second-best choice was close | 0.59 | 0.76 | 0.91 | 0.91 | 73 % |
+| Always takes the right one of close choices (needs the truth: a ceiling) | 0.74 | 0.85 | 0.98 | 0.94 | 77 % |
+
+In the order in which I would ask:
+
+1. **The IDs of all detections behind each track point**, which you have under way. The fusion
+   can't run beside your tracker without them. The covariances that it puts out already are not
+   needed for joining, because the fusion smooths again from the detections.
+2. **Class and size in the state of each track.** It keeps two short lists of numbers (189
+   each: one for strength and profile, one for terrain and search mode) and how many looks
+   came from each side. A detection that the track takes is added to them, and the score for
+   the next one follows from them. Position and velocity stay apart, so the kinematic filter
+   does not change. This brings most to the live picture: better tracks, and the right class
+   for 91 % of detections by the end of a track, without waiting for any late feed. The fusion behind it gains only 0.01.
+3. **Class probabilities and length with its deviation in the output**, from the same state.
+4. **Not yet: the other hypotheses.** The next section says why.
+
+The simple tracker shows it as an example: `internal/feedtracker/features.go` is all that a
+tracker needs to know, `internal/fusion/trackstate.go` is the state. It is off unless asked for
+(`sim feed-tracker -features state`), and `-features none` is purely kinematic.
+
+Three things to watch:
+
+- **A tracker that takes detections more readily scores better too**, without any features, and
+  mixes up more. I checked that this is not what we see: at the same purity, the state is
+  still 0.03 to 0.05 better in identity F1 than kinematics alone on these two days.
+- **Evidence must count once.** The fusion goes back to the detections, so it does not add looks
+  twice, but a track that was chosen for looking alike no longer proves itself by looking alike.
+  In principle the fusion's weights should then be learned again. Here that made the result worse
+  (0.76 instead of 0.78), so the table uses the old ones: learning scores single matches, which
+  is not quite the same as whole identities.
+- **The library decides how much it is worth**, and here it is too good; see the limits.
+
+### Are the other hypotheses worth asking for?
+
+**There is much to gain, but the alternatives alone don't bring it.** The last row of the table lets
+the simulator's truth decide whenever two choices were close (the truth moves a score by up to 2
+units of log likelihood, either way). That is the most that a tracker could gain by keeping such
+close choices open (choices that are less close would add more): 0.08 in identity F1 behind the fusion, and purity 0.94 instead of 0.88.
+
+What is missing is something that can tell which hypothesis is right. The fusion already
+considers alternatives by itself, because it cuts tracks where they are doubtful and joins them again.
+As a test of the cheapest form of the request, the tracker named each detection for which another
+choice was nearly as good, and the fusion cut there too. Pieces got cleaner (purity 0.94 to
+0.99), and so did the result (0.88 to 0.91), but more entities stayed broken, and
+identity F1 fell by 0.01. With the fusion's weights learned again for
+this it was worse (0.69).
+
+So my advice is to **wait**. Ask when one of these is true:
+
+- Your tracker already is an MHT that holds the hypotheses inside, and writing them out is a small
+  job. Then ask only for the runner-up of each decision and how much worse it was, which is one ID
+  and one number for each doubtful detection.
+- Better evidence arrives that can choose: a road network, or profiles that tell two trucks
+  apart. The ceiling says it would pay then.
+
+What is not measured: a tracker that carries several hypotheses along for some scans and then
+decides, as an MHT does. Our simple tracker decides at once. The next step would be a small version
+of that in the simulator, a few scans deep, to see how much of the 0.08 it gets without the truth.
+
+### A tracker of many regional processes
+
+Your tracker is C++, in many processes by region, with handoffs between neighbours and one pod that
+reports all tracks. That changes how the parts connect, and not what they do:
+
+```mermaid
+flowchart LR
+  M[MTI] --> R[Routing pod] --> A[Tracker<br>region A] & B[Tracker<br>region B]
+  A <-- "handoff: track, ID,<br>class and size state" --> B
+  A & B --> P[Reporting pod]
+  P -- "tracks with IDs<br>of their detections" --> F[Fusion]
+  M --> F
+  L[Late feeds] --> F
+  F -. "library of what classes<br>look like, as a file" .-> A & B
+```
+
+- **The fusion listens at the reporting pod**, the one place where all tracks come together. The regional
+  trackers don't know of it, and it can't slow them down.
+- **No scores from the fusion on the way of a detection.** `Engine.Score` lives in the fusion's process,
+  so each regional tracker would have to ask over the network for each pair. The state in the
+  track needs no one: its only input is the library, a file of 1.5 MB that each process loads
+  at the start. It must be the same version everywhere. In C++ it is a small piece of code: look up,
+  add, and sum over 189 numbers.
+- **The state goes along at a handoff.** It is at most 3 kB, and two states merge by adding them. No
+  history has to be sent.
+- **Keep the ID of the track across a handoff.** If the new tracker gives a new one, it should say
+  which it follows. A detection that both neighbours use in their overlap is counted once, by its ID.
+
+**Even handoffs that fail do little harm to the fused picture.** In the worst case, each region of 2 by 2
+degrees has its own tracker and nothing is handed over. The tracker alone falls from 0.59 to 0.48.
+With the fusion it is 0.76 instead of 0.77, because the fusion joins the ends at the
+borders like any other gap. The live picture does suffer, so handoffs still matter there.
+
+### How long to remember an entity
+
+**The curve is flat: how long matters much less than how well an entity can be recognised.** Each
+point is the same run with another memory time, on a crowded part of the area of two simulated worlds.
+
+![Memory times](plots/memory.png)
+
+| Memory | Identity F1 | Mixed into another entity | Identities per entity | Entities kept at hand |
+|---|---|---|---|---|
+| 30 minutes | 0.54, 0.58 | 16 %, 18 % | 4.7, 4.0 | 129, 144 |
+| 1 hour | 0.54, 0.57 | 18 %, 20 % | 4.6, 3.9 | 163, 181 |
+| 2 hours | 0.53, 0.57 | 19 %, 21 % | 4.6, 3.9 | 224, 249 |
+| 4 hours | 0.55, 0.59 | 20 %, 21 % | 4.6, 3.8 | 322, 362 |
+| 8 hours | 0.55, 0.58 | 21 %, 22 % | 4.5, 3.9 | 473, 538 |
+| 12 hours (now) | 0.56, 0.58 | 21 %, 22 % | 4.6, 3.9 | 607, 654 |
+| 24 hours | 0.57, 0.58 | 21 %, 21 % | 4.5, 3.9 | 873, 784 |
+| 36 hours | 0.57 | 21 % | 4.5 | 951 |
+
+*First number: 36 hours of one world. Second: 24 hours of another.*
+
+- **Short (30 minutes to 1 hour)** mixes up least and needs the least memory. An entity that comes
+  back later is a new one, unless it reports itself.
+- **Long (12 to 24 hours)** gives the best identity F1 in the longer run, by 0.03, and nothing certain
+  in the other. More is mixed up, and four to seven times as many entities have to be kept.
+- **Beyond 24 hours** nothing changes any more.
+
+Why so flat? First, **few entities stay away for long.** In the whole area over 48 hours, silent entities
+that came back did so within 1 hour in 82 % of cases, within 4 hours in 96 %, and within 12 hours in
+99.6 %. Second, **after an hour the fusion rarely knows an entity again**: with 12 hours of memory it finds
+about one in five, and four in ten of the joins that it makes over such a gap are right. More time gives
+more chances to be right and more to be wrong.
+
+**I would keep 12 hours** for as long as broken and mixed-up entities weigh the same. If a mix-up becomes
+worse for you, go down to 1 hour or less. It is one setting (`-forget`), and entities that report
+themselves are known by their address however long they were away.
+
+Limits: this is about a fifth of the detections, in a box of 4 by 4 degrees, where an entity that leaves the box also
+counts as unseen, so the scores are lower than elsewhere in this report. Differences below
+about 0.02 can be chance. The gaps come from the simulator's satellites and its entities; with a real
+constellation, or vehicles that hide for days, the curve has to be drawn again. The question for
+the operation is which gap matters: how long can something hide and still be worth calling the
+same?
 
 ### The entity memory
 
@@ -265,8 +391,8 @@ it stays at 2, which has the best identity F1.
   up easily, but replays of several days take hours.
 - **Both get worse over longer times.** Over 14 hours identity F1 is 0.47 for the tracker and
   0.70 with fusion, and silent aircraft gain nothing any more (0.40 in both).
-- **The score for the tracker works inside one process only.** For another process it needs a
-  small service around `Engine.Score`.
+- **The score from the fusion works inside one process only**, so it does not fit a tracker of many
+  processes. The state in each track does.
 - **The map shows fused tracks, but not the entity memory.** Start it with `TRACKS=fusion` (see
   `compose.hifi.yaml`). Probabilities and older versions are only in the files.
 
@@ -278,8 +404,8 @@ data comes last.
 1. **Run it beside your tracker on simulated data**, in the shadow, and compare with the numbers
    here. This waits for the tracing of detections, and for nothing else.
 2. **Feed the flags** to the tracker's false alarm density, for each detection.
-3. **Add the score, then the features** to the tracker, as above. Measure each alone, and learn
-   the fusion's weights again after each.
+3. **Class and size in the tracker's state**, as in the example here. Then check on its output
+   whether the fusion's weights still fit.
 4. **Rehearse real data in the simulator**: learn the library, motion and weights from self
    reports only, with some of them hidden to keep score, and compare with the truth.
 5. **Then real data**, first to teach the library from real self reports. Do this before anyone
@@ -288,13 +414,12 @@ data comes last.
    tell which way something can have gone.
 7. **Learned models**, starting with HRR, each against what is there.
 
-## Questions for you
+## What you decided
 
-Answered on 27 December: the tracker puts out covariances and will list its detections, its
-developers can add scores and features, old estimates are kept, data stays simulated for now, and
-an entity in two parts is no worse than two mixed into one. Still open:
+On 27 December: the tracker puts out covariances and will list its detections, and its developers can
+add scores and features. It is C++, in many regional processes with one reporting pod. It puts
+out its best hypothesis only. Old estimates are kept, data stays simulated for now, and an entity
+in two parts is no worse than two mixed into one.
 
-1. In which process does the tracker run, and in which language? That decides whether the score is
-   a library or a small service.
-2. Does it put out alternatives (its other hypotheses)? The fusion could start from those.
-3. How long must an entity be remembered? Now a silent one is matched over gaps up to 12 hours.
+**Left for you:** pick a memory time from the curve above, together with someone who knows the
+operation.

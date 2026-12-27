@@ -155,6 +155,9 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 			}
 		})
 	}
+	if ctx.Err() != nil {
+		return ctx.Err() // half a replay is no result
+	}
 	if *study != "" {
 		better, looks := r.Study(e)
 		fmt.Printf("%.0f looks at entities that say what they are\n", looks)
