@@ -239,8 +239,8 @@ tracker alone does, at nearly the same identity F1. Means of the three days:
 | As learned, `join` 2 | 0.77 | 0.89 | 1.9 | 0.46, 0.74 |
 
 On one day I also tried lower and higher values. With -2 purity is 0.93 and F1 0.75; with 4 purity
-is 0.81 and F1 0.73. So 0 to 2 is the range worth using. If a mix-up is worse for you than a
-gap, set it to 0.
+is 0.81 and F1 0.73. So 0 to 2 is the range worth using. Neither error is worse for you, so
+it stays at 2, which has the best identity F1.
 
 ## What to know before you rely on it
 
@@ -291,12 +291,10 @@ data comes last.
 ## Questions for you
 
 Answered on 27 December: the tracker puts out covariances and will list its detections, its
-developers can add scores and features, old estimates are kept, and data stays simulated for
-now. Still open:
+developers can add scores and features, old estimates are kept, data stays simulated for now, and
+an entity in two parts is no worse than two mixed into one. Still open:
 
 1. In which process does the tracker run, and in which language? That decides whether the score is
    a library or a small service.
 2. Does it put out alternatives (its other hypotheses)? The fusion could start from those.
-3. What is worse for you: one entity in two parts, or two entities mixed into one? I would
-   use `join` 0 if you act on single identities, and 2 if you look for patterns.
-4. How long must an entity be remembered? Now a silent one is matched over gaps up to 12 hours.
+3. How long must an entity be remembered? Now a silent one is matched over gaps up to 12 hours.
