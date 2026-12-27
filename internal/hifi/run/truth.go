@@ -9,6 +9,7 @@ import (
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi"
+	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/selfreport"
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/world"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 )
@@ -56,12 +57,14 @@ type Entry struct {
 	Length   float64 `json:"length_m"`
 	Width    float64 `json:"width_m"`
 	Height   float64 `json:"height_m"`
+	// Reports is how it reports itself, such as "sometimes AIS" or "never".
+	Reports string `json:"self_reports"`
 }
 
-func catalogue(w *world.World) []Entry {
+func catalogue(seed uint64, w *world.World) []Entry {
 	var out []Entry
 	for _, e := range w.Entities() {
-		out = append(out, Entry{e.ID, e.Class.ID, e.Class.Title, e.Class.Kind.String(), string(e.Persona), e.Name, e.Callsign, e.Address, e.Length, e.Width, e.Height})
+		out = append(out, Entry{e.ID, e.Class.ID, e.Class.Title, e.Class.Kind.String(), string(e.Persona), e.Name, e.Callsign, e.Address, e.Length, e.Width, e.Height, selfreport.PolicyOf(seed, &e).String()})
 	}
 	return out
 }
