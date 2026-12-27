@@ -77,7 +77,7 @@ func TestRunOnS3(t *testing.T) {
 				time.Sleep(100 * time.Millisecond)
 			}
 		}()
-		if err := Run(c, store, root+"/in", root+out); err != context.Canceled {
+		if err := Run(c, store, root+"/in", root+out, Feeds); err != context.Canceled {
 			t.Fatal(err)
 		}
 	}

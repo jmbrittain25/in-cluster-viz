@@ -101,10 +101,11 @@ func main() {
 	case "feed-tracker":
 		in := fs.String("in", env("FEED_IN_PREFIX", "runs/demo/in"), "prefix to read measurement files from")
 		out := fs.String("out", env("FEED_OUT_PREFIX", "runs/demo/out"), "prefix to write track files to")
+		feeds := fs.String("feeds", env("TRACKER_FEEDS", strings.Join(feedtracker.Feeds, ",")), "feeds to use, comma separated; mti alone gives a purely kinematic tracker")
 		fs.Parse(os.Args[2:])
 		var store *objstore.Store
 		if store, err = openStore(ctx); err == nil {
-			err = feedtracker.Run(ctx, store, strings.Trim(*in, "/"), strings.Trim(*out, "/"))
+			err = feedtracker.Run(ctx, store, strings.Trim(*in, "/"), strings.Trim(*out, "/"), split(*feeds))
 		}
 	case "load":
 		rate := fs.Int("rate", 100_000, "measurements a second")

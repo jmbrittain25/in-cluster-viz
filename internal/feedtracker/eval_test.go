@@ -101,7 +101,7 @@ func TestDump(t *testing.T) {
 		return os.WriteFile(p, b, 0o644)
 	})
 	var in []string
-	for _, f := range inputs {
+	for _, f := range Feeds {
 		in = append(in, "in/"+f+"/")
 	}
 	lines("in.jsonl", in...)

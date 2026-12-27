@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -19,12 +20,12 @@ import (
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 )
 
-// inputs are the feeds that the tracker reads. It leaves the raw images alone:
+// Feeds are the feeds that the tracker reads. It leaves the raw images alone:
 // what is in them comes as classification files.
-var inputs = []string{feed.MTI, feed.Signals, feed.Classification, feed.SelfReports}
+var Feeds = []string{feed.MTI, feed.Signals, feed.Classification, feed.SelfReports}
 
 const (
-	version   = 1 // of the tracks: raise it when the same input gives others
+	version   = 2 // of the tracks: raise it when the same input gives others
 	pollEvery = 500 * time.Millisecond
 	settle    = 3 * time.Second // real time after which a file has no late neighbours
 	quiet     = 10 * time.Second
@@ -39,6 +40,7 @@ const (
 type progress struct {
 	Version int       `json:"version"`
 	Input   string    `json:"input"`
+	Feeds   []string  `json:"feeds"`
 	First   string    `json:"first"` // key of the first file: another one means another run
 	Until   time.Time `json:"until"`
 	Files   int       `json:"files"`
@@ -48,9 +50,15 @@ type progress struct {
 var errStartOver = errors.New("the run was started over")
 
 // Run reads new files under in and writes track files under out until ctx ends.
-func Run(ctx context.Context, s *objstore.Store, in, out string) error {
+// It uses only the named feeds, which are all of Feeds or some of them.
+func Run(ctx context.Context, s *objstore.Store, in, out string, feeds []string) error {
+	for _, f := range feeds {
+		if !slices.Contains(Feeds, f) {
+			return fmt.Errorf("the tracker does not read a feed called %q; it reads %s", f, strings.Join(Feeds, ", "))
+		}
+	}
 	for {
-		r := &runner{store: s, in: in, out: out}
+		r := &runner{store: s, in: in, out: out, feeds: feeds}
 		err := r.run(ctx)
 		if !errors.Is(err, errStartOver) {
 			return err
@@ -62,6 +70,7 @@ func Run(ctx context.Context, s *objstore.Store, in, out string) error {
 type runner struct {
 	store   *objstore.Store
 	in, out string
+	feeds   []string
 	was     progress // what an earlier tracker stored
 	now     progress
 	saved   []byte // tracker.json as last written
@@ -79,14 +88,14 @@ func (r *runner) run(ctx context.Context) error {
 	if err != nil && !objstore.IsMissing(err) {
 		return err
 	}
-	if err == nil && json.Unmarshal(b, &r.was) == nil && r.was.Version == version && r.was.Input == r.in {
+	if err == nil && json.Unmarshal(b, &r.was) == nil && r.was.Version == version && r.was.Input == r.in && slices.Equal(r.was.Feeds, r.feeds) {
 		slog.Info("tracking again up to where the last tracker stopped", "until", r.was.Until, "files", r.was.Files)
 	} else if err := r.clear(ctx); err != nil {
 		return err
 	}
 	r.tr, r.pub = NewTracker(), feed.NewPublisher(r.store, r.out)
-	r.now = progress{Version: version, Input: r.in, Until: r.was.Until}
-	w := feed.NewWatcher(r.store, r.in, inputs, time.Time{})
+	r.now = progress{Version: version, Input: r.in, Feeds: r.feeds, Until: r.was.Until}
+	w := feed.NewWatcher(r.store, r.in, r.feeds, time.Time{})
 	type look struct {
 		wall time.Time
 		last time.Time // newest file it found
