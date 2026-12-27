@@ -69,6 +69,7 @@ type Progress struct {
 	Entities int       `json:"entities"`
 	Records  int       `json:"records"`
 	Flagged  int       `json:"flagged"`
+	Idle     bool      `json:"idle"` // everything is fused and nothing new comes
 }
 
 var errOver = errors.New("the run was started over")
@@ -180,11 +181,11 @@ func (r *runner) run(ctx context.Context) error {
 			return err
 		}
 		if n > 0 {
-			finished = false
+			finished, r.now.Idle = false, false
 		}
 		idle := len(in.waiting) == 0 && len(tracks.waiting) == 0 && time.Since(in.news) > quiet && time.Since(tracks.news) > quiet
 		if idle && !finished {
-			finished = true
+			finished, r.now.Idle = true, true
 			r.engine.Round()
 			if err := r.flushFlags(); err != nil {
 				return err

@@ -58,6 +58,24 @@ services:
     <<: *app
     command: ["sim", "tracker"]
 
+  # ---- the fusion beside a tracker, for runs of the simulator in S3 ----
+  #   docker compose --profile fusion up -d
+  # kinematic stands in for an existing low-latency tracker: it sees MTI only.
+  # docs/fusion/README.md says what comes out.
+  kinematic:
+    <<: *app
+    profiles: [fusion]
+    command: ["sim", "feed-tracker", "-feeds", "mti", "-in", "runs/${RUN:-demo}/in", "-out", "runs/${RUN:-demo}/kinematic"]
+    depends_on:
+      s3: {condition: service_started}
+  fusion:
+    <<: *app
+    profiles: [fusion]
+    command: ["fusion", "run", "-in", "runs/${RUN:-demo}/in", "-tracks", "runs/${RUN:-demo}/kinematic", "-out", "runs/${RUN:-demo}/fusion"]
+    mem_limit: 4g
+    depends_on:
+      s3: {condition: service_started}
+
   # Run on demand, for example:
   #   docker compose run --rm scenario -duration 6h -prefix scenarios/six-hours
   scenario:
