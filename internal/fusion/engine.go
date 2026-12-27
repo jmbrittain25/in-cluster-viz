@@ -135,6 +135,24 @@ func parallel(n int, f func(i int)) {
 	g.Wait()
 }
 
+// Fresh lists what the tracker has seen since the last round and no entity has
+// taken yet. Until then the word of the tracker stands: these are entities of
+// their own.
+func (e *Engine) Fresh() (o []*Piece) {
+	for p := range e.changed {
+		if !p.known {
+			o = append(o, p)
+		}
+	}
+	return
+}
+
+// Now is the newest state of a piece, from a plain filter.
+func (p *Piece) Now() Kin { return p.tip }
+
+// Ahead moves a state forward as the tracker would.
+func (p *Piece) Ahead(t float64) Kin { return p.tip.Predict(t, within[p.Kind]) }
+
 // Round takes in all that is new and thinks again about what it touches.
 func (e *Engine) Round() {
 	g := e.Graph
@@ -162,6 +180,7 @@ func (e *Engine) Round() {
 			}
 			e.lastOf[p.Track] = n
 			e.nodes[p] = n
+			p.known = true
 		}
 		n.Dom, n.A, n.B, n.own, n.Size = p.Kind, *p.Start(), *p.End(), p.Ev, len(p.Hits)
 		n.Ev = sum(n.own, n.heard)

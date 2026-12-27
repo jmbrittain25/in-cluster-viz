@@ -61,6 +61,7 @@ func (c *Cutter) Track(tp *feed.TrackPoint) []*Piece {
 		if h.bogus > 0.95 {
 			continue
 		}
+		was := p
 		if p != nil && h.Obs.T >= p.Hits[len(p.Hits)-1].Obs.T {
 			if c.cut.splitAt(p, h) {
 				p.done = true
@@ -73,6 +74,9 @@ func (c *Cutter) Track(tp *feed.TrackPoint) []*Piece {
 			c.parts[tp.ID]++
 			p = &Piece{ID: fmt.Sprintf("%s.%d", tp.ID, part), Track: tp.ID, Part: part, Kind: kindOf(h)}
 			c.open[tp.ID] = p
+			if was != nil {
+				was.next = p
+			}
 		}
 		p.insert(h)
 		mark()

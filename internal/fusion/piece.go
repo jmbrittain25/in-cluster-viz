@@ -67,6 +67,8 @@ type Piece struct {
 	Speed float64
 	Sides []Side // the sides that the radars saw
 	done  bool   // no more hits will come
+	known bool   // a round has given it to an entity
+	next  *Piece // the part of its track that comes after it
 	steps []Step
 	tip   Kin // of a plain filter over the hits, to judge the next one
 }

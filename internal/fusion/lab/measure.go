@@ -23,7 +23,8 @@ type Report struct {
 	Class         ClassScore // of fused entities
 	TrackClass    ClassScore // of tracks, by the guesses that the tracker makes
 	Calibration   []Bucket
-	Known         map[string][2]Known // by group: tracker, then fusion
+	Known         map[string][2]Known   // by group: tracker, then fusion
+	Lag           map[string][][2]Known // by group and lag: see Hindsight
 	Seconds       float64
 }
 

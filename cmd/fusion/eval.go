@@ -97,12 +97,15 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	began := time.Now()
 	e := fusion.NewEngine(cfg, l, libs)
 	var pts []feedtracker.Point
+	var past *lab.Hindsight
 	if *hook {
 		pts = r.Together(ctx, e)
 	} else {
 		pts = r.Kinematic(nil)
 		hour := 0
+		past = r.Hindsight(pts)
 		r.Fuse(ctx, e, pts, func(now float64) {
+			past.Look(now, e)
 			if h := int(now-float64(r.Start.Unix())) / 3600; h > hour {
 				hour = h
 				fmt.Fprintf(os.Stderr, "%s: hour %d after %.0f s\n", *name, h, time.Since(began).Seconds())
@@ -123,6 +126,9 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	e.Doubt(0, *walk)
 	rep := lab.Measure(r, pts, e)
 	rep.Name, rep.Seconds = *name, time.Since(began).Seconds()
+	if past != nil {
+		rep.Lag = past.Results()
+	}
 	show(rep)
 	if *out != "" {
 		b, err := json.MarshalIndent(rep, "", " ")
@@ -148,5 +154,9 @@ func show(r *lab.Report) {
 	}
 	fmt.Printf("  place, all               tracker %+v\n                           fused   %+v\n", r.Known["all"][0], r.Known["all"][1])
 	fmt.Printf("  class                    tracker %+v\n                           fused   %+v\n", r.TrackClass, r.Class)
+	for i, k := range r.Lag["all"] {
+		q := r.Lag["silent"][i]
+		fmt.Printf("  known near %4.0f min ago   tracker %.3f, fused %.3f; silent ones %.3f, %.3f\n", lab.Lags[i]/60, k[0].Near, k[1].Near, q[0].Near, q[1].Near)
+	}
 	fmt.Printf("  signals %+v  loose detections %+v\n  chances %v\n", r.Signals, r.Loose, r.Calibration)
 }
