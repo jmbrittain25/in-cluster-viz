@@ -28,6 +28,13 @@ type Tracker struct {
 	dwells []*dwell
 	still  stills
 	out    []Point
+
+	// Scorer, if set, takes the place of the tracker's own comparison of size and
+	// strength: it gives the log likelihood ratio that a detection belongs to a
+	// track, from features alone, never from place or speed. course is that of
+	// the track in radians from north, sigma its uncertainty. One that always
+	// gives 0 leaves a purely kinematic tracker.
+	Scorer func(track string, d *feed.Detection, course, sigma float64) float64
 }
 
 // Point is one track point with the id of its file.
@@ -277,7 +284,9 @@ func (tr *Tracker) assign(dets []*feed.Detection) {
 			if !t.confirmed {
 				gain--
 			}
-			if gain > -4 {
+			if tr.Scorer != nil {
+				gain += tr.Scorer(t.id, dets[i], m.course, m.wide)
+			} else if gain > -4 {
 				gain += tr.resembles(t, &looks[i], o.kind, &m)
 			}
 			if gain > 0 {

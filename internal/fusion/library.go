@@ -29,9 +29,10 @@ type Page struct {
 	N        float64 // looks behind it
 }
 
-// Library holds a page for each class, side and elevation.
+// Library holds a page for each class, side and elevation, for one bandwidth.
 type Library struct {
-	Pages [][elBins][azBins]Page // by class; Other has none
+	Bandwidth float64
+	Pages     [][elBins][azBins]Page // by class; Other has none
 }
 
 // Projected is the length of a box of this size along a line of sight.
@@ -45,7 +46,7 @@ func Projected(length, width, height, az, el float64) float64 {
 // variants must not be those of entities to be recognised later.
 func BuildLibrary(looks Looks, frequency, bandwidth float64, perPage int, seed uint64) *Library {
 	n := len(Classes) - 1
-	lib := &Library{Pages: make([][elBins][azBins]Page, n)}
+	lib := &Library{Bandwidth: bandwidth, Pages: make([][elBins][azBins]Page, n)}
 	var wg sync.WaitGroup
 	gate := make(chan struct{}, 4)
 	for c := range n {
@@ -69,7 +70,7 @@ func BuildLibrary(looks Looks, frequency, bandwidth float64, perPage int, seed u
 						}
 						el := (float64(e) + r.Float64()) * 15
 						p := looks(k.ID, r.Uint64()|1<<63, signature.Look{Az: az, El: el, Frequency: frequency, Bandwidth: bandwidth, Pol: "HH"})
-						acc.add(p.Sigma, p.Bin, p.Ref, Projected(k.Length, k.Width, k.Height, az, el), 1)
+						acc.add(p.Sigma, p.Bin, 1/p.Spread, Projected(k.Length, k.Width, k.Height, az, el), 1)
 					}
 					lib.Pages[c][e][a] = acc.page()
 				}
@@ -86,7 +87,8 @@ type pageSum struct {
 	shape    [posBins]float64
 }
 
-func (s *pageSum) add(sigma []float64, bin, ref, size, w float64) {
+// add takes one look. gain times the sum of the bins is the total in m².
+func (s *pageSum) add(sigma []float64, bin, gain, size, w float64) {
 	total := 0.0
 	for _, v := range sigma {
 		total += max(v, 0)
@@ -94,7 +96,7 @@ func (s *pageSum) add(sigma []float64, bin, ref, size, w float64) {
 	if total <= 0 {
 		return
 	}
-	db := 10 * math.Log10(total)
+	db := 10 * math.Log10(total*gain)
 	s.n += w
 	s.m += w * db
 	s.m2 += w * db * db
@@ -119,14 +121,14 @@ func (s *pageSum) page() Page {
 	if s.n == 0 {
 		return Page{Mean: 10, SD: 15}
 	}
-	p := Page{Mean: s.m / s.n, N: s.n}
-	p.SD = math.Sqrt(max(1, s.m2/s.n-p.Mean*p.Mean))
+	p := Page{Mean: math.Round(s.m/s.n*100) / 100, N: s.n}
+	p.SD = math.Round(math.Sqrt(max(1, s.m2/s.n-s.m/s.n*s.m/s.n))*100) / 100
 	t := 0.0
 	for _, v := range s.shape {
 		t += v
 	}
 	for i, v := range s.shape {
-		p.Shape[i] = float32(v / max(t, 1e-12))
+		p.Shape[i] = float32(math.Round(v/max(t, 1e-12)*2e4) / 2e4) // finer steps only cost space
 	}
 	return p
 }
@@ -186,12 +188,31 @@ func Prepare(d *feed.Detection, course, doubt float64) Look {
 	pad := 3 + (hi-lo)/6
 	lo, hi = max(0, lo-pad), min(len(p)-1, hi+pad)
 	l.Sigma = p[lo : hi+1]
+	if k := (len(l.Sigma) + mostBins - 1) / mostBins; k > 1 {
+		var o []float64
+		for i := 0; i < len(l.Sigma); i += k {
+			s := 0.0
+			for j := range k {
+				if i+j < len(l.Sigma) {
+					s += l.Sigma[i+j]
+				} else {
+					s += l.Noise
+				}
+			}
+			o = append(o, s)
+		}
+		l.Sigma, l.Bin, l.Noise = o, l.Bin*float64(k), l.Noise*float64(k)
+	}
 	return l
 }
 
 // tail makes the spread of a bin's power around its mean: an exponential whose
 // mean is itself uncertain, because no two members of a class are the same.
-const tail = 2.5
+const tail = 3
+
+// mostBins is how many bins of a look are compared. Long targets have more: then
+// neighbours are added up, which loses little, as templates are not finer.
+const mostBins = 40
 
 // Evidence compares a look with every cell. trust below 1 makes up for what
 // the library gets wrong; it is learned (Learned.HRRTrust).
@@ -280,14 +301,22 @@ func shapeFit(l *Look, total, mid float64, cum *[posBins + 1]float64, size float
 	}
 	best := math.Inf(-1)
 	for _, sh := range [3]float64{-0.06, 0, 0.06} {
-		ll := 0.0
+		// The sum of -log m - (tail+1) log(1+v/m), with few calls of the logarithm.
+		ll, prod := 0.0, 1.0
 		before := at((-0.5-mid)*l.Bin + sh*size)
 		for i, v := range l.Sigma {
 			next := at((float64(i)+0.5-mid)*l.Bin + sh*size)
 			m := (total*(next-before) + l.Noise) * (tail - 1)
 			before = next
-			ll -= math.Log(m) + (tail+1)*math.Log1p(v/m)
+			x := 1 + v/m
+			x *= x
+			prod *= m * x * x
+			if i%8 == 7 {
+				ll -= math.Log(prod)
+				prod = 1
+			}
 		}
+		ll -= math.Log(prod)
 		best = max(best, ll)
 	}
 	return best + float64(len(l.Sigma))*math.Log(tail)

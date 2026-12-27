@@ -263,3 +263,14 @@ func GuessEvidence(g []feed.Guess, flat float64) Evidence {
 	}
 	return e
 }
+
+// Prior is the log prior of every cell, before anything was learned.
+func Prior() Evidence { return logPrior }
+
+// Of is the probability of a class.
+func (b Beliefs) Of(id string) float64 {
+	if i, ok := classIdx[id]; ok {
+		return b.Class[i]
+	}
+	return 0
+}
