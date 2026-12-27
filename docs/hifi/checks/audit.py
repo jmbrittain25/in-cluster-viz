@@ -506,7 +506,9 @@ def pictures(r, out):
     fig.suptitle('Raw images: classified box (orange), true middle (green), way the shadow must fall (yellow)', x=.01, ha='left', fontsize=10)
     fig.tight_layout(h_pad=2.5); fig.savefig(out + '/imagery.png', dpi=100)
     from PIL import Image
-    Image.open(out + '/imagery.png').convert('RGB').quantize(48).save(out + '/imagery.png', optimize=True)
+    pal = Image.new('P', (1, 1))  # greys and the three marks, for a small file
+    pal.putpalette([v for i in range(45) for v in [round(i * 255 / 44)] * 3] + [int(HUE[i][j:j+2], 16) for i in (1, 2, 3) for j in (1, 3, 5)])
+    Image.open(out + '/imagery.png').convert('RGB').quantize(palette=pal, dither=0).save(out + '/imagery.png', optimize=True)
     plt.close(fig)
 
 
