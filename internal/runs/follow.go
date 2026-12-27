@@ -161,6 +161,9 @@ func (f *follower) watchClock(ctx context.Context) error {
 			f.set.From, f.set.To = c.Start, run.Stored
 			run.Clock.Wall = time.Time{} // says nothing new by itself
 			if b, _ := json.Marshal([]any{run, f.set}); string(b) != saved {
+				if gone, err := f.st.Removed(ctx, f.name); err == nil && gone {
+					return errOver // or saving it would bring it back
+				}
 				run.Clock.Wall = c.Wall
 				if err := errors.Join(f.st.SaveRun(ctx, run), f.st.SaveDataset(ctx, f.set)); err != nil {
 					slog.Warn("saving the state of a run", "err", err)
@@ -220,11 +223,14 @@ func (f *follower) watchFiles(ctx context.Context, in bool) error {
 	from := since(mark)
 	w := feed.NewWatcher(f.obj, prefix, feeds, from)
 	have := map[string]bool{}
-	if mark != "" {
-		// What came after the mark may be stored already, in part.
-		if err := f.persist(ctx, func() (err error) { have, err = stored(ctx, f.name, from); return }); err != nil {
-			return err
-		}
+	// What came after the mark may be stored already, in part, and all of it if
+	// the last watcher stopped before it could note a mark.
+	since := from
+	if since.Year() < 1970 {
+		since = time.UnixMilli(0)
+	}
+	if err := f.persist(ctx, func() (err error) { have, err = stored(ctx, f.name, since); return }); err != nil {
+		return err
 	}
 	looked := time.Now()
 	for {
