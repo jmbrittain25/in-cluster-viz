@@ -96,6 +96,9 @@ func kindIs(c *class.Class, k wire.Kind) float64 {
 	case c.Also:
 		return 0.5
 	}
+	if c.Kind == wire.Air && k == wire.Ground {
+		return 0.1 // parked or taxiing
+	}
 	return 0.02
 }
 

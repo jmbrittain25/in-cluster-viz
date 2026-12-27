@@ -126,31 +126,39 @@ func (tr *Tracker) revive(t *track) {
 	}
 }
 
-// typeFits compares what an entity says it is with a class.
+// typeFits compares what an entity says it is with a class: 1 if the words
+// match, less if only the system fits. A few enter the wrong type or none.
 func typeFits(c *class.Class, r *feed.Report) float64 {
-	l := 0.05
 	k := wire.ParseKind(r.Domain)
-	if c.Kind == k || c.Also == k {
-		l = 0.3
+	switch r.System {
+	case "AIS":
+		k = wire.Maritime
+	case "ADS-B": // also from the ground
+		k = wire.Air
 	}
-	if s := strings.ToLower(r.Type); s != "" {
-		for _, w := range typeWords[c.ID] {
-			if strings.Contains(s, w) {
-				return 1
-			}
+	s := strings.ToLower(r.Type)
+	for _, w := range typeWords[c.ID] {
+		if s != "" && strings.Contains(s, w) {
+			return 1
 		}
 	}
-	return l
+	switch {
+	case c.Kind != k && c.Also != k:
+		return 0.002
+	case s == "" || s == "other":
+		return 0.5
+	}
+	return 0.03
 }
 
-// typeWords are parts of the types in AIS, ADS-B and fleet reports.
+// typeWords are parts of the ship types of AIS message 5, the emitter categories
+// of ADS-B and the words of fleet operators that fit a class.
 var typeWords = map[string][]string{
-	"car": {"car", "passenger car"}, "pickup": {"pickup", "van"}, "box_truck": {"box truck", "truck", "delivery"}, "tractor_trailer": {"trailer", "articulated", "truck"}, "bus": {"bus", "coach"},
-	"container_ship": {"container", "cargo"}, "bulk_carrier": {"bulk", "cargo"}, "tanker": {"tanker"}, "ferry": {"passenger", "ferry"}, "fishing_boat": {"fishing"},
-	"patrol_boat": {"patrol", "law enforcement", "search and rescue"}, "frigate": {"military", "naval"}, "fast_boat": {"pleasure", "high speed"},
-	"airliner": {"large", "airliner", "a320", "b738"}, "widebody": {"heavy", "wide"}, "turboprop": {"small", "turboprop"}, "business_jet": {"small", "business"},
-	"light_aircraft": {"light"}, "helicopter": {"rotor", "heli"}, "fighter": {"high performance"}, "transport": {"large", "transport"}, "drone": {"uav", "unmanned", "drone"},
-	"amphibious_vehicle": {"amphib"}, "seaplane": {"seaplane", "small"},
+	"car": {"car"}, "pickup": {"pickup", "light goods"}, "box_truck": {"truck"}, "tractor_trailer": {"truck", "trailer"}, "bus": {"bus"},
+	"container_ship": {"cargo"}, "bulk_carrier": {"cargo"}, "tanker": {"tanker"}, "ferry": {"passenger"}, "fishing_boat": {"fishing"},
+	"patrol_boat": {"law enforcement", "search and rescue"}, "frigate": {"military"}, "fast_boat": {"pleasure", "high speed"},
+	"airliner": {"(a3)"}, "widebody": {"(a5)"}, "turboprop": {"(a2)"}, "business_jet": {"(a2)"}, "light_aircraft": {"(a1)"}, "helicopter": {"(a7)"},
+	"fighter": {"(a6)"}, "transport": {"(a3)"}, "drone": {"(b6)"}, "seaplane": {"(a2)", "(a1)"},
 }
 
 // signal adds what an emitter says about the class. Only signals with a
@@ -177,9 +185,38 @@ func (tr *Tracker) signal(s *feed.Signal) {
 	tr.told(f[0].t, s.ID)
 }
 
-// carries says how likely a class has an emitter of a kind.
+// carriers says which classes have an emitter of a kind, and how likely about.
+// It is common knowledge: ships of size carry X and S band radars and VHF
+// (SOLAS V/19), aircraft transponders, altimeters and airband radios. All other
+// classes are taken not to have it.
+var carriers = map[string]map[string]float64{
+	"marine_navigation_radar_x":     {"container_ship": 1, "bulk_carrier": 1, "tanker": 1, "ferry": 1, "patrol_boat": 1, "frigate": 1, "fishing_boat": 0.3},
+	"marine_navigation_radar_s":     {"container_ship": 1, "bulk_carrier": 1, "tanker": 1, "ferry": 1, "frigate": 0.3},
+	"small_boat_radar":              {"fishing_boat": 1, "fast_boat": 0.5, "amphibious_vehicle": 0.4, "patrol_boat": 0.3},
+	"naval_surveillance_radar":      {"frigate": 1, "patrol_boat": 0.5},
+	"tracking_radar":                {"frigate": 1},
+	"mobile_air_surveillance_radar": {"radar_vehicle": 1},
+	"airborne_weather_radar":        {"airliner": 1, "widebody": 1, "turboprop": 1, "business_jet": 1, "transport": 1, "helicopter": 0.5, "seaplane": 0.5},
+	"airborne_pulse_doppler_radar":  {"fighter": 1},
+	"radar_altimeter":               {"airliner": 1, "widebody": 1, "turboprop": 1, "business_jet": 1, "transport": 1, "helicopter": 0.8, "seaplane": 0.8, "fighter": 1},
+	"transponder_1090":              {"airliner": 1, "widebody": 1, "turboprop": 1, "business_jet": 1, "transport": 1, "helicopter": 0.9, "seaplane": 0.9, "fighter": 0.5, "light_aircraft": 0.9, "drone": 0.5},
+	"marine_vhf_voice":              {"container_ship": 1, "bulk_carrier": 1, "tanker": 1, "ferry": 1, "patrol_boat": 1, "frigate": 1, "fishing_boat": 0.9, "fast_boat": 0.5},
+	"airband_voice":                 {"airliner": 1, "widebody": 1, "turboprop": 1, "business_jet": 1, "transport": 1, "helicopter": 1, "seaplane": 1, "fighter": 1, "light_aircraft": 1},
+	"land_mobile_radio":             {"car": 0.1, "pickup": 0.2, "box_truck": 0.2, "tractor_trailer": 0.2, "bus": 0.4},
+	"tactical_vhf_radio":            {"tracked_vehicle": 0.8, "radar_vehicle": 0.8, "amphibious_vehicle": 0.6},
+	"drone_datalink":                {"drone": 1},
+	"asset_tracking_terminal":       {"box_truck": 0.2, "tractor_trailer": 0.4, "fishing_boat": 0.4},
+	"l_band_satellite_terminal":     {"container_ship": 1, "bulk_carrier": 1, "tanker": 1, "ferry": 1, "patrol_boat": 0.7, "frigate": 0.7, "airliner": 0.5, "widebody": 1, "business_jet": 0.6, "transport": 0.6},
+	"ku_band_satellite_terminal":    {"container_ship": 0.8, "bulk_carrier": 0.4, "tanker": 0.6, "ferry": 0.7, "frigate": 1, "airliner": 0.4, "widebody": 0.7, "drone": 0.7},
+}
+
+// carries says how likely a class has an emitter of a kind; of a kind that is
+// not in the table nobody knows.
 func carries(emitter string, c *class.Class) float64 {
-	return 0.5
+	if m, ok := carriers[emitter]; ok {
+		return m[c.ID]
+	}
+	return 0.3
 }
 
 // told notes a file that changed the class of a track but not its motion.

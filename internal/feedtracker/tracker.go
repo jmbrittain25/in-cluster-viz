@@ -58,7 +58,7 @@ type life struct {
 
 var lives = [4]life{
 	wire.Ground:   {600, 300, 1800, 7200, 8e3, 3e-8},
-	wire.Maritime: {1800, 1800, 3 * 3600, 6 * 3600, 15e3, 2e-9},
+	wire.Maritime: {1800, 1800, 3 * 3600, 6 * 3600, 15e3, 1e-9},
 	wire.Air:      {420, 240, 1200, 7200, 50e3, 1e-13},
 }
 
