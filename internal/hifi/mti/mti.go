@@ -129,7 +129,9 @@ func (s *System) Step(ctx context.Context, emit hifi.Emit) error {
 	s.active = s.active[:0]
 	states := s.env.World.States()
 	for i := range states {
-		if st := &states[i]; moves(st) || rotates(s.env.World.Entities()[i].Class.ID, st) {
+		if st := &states[i]; st.Phase == "away" { // outside the region
+			continue
+		} else if moves(st) || rotates(s.env.World.Entities()[i].Class.ID, st) {
 			s.active = append(s.active, active{i, st.Pos})
 		}
 	}
@@ -194,7 +196,7 @@ func rotates(class string, st *world.State) bool {
 	case "helicopter":
 		return st.Domain == wire.Air
 	case "radar_vehicle":
-		return st.Phase == "dwell"
+		return st.Phase == "halted" && st.Site < 0 // on station, with its radar on
 	}
 	return false
 }
