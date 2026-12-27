@@ -8,6 +8,7 @@ import (
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi"
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/class"
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/world"
+	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
 
 // traits describe a shape from above by numbers of about 0 to 1:
@@ -171,4 +172,25 @@ func prior(k world.SiteKind, c *class.Class) float64 {
 		return n * f[2]
 	}
 	return n * f[0]
+}
+
+// seenHeight is how high above the ground the middle of the thing's image lies,
+// and how sure that is, from what it may be.
+func seenHeight(g []feed.Guess) (mean, sigma float64) {
+	var sq float64
+	for _, x := range g {
+		h := middle(class.Get(x.Name))
+		mean += x.Prob * h
+		sq += x.Prob * h * h * (1 + 0.15*0.15) // members of a class differ
+	}
+	return mean, math.Sqrt(max(0, sq-mean*mean))
+}
+
+// middle is the height at which the middle of a class seems to be from above:
+// the deck of a ship, the wings of an aircraft, the body of a vehicle.
+func middle(c *class.Class) float64 {
+	if c.Kind == wire.Air && c.ID != "helicopter" && c.ID != "drone" && c.ID != "light_aircraft" {
+		return 0.12 * c.Length
+	}
+	return 0.4 * c.Height
 }

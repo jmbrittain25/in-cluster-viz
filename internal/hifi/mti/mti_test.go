@@ -36,7 +36,6 @@ func newSystem(t testing.TB, scale float64, change func(*Config)) (*System, *wor
 	return s, w
 }
 
-
 // collect runs for some seconds and hands over every file with the truth.
 func collect(t testing.TB, s *System, w *world.World, seconds int, use func(it hifi.Item, d *feed.Detection, truth []world.State)) {
 	t.Helper()

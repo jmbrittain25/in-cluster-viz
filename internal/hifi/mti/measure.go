@@ -19,7 +19,6 @@ type measured struct {
 	members []member // the strongest first; none for a false alarm
 	note    string
 	seed    uint64
-	rot     bool
 
 	dist      float64 // true
 	u, w      float64 // as measured
@@ -44,9 +43,9 @@ func (s *System) measure(d *Dwell, mode *Mode, c *contact, power float64) *measu
 	r, e := &s.cfg.Radar, &s.cfg.Errors
 	wavelength := lightSpeed / r.Frequency
 	n := s.rnd.NormFloat64
-	m := &measured{d: d, sys: s, mode: mode, members: c.members, dist: c.dist, rot: c.rotating,
+	m := &measured{d: d, sys: s, mode: mode, members: c.members, dist: c.dist,
 		floor: 1 / (c.gain * c.kept), noiseR: n(), noiseG: n()}
-	if c.rotating {
+	if len(c.members) > 0 && c.members[0].model == nil {
 		m.note = "rotating_part"
 	}
 	// Errors come from the true strength, the stated sigmas from the measured one.

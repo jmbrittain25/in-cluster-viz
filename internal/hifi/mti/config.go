@@ -37,7 +37,8 @@ type Config struct {
 	Latency Latency `yaml:"latency"`
 }
 
-// Radar is a planar array that faces the Earth, long side along the velocity.
+// Radar is a planar array that faces the Earth, long side along the velocity. Its
+// gain falls with the cosine of the scan angle to the power 1.25, each way.
 type Radar struct {
 	Frequency   float64 `yaml:"frequency_hz"`
 	Length      float64 `yaml:"length_m"` // along track
@@ -46,9 +47,6 @@ type Radar struct {
 	Efficiency  float64 `yaml:"efficiency"` // of the aperture
 	NoiseFigure float64 `yaml:"noise_figure_db"`
 	Loss        float64 `yaml:"loss_db"` // everything that is not modelled on its own
-	// ScanLoss is the exponent of the cosine by which gain falls off broadside,
-	// for one way.
-	ScanLoss float64 `yaml:"scan_loss_exponent"`
 	// Mismatch between receive channels limits how deep clutter is cancelled.
 	Mismatch float64 `yaml:"channel_mismatch_db"`
 	Overhead float64 `yaml:"overhead_s"` // between dwells
@@ -70,6 +68,11 @@ type Mode struct {
 	Goal     float64 `yaml:"revisit_goal_s"`
 	// Rest is the share of the goal during which a cell is left alone.
 	Rest float64 `yaml:"rest"`
+	// Target is the RCS in m² for which a dwell should reach Enough, the energy
+	// over noise in dB. A look from so far away that it does not counts in part:
+	// the cell is due again sooner, and nearer cells come first.
+	Target float64 `yaml:"design_target_m2"`
+	Enough float64 `yaml:"design_snr_db"`
 }
 
 // Dwell is how long one look takes, in seconds.
@@ -112,13 +115,12 @@ type Latency struct {
 
 func Defaults() Config {
 	return Config{
-		Constellation: space.Shell{Prefix: "MTI", Total: 24, Planes: 6, Phasing: 1, Inclination: 45, AltitudeKm: 1000, HalfFOV: 59.3},
+		Constellation: space.Shell{Prefix: "MTI", Total: 32, Planes: 8, Phasing: 1, Inclination: 45, AltitudeKm: 1000, HalfFOV: 59.3},
 		CellDeg:       0.25, MinGrazing: 6, MaxGrazing: 70, MaxSquint: 50,
-		Radar: Radar{Frequency: 9.8e9, Length: 16, Height: 2.5, Power: 5000, Efficiency: 0.65, NoiseFigure: 3, Loss: 5,
-			ScanLoss: 1.3, Mismatch: -35, Overhead: 0.004},
-		Ground:    Mode{PRFs: []float64{4700, 5300, 6100}, CPI: 0.05, Bandwidth: 600e6, Cell: 6, PFA: 2e-10, MinSpeed: 0.8, MaxSpeed: 45, Pol: "HH", Goal: 240, Rest: 0.7},
-		Maritime:  Mode{PRFs: []float64{4700, 5300, 6100}, CPI: 0.06, Bandwidth: 150e6, Cell: 30, PFA: 2e-10, MinSpeed: 0.5, MaxSpeed: 45, Pol: "HH", Goal: 300, Rest: 0.7},
-		Air:       Mode{PRFs: []float64{4700, 5300, 6100}, CPI: 0.018, Bandwidth: 300e6, Cell: 10, PFA: 2e-10, MinSpeed: 15, MaxSpeed: 450, Pol: "HH", Goal: 150, Rest: 0.7},
+		Radar:     Radar{Frequency: 9.8e9, Length: 16, Height: 4, Power: 15000, Efficiency: 0.65, NoiseFigure: 2.5, Loss: 4, Mismatch: -35, Overhead: 0.004},
+		Ground:    Mode{PRFs: []float64{4700, 5300, 6100}, CPI: 0.05, Bandwidth: 600e6, Cell: 6, PFA: 2e-10, MinSpeed: 0.8, MaxSpeed: 45, Pol: "HH", Goal: 240, Rest: 0.7, Target: 10, Enough: 22},
+		Maritime:  Mode{PRFs: []float64{4700, 5300, 6100}, CPI: 0.06, Bandwidth: 150e6, Cell: 30, PFA: 2e-10, MinSpeed: 0.5, MaxSpeed: 45, Pol: "HH", Goal: 400, Rest: 0.7, Target: 30, Enough: 22},
+		Air:       Mode{PRFs: []float64{4700, 5300, 6100}, CPI: 0.03, Bandwidth: 300e6, Cell: 10, PFA: 2e-10, MinSpeed: 15, MaxSpeed: 450, Pol: "HH", Goal: 120, Rest: 0.7, Target: 10, Enough: 20},
 		SiteBoost: 1.5,
 		Errors: Errors{Ephemeris: 3, Velocity: 0.02, Range: 2, Along: 8e-6, Elevation: 60e-6, Terrain: 8, Sea: 1.5,
 			Gain: 0.7, GainTarget: 0.5, MaxCross: 1500},
@@ -137,8 +139,8 @@ func (c *Config) check() error {
 		return errors.New("grazing limits must be above zero and in order")
 	}
 	for i, m := range []*Mode{&c.Ground, &c.Maritime, &c.Air} {
-		if len(m.PRFs) == 0 || m.CPI <= 0 || m.Bandwidth <= 0 || m.Cell <= 0 || m.PFA <= 0 || m.PFA >= 0.1 || m.Goal <= 0 {
-			return fmt.Errorf("%s mode: prfs, cpi, bandwidth, cell, pfa and goal must be above zero", modeNames[i])
+		if len(m.PRFs) == 0 || m.CPI <= 0 || m.Bandwidth <= 0 || m.Cell <= 0 || m.PFA <= 0 || m.PFA >= 0.1 || m.Goal <= 0 || m.Target <= 0 {
+			return fmt.Errorf("%s mode: prfs, cpi, bandwidth, cell, pfa, goal and design target must be above zero", modeNames[i])
 		}
 		if m.Dwell() > 0.5 {
 			return fmt.Errorf("%s mode: a dwell longer than half a second is not supported", modeNames[i])

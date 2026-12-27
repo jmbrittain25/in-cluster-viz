@@ -36,6 +36,7 @@ func newShape(c *class.Class, layout int) *shape {
 	}
 	b.fit = fits[c.ID]
 	builders[c.ID](b)
+	b.surface()
 	s := &shape{parts: b.parts, blocks: b.blocks}
 	half := vec{c.Length / 2, c.Width / 2, 0}
 	s.lo, s.hi = half.times(-1), half

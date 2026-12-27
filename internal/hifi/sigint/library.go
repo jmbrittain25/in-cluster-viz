@@ -48,7 +48,7 @@ type Type struct {
 type share = map[string]float64
 
 var Library = []Type{
-	{MarineX, "maritime", 0.20, [][2]float64{{9300, 9500}}, [2]float64{250, 2200}, [2]float64{0.05, 1.3}, [2]float64{0.8, 25}, share{"constant": 0.65, "jitter": 0.33, "stagger": 0.02}, share{"circular": 0.99, "none": 0.01}, [2]float64{1.2, 3.2}},
+	{MarineX, "maritime", 0.20, [][2]float64{{9340, 9480}}, [2]float64{250, 2200}, [2]float64{0.05, 1.3}, [2]float64{0.8, 25}, share{"constant": 0.65, "jitter": 0.33, "stagger": 0.02}, share{"circular": 0.99, "none": 0.01}, [2]float64{1.2, 3.2}},
 	{MarineS, "maritime", 0.15, [][2]float64{{2900, 3100}}, [2]float64{250, 2200}, [2]float64{0.05, 1.3}, [2]float64{0.8, 25}, share{"constant": 0.65, "jitter": 0.33, "stagger": 0.02}, share{"circular": 0.99, "none": 0.01}, [2]float64{1.9, 3.2}},
 	{SmallBoatRadar, "maritime", 0.08, [][2]float64{{9340, 9480}}, [2]float64{330, 2200}, [2]float64{0.06, 1.1}, [2]float64{1, 20}, share{"constant": 0.96, "jitter": 0.04}, share{"circular": 0.99, "none": 0.01}, [2]float64{1.2, 2.8}},
 	{NavalSurveillance, "maritime", 0.02, [][2]float64{{2800, 3400}, {5400, 5900}}, [2]float64{350, 2300}, [2]float64{0.8, 40}, [2]float64{0.8, 6}, share{"constant": 0.1, "jitter": 0.1, "stagger": 0.8}, share{"circular": 1}, [2]float64{1.8, 7}},

@@ -221,20 +221,23 @@ func (c *Classifier) report(l *look, o *hifi.Object, tr traits, score float64, n
 	gsd := max(im.GSD, 1e-3)
 	x, y := o.X+centre/gsd*r.NormFloat64(), o.Y+centre/gsd*r.NormFloat64()
 	lon, lat := l.ToGround(x, y)
-	// A pixel is taken to lie on the terrain model, whose height is 3 m off; what
-	// is higher moves away from an optical sensor and towards a SAR.
-	const heightSigma = 3.0
+	// What stands above the ground leans away from a camera and towards a radar.
+	// The classifier takes that back for the height that its guesses have, on a
+	// terrain model that is 3 m off.
+	const terrain = 3.0
 	tan := math.Tan(max(5, min(85, im.Grazing)) * geo.Deg)
-	lean := heightSigma / tan
+	lean := -1 / tan // metres towards the sensor for each metre of height
 	if l.sar {
-		lean = heightSigma * tan
+		lean = tan
 	}
+	high, spread := seenHeight(guesses)
 	sb, cb := math.Sincos(im.LookBearing * geo.Deg)
-	k := lean * r.NormFloat64()
+	k := lean * (terrain*r.NormFloat64() - high)
 	lon, lat = geo.Step(lon, lat, l.Shift[0]+k*sb, l.Shift[1]+k*cb)
 	v := im.GeoSigma*im.GeoSigma + sizeSigma*sizeSigma
-	cov := geo.Cov3{v + lean*lean*sb*sb, lean * lean * sb * cb, 0, v + lean*lean*cb*cb, 0, heightSigma * heightSigma}
-	alt := world.Height(lon, lat) + heightSigma*r.NormFloat64()
+	q := lean * lean * (terrain*terrain + spread*spread)
+	cov := geo.Cov3{v + q*sb*sb, q * sb * cb, 0, v + q*cb*cb, 0, terrain * terrain}
+	alt := world.Height(lon, lat) + terrain*r.NormFloat64()
 
 	c.count++
 	out := feed.Classified{Header: feed.Header{ID: fmt.Sprintf("cls-%07d", c.count), Feed: feed.Classification, Collected: im.Collected,

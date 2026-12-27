@@ -17,6 +17,7 @@ const (
 	oversample  = 1.5   // bins for each c/(2B)
 	windowENBW  = 1.238 // noise bandwidth over that without a window
 	windowWidth = 1.188 // half-power width in c/(2B)
+	offShare    = 0.17
 	neighbour   = 0.768 // correlation of noise in bins next to each other
 )
 
@@ -60,7 +61,7 @@ func (m *measured) profile(r *rand.Rand) profiled {
 	for i, x := range m.members {
 		var sigma []float64
 		ref := 0.0
-		if m.rot {
+		if x.model == nil {
 			sigma, ref = pointResponse(x.rcs)
 		} else {
 			p := x.model.Profile(x.look, window)
@@ -127,17 +128,17 @@ func (m *measured) profile(r *rand.Rand) profiled {
 
 	o := profiled{}
 	o.Bandwidth, o.Resolution, o.BinSpacing, o.Window, o.Noise = m.mode.Bandwidth, res*windowWidth, bin, window, db(noise)
-	first, last := extent(power, noise, 3, int(math.Ceil(6/bin)))
+	first, last := extent(power, noise, 3, int(math.Ceil(gaps[m.d.Mode]/bin)))
 	mid := float64(first+last) / 2
 	long := float64(last-first+1) * bin
 	o.RefBin, o.offset = mid, (mid-ref)*bin
-	o.offSigma = m.sys.offSigma(m.d.Mode, long)
 	sum, n := 0.0, 0.0
 	for _, v := range power[max(0, first-2):min(size, last+3)] {
 		sum, n = sum+v, n+1
 	}
 	signal := max(sum-n*noise, 0.2*noise)
 	o.rcs = signal / gain
+	o.offSigma = offSigma(o.rcs, long)
 	o.rcsSigma = min(6, 10/math.Ln10*math.Sqrt((2*signal*noise+n*noise*noise)*gain/float64(intervals))/signal)
 	o.Profile = make([]float32, size)
 	for i, v := range power {
@@ -146,9 +147,17 @@ func (m *measured) profile(r *rand.Rand) profiled {
 	return o
 }
 
+// gaps are metres without an echo that may lie within one target.
+var gaps = [3]float64{4, 60, 15}
+
 // offSigma is how far the middle of what a radar sees may lie from the middle of
-// the target, given how long it looks.
-func (s *System) offSigma(mode int, long float64) float64 { return 0.1 * long }
+// the target in range. One end often stays below the noise or behind the rest,
+// so strength counts too: ships reflect more the longer they are, about 20 dBsm
+// at 22 m and 40 dBsm at 220 m in this simulation.
+func offSigma(rcs, long float64) float64 {
+	likely := min(300, 2.2*math.Sqrt(rcs))
+	return 0.5 + offShare*max(long, likely)
+}
 
 // extent finds the bins that hold the target: those well above noise and above
 // the window's side lobes, around the strongest, across gaps of up to gap bins.
