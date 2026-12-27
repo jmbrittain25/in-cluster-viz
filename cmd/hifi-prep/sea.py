@@ -91,7 +91,11 @@ class Sea:
         out = []
         for n, i in enumerate(keep):
             j = keep[min(n + 1, len(keep) - 1)]
-            out.append((*pts[i], min(k[i:j + 1])))
+            m = max(2, int(math.dist(cells[i], cells[j]) * 2))
+            t = np.linspace(0, 1, m)
+            r = np.round(cells[i][0] + (cells[j][0] - cells[i][0]) * t).astype(int)
+            c = np.round(cells[i][1] + (cells[j][1] - cells[i][1]) * t).astype(int)
+            out.append((*pts[i], float(cl[r, c].min())))
         return out
 
     def grid(self):

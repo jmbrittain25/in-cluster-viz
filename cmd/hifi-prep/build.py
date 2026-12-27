@@ -36,7 +36,7 @@ def window(site, r):
 def stamp(water, site, wet):
     """Puts a site's own water into the coarse mask."""
     w, e, n = window(site, site.radius)
-    r, c = np.clip((n / 10 + 250).astype(int), 0, 499), np.clip((e / 10 + 250).astype(int), 0, 499)
+    r, c = np.clip((n / 5 + 500).astype(int), 0, 999), np.clip((e / 5 + 500).astype(int), 0, 999)
     inside = np.hypot(e, n) < site.radius
     water[w] = np.where(inside, wet[r, c], water[w])
 
@@ -68,9 +68,9 @@ def one_airfield(i):
     disc = ports.Point(0, 0).buffer(s.radius + 60, 48)
     land = ports.unary_union([land, core]).intersection(disc)
     base = []
-    wet = np.zeros((500, 500), bool)
+    wet = np.zeros((1000, 1000), bool)
     if disc.difference(land).area > 2000:
-        wet = ~ports.raster(land)
+        wet = ~ports.raster(land, 5)
         base.append(("water", 0.0, list(disc.exterior.coords)[:-1]))
     for p in getattr(land, "geoms", [land]):
         base.append(("land", 0.0, list(p.exterior.coords)[:-1]))
@@ -290,7 +290,6 @@ if __name__ == "__main__":
     bar = np.zeros_like(water)
     for s, wet, core in air:
         stamp(water, s, wet)
-        level(H, s, s.radius)
         polygon_cells(bar, core)
     print("airfields", len(air), flush=True)
     land = roads.Land(water, bar)
@@ -302,6 +301,8 @@ if __name__ == "__main__":
         har = pool.map(one_port, range(len(ports.PORTS)), 1)
     for s, wet in har:
         stamp(water, s, wet)
+        level(H, s, s.radius)
+    for s, *_ in air:  # after the ports: aircraft need their runway's height
         level(H, s, s.radius)
     print("ports", len(har), flush=True)
     SITES = [s for s, *_ in air] + [s for s, _ in har]
