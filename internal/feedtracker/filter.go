@@ -189,7 +189,12 @@ func (e *estimate) predict(k wire.Kind, t float64) {
 	e.m[0], e.m[1] = m0, m1
 	e.mu[0], e.mu[1] = w00+w10, w01+w11
 	for i := range e.m {
-		e.m[i].predict(&d.model[i], d.terrain, dt)
+		m := d.model[i]
+		if k == wire.Air && i == 1 {
+			// What changes the velocity is turning, which goes with speed.
+			m.sigma *= min(max(math.Hypot(e.m[i].v[0], e.m[i].v[1])/200, 0.3), 1.2)
+		}
+		e.m[i].predict(&m, d.terrain, dt)
 	}
 	// Few things change domain: about one in a day of tracking.
 	s := -math.Expm1(-math.Abs(dt)/86400) / 3
@@ -289,9 +294,9 @@ func (g *gauss) correct(o *observation, flies bool) (d2, logL float64) {
 		case i != 2 || o.kind == wire.Air:
 			d2 += nu * nu / s
 			logL -= 0.5 * (nu*nu/s + math.Log(2*math.Pi*s))
-		case flies: // against a thing that is on the surface for sure
+		case flies: // unless it was about to land
 			d2 += nu * nu / s
-			logL -= 0.5 * (nu*nu/s + math.Log(s))
+			logL -= 0.5 * nu * nu / s
 		}
 	}
 	for a := range 6 {

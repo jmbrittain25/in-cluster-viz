@@ -218,9 +218,12 @@ func (t *track) match(o *observation) (m match) {
 	m.logL = math.Inf(1)
 	for j := max(i, 0); j <= i+1 && j < len(t.past); j++ {
 		e := t.past[j].after.estimate()
-		p := e.domain[o.kind]*o.sure + (1-e.domain[o.kind])*(1-o.sure)/2
-		if o.kind == wire.Unknown {
-			p = 1
+		p := 1.0
+		if o.kind != wire.Unknown {
+			p = e.domain[o.kind]*o.sure + (1-e.domain[o.kind])*(1-o.sure)/2
+			if p < 0.5 {
+				p = max(p, t.crosses(&e, o.kind)) // some things change domain
+			}
 		}
 		e.predict(dynamicsFor(e.kind(), o.kind), o.t)
 		d2, l := e.correct(o)
@@ -233,6 +236,19 @@ func (t *track) match(o *observation) (m match) {
 		}
 	}
 	return
+}
+
+// crosses is the chance that a track is of a class that also moves in domain k,
+// other than the one that it is in now.
+func (t *track) crosses(e *estimate, k wire.Kind) float64 {
+	b, _ := t.identity(e)
+	p := 0.0
+	for i, w := range b.probabilities() {
+		if c := &classList[i]; c.Also != wire.Unknown && (c.Kind == k || c.Also == k) {
+			p += w / 2
+		}
+	}
+	return p
 }
 
 // radarNear says whether radar saw it within some seconds of s.

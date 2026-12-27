@@ -301,10 +301,12 @@ func TestCrossDomain(t *testing.T) {
 	s := newScene(11)
 	x := &thing{name: "plane", mode: "air", lon: 30, lat: 34, alt: 800, speed: 70, course: 1}
 	s.play([]*thing{x}, 0, 1200, 60)
-	x.speed, x.alt = 38, 100 // on approach
-	s.play([]*thing{x}, 1200, 1260, 30)
+	for i := range 6 { // the approach
+		x.speed, x.alt = 65-5*float64(i), 700-130*float64(i)
+		s.play([]*thing{x}, float64(1200+60*i), float64(1260+60*i), 60)
+	}
 	x.speed, x.alt, x.mode = 12, 0, "maritime"
-	s.play([]*thing{x}, 1260, 3600, 30)
+	s.play([]*thing{x}, 1560, 3600, 60)
 	y := &thing{name: "amphibian", mode: "maritime", lon: 32, lat: 34, speed: 2.8, course: 2}
 	s.play([]*thing{y}, 0, 1800, 120)
 	y.speed, y.mode = 9, "ground"

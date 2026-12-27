@@ -19,6 +19,7 @@ import (
 // the same points whenever it runs. It is not safe for concurrent use.
 type Tracker struct {
 	now    float64 // availability of the newest file
+	first  float64 // availability of the first file
 	next   float64 // when to sweep next
 	live   []*track
 	gone   []*track // dropped, for late files
@@ -54,13 +55,14 @@ type life struct {
 	coast     float64 // until dropped
 	reported  float64 // the same for one that reports itself, counted from the last arrival
 	maxSigma  float64
-	density   float64 // new things per m² (air: per m³), which a match must beat
+	density   float64 // things per m² (air: per m³) where there are some
+	unknown   float64 // share of them that has no track, once the tracker has settled
 }
 
 var lives = [4]life{
-	wire.Ground:   {600, 300, 1800, 7200, 8e3, 3e-8},
-	wire.Maritime: {1800, 1800, 3 * 3600, 6 * 3600, 15e3, 1e-9},
-	wire.Air:      {420, 240, 1200, 7200, 50e3, 1e-13},
+	wire.Ground:   {600, 300, 1800, 7200, 8e3, 3e-8, 0.6},
+	wire.Maritime: {1800, 1800, 3 * 3600, 6 * 3600, 15e3, 1e-9, 0.2},
+	wire.Air:      {420, 240, 1200, 7200, 50e3, 5e-14, 0.3},
 }
 
 func NewTracker() *Tracker {
@@ -120,7 +122,7 @@ func (tr *Tracker) Count() (confirmed, tentative, still int) {
 
 func (tr *Tracker) advance(t float64) {
 	if tr.next == 0 {
-		tr.next = math.Ceil(t/sweepEvery) * sweepEvery
+		tr.first, tr.next = t, math.Ceil(t/sweepEvery)*sweepEvery
 	}
 	for ; tr.next <= t; tr.next += sweepEvery {
 		tr.now = max(tr.now, tr.next)
@@ -152,13 +154,15 @@ func (o *observation) gate() float64 {
 	return gates[o.n] // of a thing on the surface one is not used, mostly
 }
 
-// background is the log density of things that no track knows yet.
-func (o *observation) background() float64 {
+// background is the log density of things that no track knows yet. It falls in
+// the first hour, as most of what moves gets a track.
+func (tr *Tracker) background(o *observation) float64 {
 	k := o.kind
 	if k == wire.Unknown {
 		k = wire.Maritime
 	}
 	l := math.Log(lives[k].density)
+	l += math.Log(lives[k].unknown + (1-lives[k].unknown)*math.Exp((tr.first-tr.now)/1200))
 	s := domains[k].start
 	for _, r := range o.rows[3:o.n] {
 		h := math.Sqrt(r.h[3]*r.h[3] + r.h[4]*r.h[4] + r.h[5]*r.h[5])
@@ -230,7 +234,7 @@ func (tr *Tracker) assign(dets []*feed.Detection) {
 			if m.d2 > o.gate() {
 				continue
 			}
-			gain := m.logL - o.background()
+			gain := m.logL - tr.background(o)
 			if !t.confirmed {
 				gain--
 			}
@@ -414,7 +418,7 @@ func (tr *Tracker) continues(n *track) *track {
 		if mt.d2 > o.gate() {
 			continue
 		}
-		if l := mt.logL - o.background(); l > gain {
+		if l := mt.logL - tr.background(&o); l > gain {
 			best, second, gain = t, gain, l
 		} else if l > second {
 			second = l
@@ -528,7 +532,7 @@ func (tr *Tracker) fits(o *observation, reach float64, ok func(*track) bool) []f
 				continue
 			}
 			m := t.match(o)
-			if g := m.logL - o.background(); m.d2 <= o.gate() && g > 0 {
+			if g := m.logL - tr.background(o); m.d2 <= o.gate() && g > 0 {
 				out = append(out, fit{t, g, m})
 			}
 		}
