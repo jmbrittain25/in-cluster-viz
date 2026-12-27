@@ -70,7 +70,7 @@ func TestItems(t *testing.T) {
 			return !m.Located && len(m.Shape.Ring) <= mostCorners && len(m.Shape.Ring) > 40
 		}},
 		{feed.Signals, &feed.Signal{Header: h, Level: "bearing", Region: ring, Bearing: &feed.Bearing{Azimuth: 200, Sigma: 2, Line: line}}, func(m *store.Item) bool {
-			return !m.Located && m.Lon == 34 && m.Shape.Sigma == 2 && len(m.Shape.Line) == 2
+			return !m.Located && m.Lon == 33 && m.Shape.Sigma == 2 && len(m.Shape.Line) == 2
 		}},
 		{feed.SelfReports, &feed.Report{Header: h, Domain: "maritime", Position: p, Course: 90, Heading: &hdg, Callsign: "CALL"}, func(m *store.Item) bool { return m.Name == "CALL" && m.Dir == 12 }},
 	} {

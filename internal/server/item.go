@@ -42,8 +42,8 @@ func words(id string) string {
 }
 
 func lower(s string) string {
-	if len(s) > 1 && s[1] >= 'A' && s[1] <= 'Z' {
-		return s // an abbreviation
+	if len(s) > 1 && (s[1] >= 'A' && s[1] <= 'Z' || s[1] == ' ') {
+		return s // an abbreviation, or a letter such as that of L band
 	}
 	return strings.ToLower(s[:min(1, len(s))]) + s[min(1, len(s)):]
 }
@@ -101,7 +101,8 @@ func speed(v float64, kind string) string {
 
 // article puts the right article before a name.
 func article(name string) string {
-	if strings.ContainsRune("aeiouAEIOU", rune((name + " ")[0])) {
+	// A letter that is said by its name, as in "an L band radar", has sounds of its own.
+	if strings.ContainsRune("aeiouAEIOU", rune((name + " ")[0])) || len(name) > 1 && name[1] == ' ' && strings.ContainsRune("FHLMNRSX", rune(name[0])) {
 		return "an " + name
 	}
 	return "a " + name
@@ -356,7 +357,7 @@ func (a *answer) describe(v any) {
 		if a.Extent = standOut(v.HRR); a.Extent != nil {
 			a.Summary = fmt.Sprintf(" The echo is about %.0f m long along the line of sight.", a.Extent.Metres)
 		}
-		a.Summary = fmt.Sprintf("Radar satellite %s saw %s, while it searched for %s. It came from the %s, %.0f° above the horizon.", v.Sensor, what, looking, compass(v.LookBearing), v.Grazing) + a.Summary
+		a.Summary = fmt.Sprintf("Radar satellite %s saw %s, while it searched for %s. The radar was to the %s, %.0f° above the horizon.", v.Sensor, what, looking, compass(v.LookBearing), v.Grazing) + a.Summary
 		a.place(&v.Position)
 		a.fact("Range rate", fmt.Sprintf("%+.2f ± %.2f m/s", v.RangeRate, v.RateSigma))
 		a.fact("Radar cross-section", fmt.Sprintf("%.1f ± %.1f dBsm (%s m²)", v.RCS, v.RCSSigma, short(math.Pow(10, v.RCS/10))))
@@ -374,29 +375,28 @@ func (a *answer) describe(v any) {
 		if len(v.Emitters) > 0 {
 			who = fmt.Sprintf("an emitter that is most likely %s", article(lower(words(v.Emitters[0].Name))))
 		}
-		by := strings.Join(v.Collectors, ", ")
+		by := "Satellite " + strings.Join(v.Collectors, ", ")
+		if len(v.Collectors) > 1 {
+			by = "Satellites " + strings.Join(v.Collectors, ", ")
+		}
 		switch v.Level {
 		case "bearing":
-			a.Summary = fmt.Sprintf("Satellite %s heard %s and measured its direction. It lies somewhere along that line.", by, who)
+			a.Summary = fmt.Sprintf("%s heard %s and measured its direction. It lies somewhere along that line.", by, who)
 		case "geolocation":
 			a.Summary = fmt.Sprintf("%s heard %s and located it.", by, who)
-			if len(v.Collectors) > 1 {
-				a.Summary = "Satellites " + a.Summary
-			} else {
-				a.Summary = "Satellite " + a.Summary
-			}
 		default:
-			a.Summary = fmt.Sprintf("Satellite %s heard %s, somewhere within the region that it can hear.", by, who)
+			a.Summary = fmt.Sprintf("%s heard %s, somewhere within the region that it can hear.", by, who)
 		}
 		if d := v.Available.Sub(v.Collected); d > 0 {
 			a.Summary += " The news took " + lasted(d) + " to arrive."
 		}
 		if v.Position != nil {
 			a.place(v.Position)
-			a.fact("Located by", map[string]string{"tdoa": "time differences between satellites", "tdoa/fdoa": "time and frequency differences between satellites", "tdoa_fdoa": "time and frequency differences between satellites"}[strings.ToLower(v.Method)])
-			if a.Facts[len(a.Facts)-1].Value == "" {
-				a.Facts[len(a.Facts)-1].Value = cmp.Or(v.Method, "not said")
+			by := cmp.Or(v.Method, "not said")
+			if strings.HasPrefix(by, "TDOA/FDOA") {
+				by = fmt.Sprintf("differences in time and frequency between %d satellites", len(v.Collectors))
 			}
+			a.fact("Located by", by)
 		}
 		if v.Bearing != nil {
 			a.fact("Bearing", fmt.Sprintf("%s ± %.2f°", bearing(v.Bearing.Azimuth), v.Bearing.Sigma))

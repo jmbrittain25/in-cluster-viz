@@ -60,7 +60,7 @@ func TestSummaryOfADetection(t *testing.T) {
 	d.Sensor = "MTI-07"
 	d.Position = feed.Position{Lon: 33, Lat: 35, Cov: ecef(33, 35, 400, 100, 25)}
 	a.describe(d)
-	for _, want := range []string{"MTI-07", "moving away at 12.3 m/s", "searched for ships", "from the east", "31° above"} {
+	for _, want := range []string{"MTI-07", "moving away at 12.3 m/s", "searched for ships", "to the east", "31° above"} {
 		if !strings.Contains(a.Summary, want) {
 			t.Errorf("%q does not say %q", a.Summary, want)
 		}
@@ -74,6 +74,11 @@ func TestSummaryOfADetection(t *testing.T) {
 }
 
 func TestWords(t *testing.T) {
+	for in, want := range map[string]string{"L band terminal": "an L band terminal", "Marine radar": "a marine radar", "ASR radar": "an ASR radar", "S band radar": "an S band radar", "X band radar": "an X band radar", "C band radar": "a C band radar"} {
+		if got := article(lower(in)); got != want {
+			t.Errorf("%q becomes %q, not %q", in, got, want)
+		}
+	}
 	for in, want := range map[string]string{"marine_navigation_radar_x": "Marine navigation radar (X band)", "small_boat_radar": "Small boat radar", "": ""} {
 		if got := words(in); got != want {
 			t.Errorf("%q becomes %q, not %q", in, got, want)
