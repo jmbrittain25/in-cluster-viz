@@ -60,7 +60,7 @@ func TestSummaryOfADetection(t *testing.T) {
 	d.Sensor = "MTI-07"
 	d.Position = feed.Position{Lon: 33, Lat: 35, Cov: ecef(33, 35, 400, 100, 25)}
 	a.describe(d)
-	for _, want := range []string{"MTI-07", "moving away at 12.3 m/s", "searched for ships", "from the east", "31° above"} {
+	for _, want := range []string{"MTI-07", "moving away at 12.3 m/s", "searched for ships", "to the east", "31° above"} {
 		if !strings.Contains(a.Summary, want) {
 			t.Errorf("%q does not say %q", a.Summary, want)
 		}
@@ -74,6 +74,11 @@ func TestSummaryOfADetection(t *testing.T) {
 }
 
 func TestWords(t *testing.T) {
+	for in, want := range map[string]string{"L band terminal": "an L band terminal", "Marine radar": "a marine radar", "ASR radar": "an ASR radar", "S band radar": "an S band radar", "X band radar": "an X band radar", "C band radar": "a C band radar"} {
+		if got := article(lower(in)); got != want {
+			t.Errorf("%q becomes %q, not %q", in, got, want)
+		}
+	}
 	for in, want := range map[string]string{"marine_navigation_radar_x": "Marine navigation radar (X band)", "small_boat_radar": "Small boat radar", "": ""} {
 		if got := words(in); got != want {
 			t.Errorf("%q becomes %q, not %q", in, got, want)
@@ -86,11 +91,22 @@ func TestWords(t *testing.T) {
 	}
 }
 
+func TestNoted(t *testing.T) {
+	for _, c := range [][3]string{
+		{"signals", "marine_navigation_radar_x pri_halved", "What was heard: a marine navigation radar (X band). The pulse interval came out as half of the true one."},
+		{"self_reports", "status_wrong", "The status that it reports is wrong."}, {"mti", "", ""}, {"", "other", ""},
+	} {
+		if got := noted(c[0], c[1]); got != c[2] {
+			t.Errorf("%s %s: %q", c[0], c[1], got)
+		}
+	}
+}
+
 func TestDistanceToABearing(t *testing.T) {
-	if d := toLine(-10, 5, 10, 5); math.Abs(d-5) > 1e-9 {
+	if d, x, y := toLine(-10, 5, 10, 5); math.Abs(d-5) > 1e-9 || x != 0 || y != 5 {
 		t.Errorf("a line 5 away is %v away", d)
 	}
-	if d := toLine(3, 4, 30, 40); math.Abs(d-5) > 1e-9 { // the near end counts
+	if d, _, _ := toLine(3, 4, 30, 40); math.Abs(d-5) > 1e-9 { // the near end counts
 		t.Errorf("a line that begins 5 away is %v away", d)
 	}
 }

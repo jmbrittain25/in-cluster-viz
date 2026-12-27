@@ -48,7 +48,7 @@ airfield or ground site are due 1.5 times as often. All of this is in `Config`.
    and elevation, which is good to about a kilometre. The covariance follows from the
    same geometry, plus the unevenness of terrain and the part of a target seen.
 7. **Profile.** The signature's profile plus complex noise at the level of the SNR
-   budget, averaged over three intervals, 128 to 512 bins. RCS is read from the noisy
+   budget, averaged over three intervals, 128 to 2048 bins (few pass 512). RCS is read from the noisy
    profile. `ref_bin` is the middle of what stands out, and lies at `range_m`.
 8. **Also emitted.** Noise false alarms, sea spikes from sea state 4 on, and parts
    that turn: helicopter hubs, and the antenna of a radar truck on station. Files

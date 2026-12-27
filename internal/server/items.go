@@ -286,7 +286,10 @@ func (s *Server) itemHits(ctx context.Context, q *request, v store.View, lon, la
 		for k := 1; k < len(m.Shape.Line); k++ {
 			ax, ay := xy(m.Shape.Line[k-1][0], m.Shape.Line[k-1][1])
 			bx, by := xy(m.Shape.Line[k][0], m.Shape.Line[k][1])
-			h.dist = min(h.dist, toLine(ax, ay, bx, by))
+			if d, x, y := toLine(ax, ay, bx, by); d < h.dist {
+				// Its place is the nearest point of the line, which may be long.
+				h.dist, h.Lon, h.Lat = d, geo.WrapLon(geo.MercLon((px+x)/world)), geo.MercLat((py+y)/world)
+			}
 		}
 		if h.dist <= 6 {
 			h.dist += 2
@@ -305,14 +308,16 @@ func (s *Server) itemHits(ctx context.Context, q *request, v store.View, lon, la
 	return near, around, nil
 }
 
-// toLine is the distance from the origin to a line between two points.
-func toLine(ax, ay, bx, by float64) float64 {
+// toLine is the distance from the origin to a line between two points, and the
+// nearest point on it.
+func toLine(ax, ay, bx, by float64) (d, x, y float64) {
 	dx, dy := bx-ax, by-ay
 	k := 0.0
 	if l := dx*dx + dy*dy; l > 0 {
 		k = max(0, min(1, -(ax*dx+ay*dy)/l))
 	}
-	return math.Hypot(ax+k*dx, ay+k*dy)
+	x, y = ax+k*dx, ay+k*dy
+	return math.Hypot(x, y), x, y
 }
 
 // feeds answers for the panel of what each feed delivered: files over time and
@@ -388,7 +393,11 @@ func (s *Server) clock(w http.ResponseWriter, r *http.Request) error {
 		}
 		box = []float64{min(box[0], p.Lon), min(box[1], p.Lat), max(box[2], p.Lon), max(box[3], p.Lat)}
 	}
-	return reply(w, map[string]any{"box": box, "clock": c, "stored": runs[set.Name].Stored, "status": set.Status, "message": set.Message, "wall": time.Now().UTC(), "updated": set.Updated})
+	out := map[string]any{"box": box, "clock": c, "stored": runs[set.Name].Stored, "status": set.Status, "message": set.Message, "wall": time.Now().UTC(), "updated": set.Updated}
+	if t, err := time.Parse("20060102/1504", runs[set.Name].OutMark); err == nil {
+		out["tracked"] = t // the tracker may be far behind the sensors
+	}
+	return reply(w, out)
 }
 
 // control asks a running simulation for another speed, or to pause.

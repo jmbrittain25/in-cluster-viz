@@ -6,7 +6,7 @@ import { el } from './kit.js';
 export class Windows {
   constructor(box, front) { this.box = box; this.front = front; this.list = []; } // the last one is in front
 
-  open(id, title, near) {
+  open(id, title, near, beside = 0) { // beside is the room to leave on the right
     const old = this.list.find(w => w.id === id);
     if (old) { this.raise(old); return null; }
     if (this.list.length >= 8) this.close(this.list[0]);
@@ -34,7 +34,7 @@ export class Windows {
     this.list.push(w);
     // Beside the click, so that what was clicked stays in sight. Without a
     // click, where no other window begins, from the right.
-    const wide = this.box.clientWidth, w0 = node.offsetWidth, others = this.list.slice(0, -1).map(o => o.node);
+    const wide = this.box.clientWidth - beside, w0 = node.offsetWidth, others = this.list.slice(0, -1).map(o => o.node);
     if (near) this.place(w, near.x + 28 + w0 < wide ? near.x + 28 : near.x - 28 - w0, near.y - 120);
     else {
       const free = (x, y) => !others.some(o => Math.abs(o.offsetLeft - x) < 24 && Math.abs(o.offsetTop - y) < 24);

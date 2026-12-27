@@ -10,7 +10,7 @@ import (
 
 const (
 	leastBins = 128
-	mostBins  = 512
+	mostBins  = 2048 // 340 m in the ground mode, which meets ships near the shore; fewer would make them all look 85 m long
 
 	// Of profiles as signature.Model makes them, and of its Taylor window with
 	// side lobes 35 dB down.

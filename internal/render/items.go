@@ -125,6 +125,9 @@ func (f *frame) items(s *Scene) {
 		if m.Feed == feed.Imagery {
 			continue
 		}
+		if len(m.Shape.Line) > 1 && !m.Located {
+			continue // the line says it all: a star would look like an emitter
+		}
 		f.at(m.Lon, m.Lat, 60, func(x, y float64) {
 			if sel(m) {
 				f.c.Line(raster.EllipsePoints(x, y, 13, 13, 0, 36), raster.Stroke{Width: 1.8, Color: Selected, Alpha: 1})
@@ -273,9 +276,9 @@ func (f *frame) signalArea(m *store.Item, fade float64, sel bool, n map[string]i
 		f.c.Tint(Signal, 0.3*fade)
 	}
 	if !sel && n[m.Level] > 400 { // a weave of lines, which should not hide the rest
-		st.Alpha *= 0.22
+		st.Alpha *= 0.16
 	} else if !sel && n[m.Level] > 60 {
-		st.Alpha *= 0.5
+		st.Alpha *= 0.32
 	}
 	f.line(f.path(len(l), func(i int) (float64, float64) { return l[i][0], l[i][1] }), st)
 }

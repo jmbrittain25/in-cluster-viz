@@ -286,7 +286,7 @@ docker compose up -d clickhouse kafka s3
 . ./.env.dev
 go run ./cmd/viz serve
 go test ./...
-VIZ_INTEGRATION=1 go test ./internal/store   # needs ClickHouse and S3
+VIZ_INTEGRATION=1 go test ./internal/store ./internal/runs   # needs ClickHouse and S3
 ```
 
 `e2e/page.cjs` tries the page in a real browser. How to run it stands at its top, and

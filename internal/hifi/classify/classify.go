@@ -209,11 +209,31 @@ func (l *look) along(o *hifi.Object, m float64) (x, y float64) {
 	return o.X + dx, o.Y + dy
 }
 
+// misplaced reports whether a finding is a ship far from water or a vehicle far
+// out at sea. Classifiers drop these with a map of the coast; without that, false
+// alarms gave themselves away as boats in fields and trucks on the open water.
+func (l *look) misplaced(o *hifi.Object, domain string) bool {
+	if domain == "air" {
+		return false
+	}
+	const reach = 150 // m, for the map is coarse and quays and beaches are both
+	lon, lat := l.ToGround(o.X, o.Y)
+	for _, p := range [5][2]float64{{0, 0}, {reach, 0}, {-reach, 0}, {0, reach}, {0, -reach}} {
+		if x, y := geo.Step(lon, lat, p[0], p[1]); world.IsWater(x, y) == (domain == "maritime") {
+			return false
+		}
+	}
+	return true
+}
+
 // report measures an object, names it and makes the file.
 func (c *Classifier) report(l *look, o *hifi.Object, tr traits, score float64, note string, emit hifi.Emit) {
 	r, im := l.r, &l.Image
 	m := l.measure(o, tr)
 	guesses, domain := l.name(m)
+	if l.misplaced(o, domain) {
+		return
+	}
 
 	// The place: the middle of the object is found to a fraction of a detail,
 	// and worse for large things of which a part may be dark or hidden.

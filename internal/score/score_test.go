@@ -1,6 +1,7 @@
 package score
 
 import (
+	"context"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -93,5 +94,20 @@ func TestMoments(t *testing.T) {
 				t.Errorf("%v: reports every %d minutes are only seen at the ages %v", x.long, every, ages)
 			}
 		}
+	}
+}
+
+// Tracks of a run report at any second, and its truth comes on the minute. All
+// projections for one minute share a look, and it finds the state just before.
+func TestLookAt(t *testing.T) {
+	at := time.Date(2027, 1, 4, 3, 10, 0, 0, time.UTC)
+	run := &Scorer{Seen: func(context.Context, time.Time) (map[string]time.Time, error) { return nil, nil }}
+	for _, s := range []time.Duration{0, 1, 30, 58} {
+		if got := run.lookAt(at.Add(s * time.Second)); !got.Equal(at) {
+			t.Errorf("%d s past the minute it looks at %v", s, got)
+		}
+	}
+	if got := new(Scorer).lookAt(at.Add(30 * time.Second)); !got.Equal(at.Add(31 * time.Second)) {
+		t.Errorf("a recording may have truth at any time, but it looks at %v", got)
 	}
 }

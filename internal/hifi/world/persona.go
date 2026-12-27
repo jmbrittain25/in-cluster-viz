@@ -29,8 +29,10 @@ var (
 	firms = []string{"Kestrel Haulage", "Blue Lantern Freight", "Cedar Gate Logistics", "Quickstone Couriers", "Meridian Bulk", "Olive Road Transport", "Saffron Lines", "Granite Works"}
 )
 
-// dress gives an entity its size, persona and identity.
-func dress(e *Entity, r *rand.Rand) {
+// dress gives an entity its size, persona and identity. The numbers in names and
+// addresses come from ids: made from the entity's number, they would tell its
+// place in the list, and with it its class, to whoever reads a self report.
+func dress(e *Entity, r, ids *rand.Rand, taken map[string]bool) {
 	c := e.Class
 	k := 1 + 0.045*r.NormFloat64()
 	k = max(0.91, min(1.09, k))
@@ -87,31 +89,38 @@ func dress(e *Entity, r *rand.Rand) {
 			e.Persona = Covert
 		}
 	}
-	n := e.Num
+	unique := func(address func() string) string {
+		a := address()
+		for taken[a] {
+			a = address()
+		}
+		taken[a] = true
+		return a
+	}
 	switch c.Kind {
 	case wire.Maritime:
 		e.Name = pick(first) + " " + pick(last)
 		e.Callsign = fmt.Sprintf("%c%c%c%d", 'A'+r.IntN(26), 'A'+r.IntN(26), 'A'+r.IntN(26), r.IntN(10))
-		e.Address = fmt.Sprintf("%d%06d", flag.mid, (n*7919+r.IntN(100)*10007)%1000000)
+		e.Address = unique(func() string { return fmt.Sprintf("%d%06d", flag.mid, ids.IntN(1000000)) })
 		if e.Persona == Military {
-			e.Name = fmt.Sprintf("Warship %d", 100+n%800)
+			e.Name = fmt.Sprintf("Warship %d", 100+ids.IntN(800))
 		} else if e.Persona == Government {
-			e.Name = fmt.Sprintf("Coast Guard %d", 100+n%800)
+			e.Name = fmt.Sprintf("Coast Guard %d", 100+ids.IntN(800))
 		}
 	case wire.Air:
-		e.Address = fmt.Sprintf("%06X", flag.icao+uint32(n*37%2048))
+		e.Address = unique(func() string { return fmt.Sprintf("%06X", flag.icao+ids.Uint32N(2048)) })
 		reg := fmt.Sprintf("%s-%c%c%c", flag.reg, 'A'+r.IntN(26), 'A'+r.IntN(26), 'A'+r.IntN(26))
 		e.Name, e.Callsign = reg, reg
 		switch {
 		case e.Persona == Military:
-			e.Name = fmt.Sprintf("Air Force %03d", n%1000)
+			e.Name = fmt.Sprintf("Air Force %03d", ids.IntN(1000))
 			e.Callsign = fmt.Sprintf("%s%02d", pick([]string{"TALON", "RAVEN", "ATLAS", "SABRE", "ONYX"}), r.IntN(100))
 		case c.ID == "airliner" || c.ID == "widebody" || c.ID == "turboprop":
 			l := pick(lines)
 			e.Name, e.Callsign = l+" "+reg, fmt.Sprintf("%s%d", l, 100+r.IntN(8900))
 		}
 	default:
-		e.Address = fmt.Sprintf("%015d", 350000000000000+int64(n)*7919) // a fleet tracker's device number
+		e.Address = unique(func() string { return fmt.Sprintf("%015d", 350000000000000+ids.Int64N(1e12)) }) // a fleet tracker's device number
 		e.Name = pick(firms)
 		if c.ID == "car" || c.ID == "pickup" {
 			e.Name = "Private vehicle"
@@ -119,6 +128,6 @@ func dress(e *Entity, r *rand.Rand) {
 		if e.Persona == Military {
 			e.Name = fmt.Sprintf("Army %s", c.Title)
 		}
-		e.Callsign = fmt.Sprintf("%s %04d", flag.reg, n)
+		e.Callsign = fmt.Sprintf("%s %04d", flag.reg, ids.IntN(10000))
 	}
 }

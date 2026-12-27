@@ -15,7 +15,7 @@ export class Items {
   closeTop() { return this.wins.close(); }
 
   async open(id, near) {
-    const w = this.wins.open(id, 'Loading…', near), ds = this.on.ds();
+    const w = this.wins.open(id, 'Loading…', near, this.on.beside()), ds = this.on.ds();
     if (!w) return;
     w.body.append(el('p', { className: 'note', textContent: 'Reading the file from S3…' }));
     const src = `api/item/${ds}/${encodeURIComponent(id)}`;
@@ -99,7 +99,7 @@ export class Items {
   truth(a) {
     const t = a.truth;
     if (!t) return null;
-    const box = part('What it really was');
+    const box = part(t.entities.length > 1 ? 'What was really there' : 'What it really was');
     box.classList.add('real');
     if (t.note) box.append(el('p', { textContent: t.note }));
     for (const e of t.entities) {

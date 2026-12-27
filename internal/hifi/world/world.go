@@ -92,6 +92,7 @@ func New(cfg Config) (*World, error) {
 		w.kerbs = append(w.kerbs, make([]bool, len(s.kerb)/2*kerbSpots))
 	}
 	var from []float64
+	ids, taken := rand.New(rand.NewPCG(cfg.Seed, 0x6964656e74)), map[string]bool{}
 	for i := range class.All {
 		c := &class.All[i]
 		n := int(math.Round(float64(c.Count) * cfg.Scale))
@@ -101,7 +102,7 @@ func New(cfg Config) (*World, error) {
 		for range n {
 			e := Entity{Num: len(w.entities), Class: c, ID: fmt.Sprintf("E-%05d", len(w.entities)+1)}
 			r := rand.New(rand.NewPCG(cfg.Seed, 0x656e74697479<<16+uint64(e.Num)))
-			dress(&e, r)
+			dress(&e, r, ids, taken)
 			m := mover{r: r, have: nowhere, old: nowhere}
 			w.entities, w.states = append(w.entities, e), append(w.states, State{Num: e.Num, Domain: c.Kind, Site: -1})
 			w.movers = append(w.movers, m)

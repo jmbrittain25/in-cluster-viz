@@ -49,6 +49,7 @@ type System struct {
 	jobs   []job
 	view   [][]view // for each satellite, renewed every viewEvery seconds
 	active []active
+	batch  []*measured // detections of the present dwell
 }
 
 // active is an entity that a radar could detect now.
@@ -297,9 +298,16 @@ func (s *System) detect(d *Dwell, states []world.State, now time.Time, emit hifi
 	}
 	found = s.merge(d, mode, found)
 	for i := range found {
-		s.decide(d, mode, &found[i], emit)
+		s.decide(d, mode, &found[i])
 	}
-	s.falseAlarms(d, mode, emit)
+	s.falseAlarms(d, mode)
+	// Numbered in the order of the entities, IDs would tell which is which and
+	// that false alarms come last.
+	s.rnd.Shuffle(len(s.batch), func(i, j int) { s.batch[i], s.batch[j] = s.batch[j], s.batch[i] })
+	for _, m := range s.batch {
+		s.emit(d, m, emit)
+	}
+	s.batch = s.batch[:0]
 }
 
 // illuminate adds what the beam gets back from one entity, if anything.
@@ -424,8 +432,8 @@ func (s *System) competing(d *Dwell, mode *Mode, gain float64) clutter {
 	return o
 }
 
-// decide lets noise and clutter work on a contact and emits it if it passes.
-func (s *System) decide(d *Dwell, mode *Mode, c *contact, emit hifi.Emit) {
+// decide lets noise and clutter work on a contact and adds it to the batch if it passes.
+func (s *System) decide(d *Dwell, mode *Mode, c *contact) {
 	r := &s.cfg.Radar
 	// A target longer than the detection cell leaves part of its energy outside.
 	whole := c.power() * min(1, mode.Cell/max(1, c.extent)) / float64(len(mode.PRFs))
@@ -457,11 +465,11 @@ func (s *System) decide(d *Dwell, mode *Mode, c *contact, emit hifi.Emit) {
 	} else if above > 2*c.slack {
 		return
 	}
-	s.emit(d, m, emit)
+	s.batch = append(s.batch, m)
 }
 
 // falseAlarms adds what noise and the sea make by themselves.
-func (s *System) falseAlarms(d *Dwell, mode *Mode, emit hifi.Emit) {
+func (s *System) falseAlarms(d *Dwell, mode *Mode) {
 	sg, cg := math.Sincos(d.Grazing * geo.Deg)
 	swath := 2 * d.wHalf * d.dist * cg / sg // in range
 	bins := 2 * mode.MaxSpeed / (s.wavelength / (2 * mode.CPI))
@@ -483,7 +491,7 @@ func (s *System) falseAlarms(d *Dwell, mode *Mode, emit hifi.Emit) {
 		m := s.measure(d, mode, &x, power)
 		m.note = note
 		if math.Abs(m.rate) >= mode.MinSpeed && math.Abs(m.rate) <= mode.MaxSpeed {
-			s.emit(d, m, emit)
+			s.batch = append(s.batch, m)
 		}
 	}
 	for range poisson(s.rnd, cells*mode.PFA) {

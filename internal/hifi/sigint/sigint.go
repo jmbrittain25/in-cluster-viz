@@ -220,11 +220,17 @@ func (s *System) listen(g *group, now time.Time, states []world.State, emit hifi
 		i := g.rng.IntN(len(caught))
 		caught = slices.Delete(caught, i, i+1)
 	}
-	for i := range caught {
-		s.report(g, &caught[i], &states[caught[i].u.Entity], now, end, pos, vel, axis, emit)
-	}
+	// In any order, or IDs would rise with the entities' numbers and end with the ghost.
+	g.rng.Shuffle(len(caught), func(i, j int) { caught[i], caught[j] = caught[j], caught[i] })
+	ghost := -1
 	if g.rng.Float64() < s.cfg.Ghosts*float64(len(caught)) {
-		s.ghost(g, d, now, end, pos, vel, axis, emit)
+		ghost = g.rng.IntN(len(caught))
+	}
+	for i := range caught {
+		if i == ghost {
+			s.ghost(g, d, now, end, pos, vel, axis, emit)
+		}
+		s.report(g, &caught[i], &states[caught[i].u.Entity], now, end, pos, vel, axis, emit)
 	}
 }
 
@@ -358,7 +364,7 @@ func (g *group) direction(f *feed.Signal, st *world.State, h heard, pos geo.Vec3
 // If it could be of two sorts, the spreads are mixed.
 func priorOf(gs []feed.Guess) prior {
 	spread := map[string][3]float64{ // height, speed, climb; one sigma
-		"maritime": {30, 6, 0.3}, "ground": {900, 7, 0.3}, "air": {8500, 145, 5}, "any": {5000, 80, 3}}
+		"maritime": {30, 6, 0.3}, "ground": {900, 7, 0.3}, "air": {11000, 220, 8}, "any": {5000, 80, 3}}
 	var sum float64
 	var v [3]float64
 	for _, x := range gs {

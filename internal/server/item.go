@@ -42,8 +42,8 @@ func words(id string) string {
 }
 
 func lower(s string) string {
-	if len(s) > 1 && s[1] >= 'A' && s[1] <= 'Z' {
-		return s // an abbreviation
+	if len(s) > 1 && (s[1] >= 'A' && s[1] <= 'Z' || s[1] == ' ') {
+		return s // an abbreviation, or a letter such as that of L band
 	}
 	return strings.ToLower(s[:min(1, len(s))]) + s[min(1, len(s)):]
 }
@@ -100,8 +100,38 @@ func speed(v float64, kind string) string {
 }
 
 // article puts the right article before a name.
+// noted puts in words what the truth remarks about a file.
+func noted(from, note string) string {
+	if note == "" {
+		return ""
+	}
+	if from == feed.Signals {
+		what, slip, _ := strings.Cut(note, " ")
+		out := "What was heard: " + article(lower(words(what))) + "."
+		switch slip {
+		case "pri_halved":
+			out += " The pulse interval came out as half of the true one."
+		case "pri_doubled":
+			out += " The pulse interval came out as twice the true one."
+		}
+		return out
+	}
+	if t := map[string]string{
+		"status_wrong":  "The status that it reports is wrong.",
+		"rotating_part": "The echo came from a part that turns, such as a rotor, so its speed is not that of the whole.",
+		"split":         "The classifier took one object for several.",
+		"duplicate":     "The classifier reported this object twice.",
+		"sea_spike":     "A false alarm: a breaking wave.",
+		"spurious":      "A false signal: no emitter was there.",
+	}[note]; t != "" || from == "" {
+		return t
+	}
+	return words(note) + "."
+}
+
 func article(name string) string {
-	if strings.ContainsRune("aeiouAEIOU", rune((name + " ")[0])) {
+	// A letter that is said by its name, as in "an L band radar", has sounds of its own.
+	if strings.ContainsRune("aeiouAEIOU", rune((name + " ")[0])) || len(name) > 1 && name[1] == ' ' && strings.ContainsRune("FHLMNRSX", rune(name[0])) {
 		return "an " + name
 	}
 	return "a " + name
@@ -355,8 +385,11 @@ func (a *answer) describe(v any) {
 		what := "something " + along(v.RangeRate)
 		if a.Extent = standOut(v.HRR); a.Extent != nil {
 			a.Summary = fmt.Sprintf(" The echo is about %.0f m long along the line of sight.", a.Extent.Metres)
+			if a.Extent.Metres < 1 {
+				a.Summary = " Only one point of it stands out of the noise, which says little about its length."
+			}
 		}
-		a.Summary = fmt.Sprintf("Radar satellite %s saw %s, while it searched for %s. It came from the %s, %.0f° above the horizon.", v.Sensor, what, looking, compass(v.LookBearing), v.Grazing) + a.Summary
+		a.Summary = fmt.Sprintf("Radar satellite %s saw %s, while it searched for %s. The radar was to the %s, %.0f° above the horizon.", v.Sensor, what, looking, compass(v.LookBearing), v.Grazing) + a.Summary
 		a.place(&v.Position)
 		a.fact("Range rate", fmt.Sprintf("%+.2f ± %.2f m/s", v.RangeRate, v.RateSigma))
 		a.fact("Radar cross-section", fmt.Sprintf("%.1f ± %.1f dBsm (%s m²)", v.RCS, v.RCSSigma, short(math.Pow(10, v.RCS/10))))
@@ -374,29 +407,28 @@ func (a *answer) describe(v any) {
 		if len(v.Emitters) > 0 {
 			who = fmt.Sprintf("an emitter that is most likely %s", article(lower(words(v.Emitters[0].Name))))
 		}
-		by := strings.Join(v.Collectors, ", ")
+		by := "Satellite " + strings.Join(v.Collectors, ", ")
+		if len(v.Collectors) > 1 {
+			by = "Satellites " + strings.Join(v.Collectors, ", ")
+		}
 		switch v.Level {
 		case "bearing":
-			a.Summary = fmt.Sprintf("Satellite %s heard %s and measured its direction. It lies somewhere along that line.", by, who)
+			a.Summary = fmt.Sprintf("%s heard %s and measured its direction. It lies somewhere along that line.", by, who)
 		case "geolocation":
 			a.Summary = fmt.Sprintf("%s heard %s and located it.", by, who)
-			if len(v.Collectors) > 1 {
-				a.Summary = "Satellites " + a.Summary
-			} else {
-				a.Summary = "Satellite " + a.Summary
-			}
 		default:
-			a.Summary = fmt.Sprintf("Satellite %s heard %s, somewhere within the region that it can hear.", by, who)
+			a.Summary = fmt.Sprintf("%s heard %s, somewhere within the region that it can hear.", by, who)
 		}
 		if d := v.Available.Sub(v.Collected); d > 0 {
 			a.Summary += " The news took " + lasted(d) + " to arrive."
 		}
 		if v.Position != nil {
 			a.place(v.Position)
-			a.fact("Located by", map[string]string{"tdoa": "time differences between satellites", "tdoa/fdoa": "time and frequency differences between satellites", "tdoa_fdoa": "time and frequency differences between satellites"}[strings.ToLower(v.Method)])
-			if a.Facts[len(a.Facts)-1].Value == "" {
-				a.Facts[len(a.Facts)-1].Value = cmp.Or(v.Method, "not said")
+			by := cmp.Or(v.Method, "not said")
+			if strings.HasPrefix(by, "TDOA/FDOA") {
+				by = fmt.Sprintf("differences in time and frequency between %d satellites", len(v.Collectors))
 			}
+			a.fact("Located by", by)
 		}
 		if v.Bearing != nil {
 			a.fact("Bearing", fmt.Sprintf("%s ± %.2f°", bearing(v.Bearing.Azimuth), v.Bearing.Sigma))
@@ -604,16 +636,11 @@ func (s *Server) reality(ctx context.Context, set *store.Dataset, m *store.Item,
 	if len(ids) == 0 {
 		out.Note = "A false alarm: nothing was there."
 		if note != "" && note != "false_alarm" {
-			out.Note = "Not an entity: " + strings.ReplaceAll(note, "_", " ") + "."
+			out.Note = cmp.Or(noted("", note), "Not an entity: "+strings.ReplaceAll(note, "_", " ")+".")
 		}
 		return out, nil
 	}
-	if note != "" {
-		out.Note = words(note) + "."
-		if m.Feed == feed.Signals {
-			out.Note = "What was heard: " + lower(words(note)) + "."
-		}
-	}
+	out.Note = noted(m.Feed, note)
 	at, err := s.st.StatesAt(ctx, set.Name, m.Collected, ids...)
 	if err != nil {
 		return nil, err
@@ -642,7 +669,9 @@ func (s *Server) reality(ctx context.Context, set *store.Dataset, m *store.Item,
 		add("Role", cmp.Or(e.Persona, "unknown")+", "+e.Kind)
 		if ok {
 			add("Speed", speed(st.Speed, st.Kind.String()))
-			add("Course", bearing(math.Mod(math.Atan2(st.VE, st.VN)/geo.Deg+360, 360)))
+			if st.Speed >= 0.1 { // what stands still has no course
+				add("Course", bearing(math.Mod(math.Atan2(st.VE, st.VN)/geo.Deg+360, 360)))
+			}
 			phase := st.Phase
 			if p, ok := info.sites[st.Site]; ok {
 				phase += " at " + p.Name
