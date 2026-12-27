@@ -46,7 +46,13 @@ func shot(r *rand.Rand, w *world.World, i int) hifi.Shot {
 		c := &class.All[k]
 		o := hifi.Object{Entity: fmt.Sprintf("E-%d-%d", i, j), Class: c.ID, X: r.Float64() * 4000, Y: r.Float64() * 4000, Heading: r.Float64() * 180,
 			Length: c.Length * (1 + sizeSpread*r.NormFloat64()), Width: c.Width * (1 + sizeSpread*r.NormFloat64()), Visible: 1, Contrast: 3 + 5*r.Float64()}
+		// What is seen lies off the true place by the height of its middle.
+		lean := middle(c) * (1 + 0.15*r.NormFloat64()) / math.Tan(im.Grazing*geo.Deg)
+		if im.Kind == "sar" {
+			lean = -lean * math.Pow(math.Tan(im.Grazing*geo.Deg), 2)
+		}
 		o.Lon, o.Lat = s.ToGround(o.X, o.Y)
+		o.Lon, o.Lat = geo.Step(o.Lon, o.Lat, lean*math.Sin(im.LookBearing*geo.Deg), lean*math.Cos(im.LookBearing*geo.Deg))
 		s.Objects = append(s.Objects, o)
 	}
 	return s
