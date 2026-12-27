@@ -166,7 +166,7 @@ func (s *System) Step(ctx context.Context, emit hifi.Emit) error {
 				if math.Abs(v.u-j.v.u) < d.uHalf && math.Abs(v.w-j.v.w) < d.wHalf {
 					// A weak look counts in part, but nothing is looked at again at once.
 					last := &s.cells[v.cell].last[j.mode]
-					*last = max(*last, mid-min(0.4, 1-v.credit[j.mode])*mode.Goal)
+					*last = max(*last, mid-min(0.15, 1-v.credit[j.mode])*mode.Goal)
 				}
 			}
 			if s.OnDwell != nil {
@@ -184,8 +184,10 @@ func (s *System) Step(ctx context.Context, emit hifi.Emit) error {
 	return nil
 }
 
+// moves leaves out a ship that only heaves at its berth: the notch would take
+// nearly all of it, and a tracker of what moves has no use for the rest.
 func moves(st *world.State) bool {
-	return math.Abs(st.VE)+math.Abs(st.VN)+math.Abs(st.VU) > still
+	return math.Abs(st.VE)+math.Abs(st.VN) > still || st.Domain == wire.Air && math.Abs(st.VU) > still
 }
 
 // rotates reports whether something on a standing entity turns, so that it can
@@ -502,7 +504,7 @@ func (s *System) emit(d *Dwell, m *measured, emit hifi.Emit) {
 	l := &s.cfg.Latency
 	delay := l.Median * math.Exp(l.Spread*s.rnd.NormFloat64())
 	if s.rnd.Float64() < l.Late {
-		delay += s.rnd.Float64() * l.Max
+		delay += s.rnd.Float64() * (l.Max - delay)
 	}
 	delay = min(delay, l.Max) + s.modes[d.Mode].Dwell()/2
 	m.header = feed.Header{ID: fmt.Sprintf("mti-%07d", s.made), Feed: feed.MTI, Collected: d.Mid,

@@ -151,7 +151,7 @@ func (m *measured) ground(rng float64) geo.Vec3 {
 	step := 100 * math.Sin(m.d.Grazing*geo.Deg) / rng
 	lo, hi := m.w, m.w
 	start := above(m.w)
-	for range 400 {
+	for range 2500 {
 		if v := above(lo - step); (v > 0) != (start > 0) {
 			lo, hi = lo-step, lo
 			break
