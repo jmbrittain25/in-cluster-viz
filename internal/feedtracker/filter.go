@@ -258,8 +258,9 @@ func (o *observation) velocity(e, n, u, z, sigma float64) {
 
 // correct applies an observation and returns the squared distance and
 // the log likelihood. The altitude of things on the
-// surface corrects the state but says nothing about which thing it is.
-func (g *gauss) correct(o *observation) (d2, logL float64) {
+// surface corrects the state but says nothing about which thing it is, except
+// that a thing that flies high is not among them.
+func (g *gauss) correct(o *observation, flies bool) (d2, logL float64) {
 	e, n := geo.Offset(o.lon, o.lat, g.lon, g.lat)
 	x := [6]float64{e, n, g.alt, g.v[0], g.v[1], g.v[2]}
 	p := &g.p
@@ -284,9 +285,13 @@ func (g *gauss) correct(o *observation) (d2, logL float64) {
 				p[a][b] -= k * ph[b]
 			}
 		}
-		if i != 2 || o.kind == wire.Air {
+		switch {
+		case i != 2 || o.kind == wire.Air:
 			d2 += nu * nu / s
 			logL -= 0.5 * (nu*nu/s + math.Log(2*math.Pi*s))
+		case flies: // against a thing that is on the surface for sure
+			d2 += nu * nu / s
+			logL -= 0.5 * (nu*nu/s + math.Log(s))
 		}
 	}
 	for a := range 6 {
@@ -303,8 +308,9 @@ func (g *gauss) correct(o *observation) (d2, logL float64) {
 
 // correct updates both models and weighs them by how well they foretold o.
 func (e *estimate) correct(o *observation) (d2, logL float64) {
-	d0, l0 := e.m[0].correct(o)
-	d1, l1 := e.m[1].correct(o)
+	flies := e.kind() == wire.Air
+	d0, l0 := e.m[0].correct(o, flies)
+	d1, l1 := e.m[1].correct(o, flies)
 	top := math.Max(l0, l1)
 	a, b := e.mu[0]*math.Exp(l0-top), e.mu[1]*math.Exp(l1-top)
 	logL = top + math.Log(a+b)

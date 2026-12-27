@@ -262,11 +262,11 @@ func TestLateEqualsInTime(t *testing.T) {
 		a := &track{belief: newBelief()}
 		for i, v := range s.items {
 			if i != skip {
-				a.insert(fromDetection(v.(*feed.Detection)))
+				a.insert(fromDetection(v.(*feed.Detection), &radarLook{}))
 			}
 		}
 		if skip >= 0 {
-			a.insert(fromDetection(s.items[skip].(*feed.Detection)))
+			a.insert(fromDetection(s.items[skip].(*feed.Detection), &radarLook{}))
 		}
 		return a
 	}

@@ -3,6 +3,7 @@ package feedtracker
 import (
 	"cmp"
 	"fmt"
+	"hash/fnv"
 	"math"
 	"slices"
 	"strings"
@@ -148,11 +149,7 @@ func (tr *Tracker) flush(t float64) {
 var gates = [...]float64{0, 10.8, 13.8, 16.3, 18.5, 20.5, 22.5}
 
 func (o *observation) gate() float64 {
-	n := o.n
-	if o.kind != wire.Air {
-		n--
-	}
-	return gates[n]
+	return gates[o.n] // of a thing on the surface one is not used, mostly
 }
 
 // background is the log density of things that no track knows yet.
@@ -171,10 +168,22 @@ func (o *observation) background() float64 {
 	return l
 }
 
-func fromDetection(d *feed.Detection) measurement {
+func hash(s string) uint64 {
+	h := fnv.New64a()
+	h.Write([]byte(s))
+	return h.Sum64()
+}
+
+func fromDetection(d *feed.Detection, l *radarLook) measurement {
 	p := &d.Position
 	r := geo.ENU(p.Lon, p.Lat)
 	m := measurement{t: seconds(d.Collected), kind: wire.ParseKind(d.Mode), sure: 0.9, lon: p.Lon, lat: p.Lat, alt: p.Alt, cov: p.ENU(), radar: true}
+	m.dwell = hash(d.Dwell)
+	// The range is that of the echo as a whole, which is not the middle of the
+	// target: off by some part of its extent, by the side that the radar sees.
+	b, c := math.Sincos(l.bearing)
+	off := 1 + 0.25*l.extent
+	m.cov[0], m.cov[1], m.cov[3] = m.cov[0]+off*off*b*b, m.cov[1]+off*off*b*c, m.cov[3]+off*off*c*c
 	los := geo.ToECEF(p.Lon, p.Lat, p.Alt).Sub(d.Platform.Pos)
 	u := los.Scale(1 / los.Norm()).Mul(&r)
 	// Things sway, turn and roll within a dwell; the radar's own figure knows
@@ -198,9 +207,9 @@ func (tr *Tracker) assign(dets []*feed.Detection) {
 	options := make([][]option, n)
 	first, last := math.Inf(1), math.Inf(-1)
 	for i, d := range dets {
-		ms[i] = fromDetection(d)
-		obs[i] = ms[i].observation()
 		looks[i] = look(d)
+		ms[i] = fromDetection(d, &looks[i])
+		obs[i] = ms[i].observation()
 		first, last = min(first, ms[i].t), max(last, ms[i].t)
 	}
 	users := map[*track][]int{} // detections that a track could take
@@ -364,8 +373,9 @@ func (tr *Tracker) due(t *track) {
 // saying is what makes a point worth writing at once.
 func (t *track) saying() string {
 	e := t.now()
-	s := e.kind().String() + "|" + t.name + "|" + t.address + "|"
-	if g := t.classes(&e).guesses(); len(g) > 0 && g[0].Prob > 0.5 {
+	b, k := t.identity(&e)
+	s := k.String() + "|" + t.name + "|" + t.address + "|"
+	if g := b.guesses(); len(g) > 0 && g[0].Prob > 0.5 {
 		s += g[0].Name
 	}
 	return s
@@ -382,10 +392,10 @@ func (tr *Tracker) emit(t *track, p feed.TrackPoint) {
 }
 
 // continues finds the track that a newly confirmed one goes on with: one that
-// was lost before the new one began and would now be in the same place with the
-// same velocity.
+// would now be in the same place with the same velocity. It was lost before the
+// new one began, or both share an object. Two detections in one dwell are two
+// things, so tracks that were seen together stay apart.
 func (tr *Tracker) continues(n *track) *track {
-	first := n.past[0].m.t
 	e := n.now()
 	g := e.merged()
 	// The new track as one measurement of place and velocity at its latest time.
@@ -397,7 +407,7 @@ func (tr *Tracker) continues(n *track) *track {
 	var best *track
 	gain, second := 0.0, 0.0
 	for _, t := range tr.live {
-		if t == n || t.dead || !t.confirmed || t.last >= first || n.address != "" && t.address != "" || !t.near(o.lon, o.lat, o.t, 5*n.sigma) {
+		if t == n || t.dead || !t.confirmed || t.together(n) || n.address != "" && t.address != "" || !t.near(o.lon, o.lat, o.t, 5*n.sigma) {
 			continue
 		}
 		mt := t.match(&o)
