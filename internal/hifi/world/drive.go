@@ -176,7 +176,7 @@ func (t *trip) finish(from, to int, r *rand.Rand) []act {
 		at[i] = t.cs[i].mark
 		t.cs[i].mark = i
 	}
-	d := trace(t.cs, 250)
+	d := trace(t.cs, 125)
 	p := d.path
 	lay(p, func(i int) bool { return at[d.leg[i]] == markBridge })
 	beach(p, func(i int) int { return at[d.leg[i]] })
@@ -239,8 +239,7 @@ func (t *trip) finish(from, to int, r *rand.Rand) []act {
 	return out
 }
 
-// lay puts a path on the ground: heights of the terrain, smoothed as roads are,
-// and level across bridges.
+// lay puts a path on the ground, and on a gentle arch across bridges.
 func lay(p path, bridge func(int) bool) {
 	s := ground()
 	n := len(p)
@@ -268,19 +267,8 @@ func lay(p path, bridge func(int) bool) {
 			i = j
 		}
 	}
-	for range 2 {
-		last := z[0]
-		for i := 1; i+1 < n; i++ {
-			h, k := p[i].s-p[i-1].s, p[i+1].s-p[i].s
-			m := (last*k + z[i+1]*h) / (h + k)
-			last, z[i] = z[i], (z[i]+m)/2
-		}
-	}
 	for i := range p {
-		a, b := max(0, i-1), min(n-1, i+1)
 		p[i].z = float32(z[i])
-		if p[b].s > p[a].s {
-			p[i].slope = float32((z[b] - z[a]) / (p[b].s - p[a].s))
-		}
 	}
+	p.grade()
 }

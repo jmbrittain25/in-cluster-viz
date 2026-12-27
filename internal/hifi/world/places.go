@@ -68,7 +68,7 @@ type place struct {
 
 	num    int
 	kx, ky float64 // metres a degree
-	water  []byte  // one bit for each 10 m, 500 by 500 around the centre
+	water  []byte  // one bit for each 5 m, 1000 by 1000 around the centre
 	node   int32   // of the gate in the road network, or -1
 	open   int     // number of the port in Routes
 	also   *place  // another site whose cells overlap with it
@@ -90,11 +90,11 @@ type seaRoute struct {
 func (p *place) ll(e, n float64) (lon, lat float64) { return p.Lon + e/p.kx, p.Lat + n/p.ky }
 
 func (p *place) wet(e, n float64) bool {
-	c, r := int(e/10+250), int(n/10+250)
-	if e < -2500 || n < -2500 || c >= 500 || r >= 500 {
+	c, r := int(e/5+500), int(n/5+500)
+	if e < -2500 || n < -2500 || c >= 1000 || r >= 1000 {
 		return false
 	}
-	k := r*500 + c
+	k := r*1000 + c
 	return p.water[k>>3]>>(k&7)&1 == 1
 }
 
@@ -150,7 +150,7 @@ var loadPlaces = sync.OnceValue(func() *places {
 	return p
 })
 
-// IsWater reports whether a place is sea or a large lake: to 10 m at ports and
+// IsWater reports whether a place is sea or a large lake: to 5 m at ports and
 // coastal airfields, where it agrees with their shapes, and to 90 m elsewhere.
 func IsWater(lon, lat float64) bool {
 	p := loadPlaces()

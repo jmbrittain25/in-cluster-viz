@@ -92,9 +92,10 @@ def quay_walls(land, rough):
     return out.buffer(3, join_style="mitre").buffer(-3, join_style="mitre").simplify(3)
 
 
-def raster(geom):
-    T = Affine(10, 0, -N * 5, 0, 10, -N * 5)
-    return features.rasterize([(geom, 1)], out_shape=(N, N), transform=T).astype(bool)
+def raster(geom, step=10):
+    n = N * 10 // step
+    T = Affine(step, 0, -N * 5, 0, step, -N * 5)
+    return features.rasterize([(geom, 1)], out_shape=(n, n), transform=T).astype(bool)
 
 
 def cell(e, n):
@@ -258,7 +259,7 @@ def make(site, uses, tiles, exits, rng):
         ramps(site, land, clear, mcp, far, main, rng)
     town(site, cover, rng)
     site.radius, site.alt = R, 2.5
-    return ~solid
+    return ~raster(land, 5)
 
 
 def yard_and_road(site, land, solid, aprons, exits, rng):

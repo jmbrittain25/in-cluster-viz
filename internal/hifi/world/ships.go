@@ -205,11 +205,9 @@ func (w *World) undock(h *helm, s spot) dock {
 		d.more = append(d.more, b)
 		rest = rest[k:]
 	}
-	if len(rest) > 1 {
-		a, now := h.swing(d.head, dir(rest[0][0], rest[0][1], rest[1][0], rest[1][1]), s.site, manoeuvring)
-		d.more, d.head = append(d.more, a), now
-	}
 	d.way = append(h.fairway(rest), h.offing(p)...)
+	a, now := h.swing(d.head, dir(d.way[0].lon, d.way[0].lat, d.way[1].lon, d.way[1].lat), s.site, manoeuvring)
+	d.more, d.head = append(d.more, a), now
 	return d
 }
 

@@ -224,12 +224,12 @@ func (fl *flight) build(w *World) path {
 			k.v2 = float32(u * u)
 			continue
 		case k.s < v.lift-0.01:
-			k.phase, k.dom, k.v2 = takeoff, fl.surface, float32(f.rotate*f.rotate)
+			k.phase, k.dom, k.v2 = takeoff, fl.surface, float32(min(f.rotate*f.rotate, 0.8/max(1e-9, bend)))
 			// The nose comes up over the last four seconds of the run.
 			k.nose = float32(f.attack * smooth((k.s-v.lift+4*f.rotate)/(4*f.rotate)))
 			continue
 		case k.s >= v.touch-0.01:
-			k.phase, k.dom, k.v2 = landing, fl.surface2, float32(f.final*f.final)
+			k.phase, k.dom, k.v2 = landing, fl.surface2, float32(min(f.final*f.final, 0.8/max(1e-9, bend)))
 			k.nose = float32(f.attack * (1 - smooth((k.s-v.touch)/(5*f.final))))
 			continue
 		}
@@ -375,6 +375,12 @@ func (v *vertical) push(s, slope float64) {
 func (v *vertical) plan(level float64) bool {
 	f := v.f
 	least := max(v.z0, v.z1) + 250
+	if v.high {
+		least = v.z1 - 1
+		if v.touch <= v.end {
+			least += 500
+		}
+	}
 	for ; level > least; level -= max(60, level*0.03) {
 		v.s, v.slope, v.z = nil, nil, nil
 		if v.high {
