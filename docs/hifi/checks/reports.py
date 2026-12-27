@@ -201,7 +201,8 @@ for (k, col) in (("station", BLUE), ("satellite", ORANGE), ("fleet", AQUA)):
     if len(v):
         ax[0].hist(v, bins=bins, weights=np.full(len(v), 1 / len(v)), histtype="step", lw=2, color=col, label=f"{k}: median {np.median(v):.0f} min, 95 % < {np.percentile(v,95):.0f} min")
         check(f"delay by {k}: median, 95 %, longest", "minutes to hours", f"{np.median(v):.0f}, {np.percentile(v,95):.0f}, {v.max():.0f} min")
-ax[0].set(xscale="log", xlabel="delay from measurement to delivery (minutes)", ylabel="share of reports", title="Delay by way of delivery", ylim=(0, None))
+ax[0].set(xscale="log", xlabel="delay from measurement to delivery (minutes)", ylabel="share of reports", title="Delay by way of delivery")
+ax[0].set_ylim(0, 1.45 * ax[0].get_ylim()[1])
 ax[0].set_xticks([1, 3, 10, 30, 100, 300, 1000], ["1", "3", "10", "30", "100", "300", "1000"])
 ax[0].legend(loc="upper right")
 for k, col in (("AIS", BLUE), ("ADS-B", ORANGE), ("FLEET", AQUA)):
@@ -209,7 +210,8 @@ for k, col in (("AIS", BLUE), ("ADS-B", ORANGE), ("FLEET", AQUA)):
     if len(v):
         ax[1].hist(v, bins=np.logspace(-1, 3.2, 46), weights=np.full(len(v), 1 / len(v)), histtype="step", lw=2, color=col, label=f"{k}: median {np.median(v):.0f} min")
         check(f"time between reports, {k}: median", "several minutes", f"{np.median(v):.1f} min")
-ax[1].set(xscale="log", xlabel="time between two reports of one entity (minutes)", ylabel="share of pairs", title="Reports are thinned to one every some minutes", ylim=(0, None))
+ax[1].set(xscale="log", xlabel="time between two reports of one entity (minutes)", ylabel="share of pairs", title="Reports are thinned to one every some minutes")
+ax[1].set_ylim(0, 1.3 * ax[1].get_ylim()[1])
 ax[1].set_xticks([0.1, 1, 10, 100, 1000], ["0.1", "1", "10", "100", "1000"])
 ax[1].legend(loc="upper left")
 save(fig, "2-delay-and-interval.png")
@@ -259,10 +261,10 @@ q = np.exp(-1.3 * n * (0.5 / 8 + 0.5 / 180) / (2 * 37.5 * 2.5))
 ax[0].plot(n, 0.9 * q, color=BLUE, lw=2, label="one message")
 for m, col in ((12, AQUA), (48, ORANGE)):
     ax[0].plot(n, 1 - (1 - 0.9 * q) ** m, color=col, lw=2, label=f"at least one of {m} ({m//6} min under way)")
-ax[0].set(xlabel="ships with AIS in view of the satellite", ylabel="probability of reception", ylim=(0, 1.02), xlim=(0, 10500), title="Model: messages collide where many ships are in view")
-ax[0].legend(loc="lower left")
+ax[0].set(xlabel="ships with AIS in view of the satellite", ylabel="probability of reception", ylim=(0, 1.38), xlim=(0, 10500), title="Model: messages collide where many ships are in view")
+ax[0].legend(loc="upper right")
+ax[0].set_yticks(np.arange(0, 1.01, 0.2))
 want, got = rec["expected"] / rec["ships"], rec["heard"] / rec["ships"]
-err = np.sqrt(np.maximum(want * (1 - want), 1e-4) / rec["ships"])
 ax[1].plot([0, 1], [0, 1], "--", color=INK, lw=1.2)
 sc = ax[1].scatter(want, got, c=rec["ships_in_view"], cmap=matplotlib.colors.LinearSegmentedColormap.from_list("b", ["#9dc8f7", "#0e3d7e"]), s=38, edgecolor="white", lw=0.8, zorder=3)
 fig.colorbar(sc, label="ships in view, mean over the pass")
@@ -275,12 +277,10 @@ check(f"satellite passes ({len(z)}): ships heard minus expected, in standard dev
 if not classified:
     sys.exit("no classifications in this run")
 ORDER = [e for e in dict.fromkeys(e["class"] for e in entities.values())]
-images = {i["id"]: i for i in []}
 conf = np.zeros((len(ORDER), len(ORDER)))
-first_said, first_right, sure, real, tops = [], [], [], [], []
-length_error, position, d2c = [], [], []
+first_said, first_right, sure, real = [], [], [], []
+length_error, d2c = [], []
 notes, per_image = Counter(), Counter()
-wait = []
 for c in classified:
     e, note = links[c["id"]][0]
     notes[note or "found"] += 1
@@ -315,8 +315,8 @@ fig, ax = plt.subplots(1, 2, figsize=(11, 3.9), sharey=True)
 edges = np.array([0.5, 0.8, 1.2, 1.8, 2.5, 3.5, 5, 8, 14, 30, 80, 200, 600])
 for a, kind, col in ((ax[0], "optical", BLUE), (ax[1], "sar", ORANGE)):
     s = np.linspace(-0.5, 2.8, 300); p = 10**s; r = p / 2 / (0.75 if kind == "optical" else 1.1)
-    ax_e = 2.7 + 0.7 * np.minimum(r, 10)
-    a.plot(p, 1 - 1 / (1 + r**ax_e), "--", color=INK, lw=1.2, label="Johnson curve: size alone")
+    e = 2.7 + 0.7 * np.minimum(r, 10)
+    a.plot(p, 1 - 1 / (1 + r**e), "--", color=INK, lw=1.2, label="Johnson curve: size alone")
     of_kind = clear & (dump["kind"] == kind)
     xs, ys, lo, hi, ms = [], [], [], [], []
     for a0, b0 in zip(edges[:-1], edges[1:]):
@@ -335,7 +335,6 @@ for a, kind, col in ((ax[0], "optical", BLUE), (ax[1], "sar", ORANGE)):
 ax[0].set_ylabel("share found")
 save(fig, "6-detection.png")
 
-seen = conf.sum(1) > 0
 fig, ax = plt.subplots(figsize=(9.6, 8.2))
 share = conf / np.maximum(conf.sum(1, keepdims=True), 1)
 im = ax.imshow(share, cmap=matplotlib.colors.LinearSegmentedColormap.from_list("b", ["#ffffff", "#cce3fd", "#6aabf1", "#257de0", "#0e3d7e"]), vmin=0, vmax=1)

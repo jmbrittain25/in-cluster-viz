@@ -96,7 +96,7 @@ func (s *System) encode(r *reporter, st *world.State, t float64) (feed.Report, s
 		alt, cov[5] = math.Round(st.Alt+er[2]*up), up*up+1.0/12
 		rep.Speed, rep.Course = decimals(math.Round(speed*3.6)/3.6, 3), compass(math.Round(course))
 		rep.Status = "ignition on"
-		if st.Speed() < 0.3 && st.Phase != "halted" {
+		if st.Speed() < 0.3 && st.Phase != "stopped" && st.Phase != "halted" {
 			rep.Status = "ignition off"
 		}
 	}
