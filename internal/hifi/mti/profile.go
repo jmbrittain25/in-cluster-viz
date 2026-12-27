@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	leastBins = 64
+	leastBins = 128
 	mostBins  = 512
 
 	// Of profiles as signature.Model makes them, and of its Taylor window with
@@ -17,7 +17,6 @@ const (
 	oversample  = 1.5   // bins for each c/(2B)
 	windowENBW  = 1.238 // noise bandwidth over that without a window
 	windowWidth = 1.188 // half-power width in c/(2B)
-	offShare    = 0.17
 	neighbour   = 0.768 // correlation of noise in bins next to each other
 )
 
@@ -77,7 +76,7 @@ func (m *measured) profile(r *rand.Rand) profiled {
 	// A chip that holds it all, a little off centre as a detector would place it.
 	size := leastBins
 	for size < hi-lo && size < mostBins {
-		size += leastBins
+		size += 64
 	}
 	shift := (size-(hi-lo))/2 - lo
 	if m.members != nil && size > hi-lo {
@@ -120,7 +119,7 @@ func (m *measured) profile(r *rand.Rand) profiled {
 			sum += v
 		}
 		looks := float64(m.sys.looks[m.d.Mode])
-		k := noise * float64(n) * (m.power + looks) / looks / sum
+		k := noise * float64(n) * (m.excess + looks) / looks / sum
 		for i := from; i < from+n; i++ {
 			power[i] *= k
 		}
@@ -156,7 +155,8 @@ var gaps = [3]float64{4, 60, 15}
 // at 22 m and 40 dBsm at 220 m in this simulation.
 func offSigma(rcs, long float64) float64 {
 	likely := min(300, 2.2*math.Sqrt(rcs))
-	return 0.5 + offShare*max(long, likely)
+	x := max(long, likely)
+	return 0.5 + 0.17*min(x, 40) + 0.07*max(0, x-40)
 }
 
 // extent finds the bins that hold the target: those well above noise and above

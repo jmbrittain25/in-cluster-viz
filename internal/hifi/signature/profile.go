@@ -142,9 +142,6 @@ func (m *Model) measure(l Look, win windowFunc, w *workspace) (float64, Profile)
 	}
 	bin := c0 / (2 * l.Bandwidth) / oversample
 	near, far := m.span(l)
-	for _, e := range w.echoes { // a specular point may lie a little outside
-		near, far = max(near, e.near), min(far, e.near)
-	}
 	first := int(math.Floor(-near/bin)) - spare
 	last := int(math.Ceil(-far/bin)) + spare
 	pl := planFor(last - first + 1)

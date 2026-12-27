@@ -115,7 +115,7 @@ func (s *System) views(f *frame, out []view) []view {
 		return out
 	}
 	sinMin, sinMax := math.Sin(s.cfg.MinGrazing*geo.Deg), math.Sin(s.cfg.MaxGrazing*geo.Deg)
-	uMax := math.Sin(s.cfg.MaxSquint * geo.Deg)
+	least := math.Cos(s.cfg.MaxSquint * geo.Deg)
 	for i := range s.cells {
 		c := &s.cells[i]
 		d := f.pos.Sub(c.pos)
@@ -125,7 +125,7 @@ func (s *System) views(f *frame, out []view) []view {
 			continue
 		}
 		_, u, w := f.look(c.pos)
-		if math.Abs(u) > uMax {
+		if f.broadside(u, sg, c.up) < least {
 			continue
 		}
 		v := view{cell: i, dist: dist, u: u, w: w, grazing: math.Asin(sg) / geo.Deg}
