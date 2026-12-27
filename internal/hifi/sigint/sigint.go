@@ -72,8 +72,10 @@ func New(env hifi.Env, cfg Config) (*System, error) {
 			if f.Members > 1 {
 				shell.Prefix += "-" + string(rune('A'+m))
 			}
-			shell.Anomaly += offsets[m][0] * f.AlongDeg
+			// Turning the plane by its node also moves a satellite along its orbit,
+			// by the cosine of the inclination: taken back here.
 			shell.RAAN += offsets[m][1] * f.CrossDeg
+			shell.Anomaly += offsets[m][0]*f.AlongDeg - offsets[m][1]*f.CrossDeg*math.Cos(f.Inclination*geo.Deg)
 			sats, err := shell.Make(env.Start, number)
 			if err != nil {
 				return nil, err
@@ -298,17 +300,17 @@ func (s *System) report(g *group, c *catch, st *world.State, now, end time.Time,
 			sigma = 5e-6
 		}
 	}
-	f.Params = measure(c.u, h, dwell, doppler, sigma, g.rng)
+	f.Params = measure(c.u, h, now.Sub(s.env.Start).Hours(), dwell, doppler, sigma, g.rng)
 	f.Emitters = guess(&f.Params)
-	note := ""
+	note := c.u.Kind // tells the truth files which emitter of the entity it was
 	if m := f.Params.PRI; m > 0 && g.rng.Float64() < s.cfg.WrongPRI {
 		// Pulse trains get taken apart wrongly: every other pulse missed, or two
 		// trains of the same emitter taken for one.
-		k, name := 2.0, "pri_doubled"
+		k, name := 2.0, " pri_doubled"
 		if g.rng.Float64() < 0.4 {
-			k, name = 0.5, "pri_halved"
+			k, name = 0.5, " pri_halved"
 		}
-		f.Params.PRI, f.Params.PRISigma, note = round(m*k, 4), roundTo(f.Params.PRISigma*k, 2), name
+		f.Params.PRI, f.Params.PRISigma, note = round(m*k, 4), roundTo(f.Params.PRISigma*k, 2), note+name
 		f.Emitters = guess(&f.Params)
 	}
 	switch g.Level {
@@ -417,7 +419,12 @@ func (g *group) position(f *feed.Signal, c *catch, st *world.State, v geo.Vec3, 
 	if err != nil {
 		return
 	}
-	p := feed.FromENU(round(x.lon, 6), round(x.lat, 6), round(x.alt, 1), geo.Cov3{x.cov[0][0], x.cov[0][1], x.cov[0][2], x.cov[1][1], x.cov[1][2], x.cov[2][2]})
+	// With the height unknown, places that fit lie on a curve and not on the
+	// straight axis of the ellipsoid. How far it bends away, about L²/2r over a
+	// length L at range r, is a further error in every direction.
+	bend := (x.cov[0][0] + x.cov[1][1] + x.cov[2][2]) / 2 / c.all[0].dist
+	bend *= bend
+	p := feed.FromENU(round(x.lon, 6), round(x.lat, 6), round(x.alt, 1), geo.Cov3{x.cov[0][0] + bend, x.cov[0][1], x.cov[0][2], x.cov[1][1] + bend, x.cov[1][2], x.cov[2][2] + bend})
 	for i := range p.Cov {
 		p.Cov[i] = roundTo(p.Cov[i], 7)
 	}

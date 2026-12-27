@@ -17,13 +17,16 @@ type Emitter struct {
 	Entity int    // index in World.Entities
 
 	Frequency float64 // MHz
-	Modes     []Mode
-	Power     float64 // peak, dBm
-	Pattern   Pattern
-	Scan      string  // circular, sector, track or none
-	Period    float64 // s, of one turn, or of one sweep there and back
-	Sector    float64 // degrees either side of the nose, for sector scans
-	Phase     float64 // where the scan is at time zero, 0 to 1
+	// Drift is how far the frequency wanders to either side over DriftHours, as
+	// a magnetron's does with its temperature. MHz.
+	Drift, DriftHours float64
+	Modes             []Mode
+	Power             float64 // peak, dBm
+	Pattern           Pattern
+	Scan              string  // circular, sector, track or none
+	Period            float64 // s, of one turn, or of one sweep there and back
+	Sector            float64 // degrees either side of the nose, for sector scans
+	Phase             float64 // where the scan is at time zero, 0 to 1
 
 	// Bursts an hour and their mean length in seconds, for voice and messages.
 	// Zero for what transmits all the time while it is on.
@@ -210,7 +213,8 @@ func pick[T any](r *rand.Rand, v ...T) T { return v[r.IntN(len(v))] }
 // its clock and settings make it, and a small frequency change from mode to mode,
 // as magnetrons have.
 func own(r *rand.Rand, e Emitter, shift float64) Emitter {
-	clock := 1 + r.NormFloat64()*1e-3
+	clock := 1 + r.NormFloat64()*0.008
+	e.Drift, e.DriftHours = shift*0.4*math.Abs(r.NormFloat64()), between(r, 8, 30)
 	for i := range e.Modes {
 		m := &e.Modes[i]
 		m.PRI *= clock * (1 + r.NormFloat64()*3e-4)
