@@ -32,6 +32,9 @@ func producer(ctx context.Context, brokers []string, opts ...kgo.Opt) (*kgo.Clie
 		kgo.ProducerLinger(50 * time.Millisecond),
 		kgo.ProducerBatchCompression(kgo.Lz4Compression()),
 		kgo.MaxBufferedRecords(500_000),
+		// A topic that was just made may be unknown for a moment. Orbits go out once in
+		// hours, so they must not be given up. kafka.Guard sees when one is gone for good.
+		kgo.UnknownTopicRetries(-1),
 	}, opts...)...)
 	if err != nil {
 		return nil, err

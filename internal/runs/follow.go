@@ -64,6 +64,20 @@ func identity(ctx context.Context, obj *objstore.Store, prefix, tracks string, c
 	return at.UTC().Format(time.RFC3339Nano) + id, err
 }
 
+// save writes how things stand. A watcher that is told to stop finishes this first:
+// the database may carry out a cancelled insert after all, but later, over what
+// others have written since.
+func (f *follower) save(ctx context.Context, run store.Run, set *store.Dataset) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if set != nil {
+		if err := f.st.SaveDataset(ctx, *set); err != nil {
+			return err
+		}
+	}
+	return f.st.SaveRun(ctx, run)
+}
+
 // follow works until ctx ends, or returns errOver.
 func (f *follower) follow(ctx context.Context, known *store.Run) error {
 	clock, err := feed.ReadClock(ctx, f.obj, f.prefix)
@@ -96,13 +110,10 @@ func (f *follower) follow(ctx context.Context, known *store.Run) error {
 		// list. So it is known without its identity until it is in the list.
 		unsure := f.run
 		unsure.Identity = ""
-		if err := f.st.SaveRun(ctx, unsure); err != nil {
+		if err := f.save(ctx, unsure, nil); err != nil {
 			return err
 		}
-		if err := f.st.SaveDataset(ctx, f.set); err != nil {
-			return err
-		}
-		if err := f.st.SaveRun(ctx, f.run); err != nil {
+		if err := f.save(ctx, f.run, &f.set); err != nil {
 			return err
 		}
 		slog.Info("following a run", "run", f.prefix, "dataset", f.name)
@@ -182,7 +193,7 @@ func (f *follower) watchClock(ctx context.Context) error {
 					return errOver // or saving it would bring it back
 				}
 				run.Clock.Wall = c.Wall
-				if err := errors.Join(f.st.SaveRun(ctx, run), f.st.SaveDataset(ctx, f.set)); err != nil {
+				if err := f.save(ctx, run, &f.set); err != nil {
 					slog.Warn("saving the state of a run", "err", err)
 				} else {
 					saved = string(b)
