@@ -1,0 +1,220 @@
+package mti
+
+import (
+	"math"
+	"math/rand/v2"
+
+	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
+	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/world"
+)
+
+// measured is one detection with its random draws. It needs nothing else from
+// the simulation, so that file can run much later and on another goroutine.
+type measured struct {
+	header  feed.Header
+	d       *Dwell
+	sys     *System // settings only
+	mode    *Mode
+	members []member // the strongest first; none for a false alarm
+	note    string
+	seed    uint64
+	rot     bool
+
+	dist      float64 // true
+	u, w      float64 // as measured
+	surface   float64 // error of the height that the radar assumes, metres
+	noiseR    float64 // standard normal draws
+	noiseG    float64
+	rate      float64
+	power     float64 // over noise, estimated
+	floor     float64 // m² that noise equals in the whole dwell
+	sigmaU    float64
+	sigmaW    float64
+	sigmaRate float64
+	cross     float64
+}
+
+// rmsAperture: a uniform aperture of length D tells an angle (or a time span T
+// a frequency) to 1/(2π rms sqrt(2 SNR)), with rms = D/sqrt(12).
+const rmsAperture = 0.5513 // sqrt(12)/(2π)
+
+// measure draws the errors of one detection.
+func (s *System) measure(d *Dwell, mode *Mode, c *contact, power float64) *measured {
+	r, e := &s.cfg.Radar, &s.cfg.Errors
+	wavelength := lightSpeed / r.Frequency
+	n := s.rnd.NormFloat64
+	m := &measured{d: d, sys: s, mode: mode, members: c.members, dist: c.dist, rot: c.rotating,
+		floor: 1 / (c.gain * c.kept), noiseR: n(), noiseG: n()}
+	if c.rotating {
+		m.note = "rotating_part"
+	}
+	// Errors come from the true strength, the stated sigmas from the measured one.
+	m.power = max(1, power-float64(s.looks[d.Mode]))
+	beam := 2 * d.uHalf / d.Beams
+	info := c.angle / c.energy
+	sigmas := func(energy float64) (u, w, rate float64) {
+		u = min(rmsAperture*wavelength/r.Length/math.Sqrt(2*energy*info), beam/math.Sqrt(12))
+		w = min(rmsAperture*wavelength/(r.Height*math.Cos(c.w))/math.Sqrt(2*energy), d.wHalf/d.Rows/math.Sqrt(3))
+		return u, w, rmsAperture * wavelength / (2 * mode.CPI) / math.Sqrt(2*energy)
+	}
+	su, sw, sr := sigmas(max(c.energy, 1))
+	du := su*n() + d.along
+	m.u, m.w = c.u+du, c.w+sw*n()+d.elevation
+	// Taking out the radar's own motion needs the angle, so an error of the angle
+	// is one of the range rate too.
+	m.rate = c.rate + sr*n() + d.truth.speed*du + e.Velocity*n()
+	c.slack = c.dist * math.Hypot(sw, e.Elevation) * math.Cos(d.Grazing*geo.Deg)
+
+	su, sw, sr = sigmas(m.power)
+	m.sigmaU, m.sigmaW = math.Hypot(su, e.Along), math.Hypot(sw, e.Elevation)
+	m.sigmaRate = math.Sqrt(sr*sr + e.Velocity*e.Velocity + d.truth.speed*d.truth.speed*m.sigmaU*m.sigmaU)
+	m.cross = c.dist * m.sigmaU / math.Sqrt(1-c.u*c.u)
+	m.surface = n() * e.Terrain
+	if d.Mode == maritime {
+		m.surface = n() * e.Sea
+	}
+	return m
+}
+
+// onSurface finds where a direction meets the ellipsoid raised by alt.
+func onSurface(f *frame, u, w, alt float64) (geo.Vec3, bool) {
+	dir := f.direction(u, w)
+	a, b := geo.A+alt, geo.A*(1-geo.F)+alt
+	scale := func(v geo.Vec3) geo.Vec3 { return geo.Vec3{v[0] / a, v[1] / a, v[2] / b} }
+	p, q := scale(f.pos), scale(dir)
+	aa, bb, cc := q.Dot(q), p.Dot(q), p.Dot(p)-1
+	disc := bb*bb - aa*cc
+	if disc < 0 {
+		return geo.Vec3{}, false
+	}
+	return f.pos.Add(dir.Scale((-bb - math.Sqrt(disc)) / aa)), true
+}
+
+// locate turns range and angles into a place with its covariance.
+func (m *measured) locate(rng, sigmaR float64) (feed.Position, geo.Vec3) {
+	f := &m.d.told
+	e := &m.sys.cfg.Errors
+	p := f.pos.Add(f.direction(m.u, m.w).Scale(rng))
+	if m.d.Mode == air {
+		// Three measured axes at right angles: along the line of sight, along the
+		// track, and in elevation.
+		c := math.Sqrt(1 - m.u*m.u)
+		sight := f.direction(m.u, m.w)
+		along := unit(f.along.Sub(sight.Scale(m.u)))
+		up := cross(sight, along)
+		cov := outer(sight, sigmaR).plus(outer(along, rng*m.sigmaU/c)).plus(outer(up, rng*m.sigmaW*c))
+		lon, lat, alt := geo.FromECEF(p)
+		return feed.Position{Lon: lon, Lat: lat, Alt: alt, Cov: cov}, p
+	}
+	// On the ground: the place where the measured range and angle to the track
+	// meet the surface as the radar knows it. Newton's method on three equations
+	// from where the beam points.
+	if q, ok := onSurface(f, m.u, m.w, m.sys.cells[m.d.cellNum].alt); ok {
+		p = q
+	}
+	var inv [3][3]float64
+	var lon, lat, alt, height, slope float64
+	for range 8 {
+		lon, lat, alt = geo.FromECEF(p)
+		axes := geo.ENU(lon, lat)
+		normal := geo.Vec3(axes[2])
+		height = 0
+		if m.d.Mode == ground {
+			var se, sn float64
+			height, se, sn = terrain(lon, lat)
+			slope = math.Hypot(se, sn)
+			normal = normal.Sub(geo.Vec3(axes[0]).Scale(se)).Sub(geo.Vec3(axes[1]).Scale(sn))
+		}
+		dist, u, _ := f.look(p)
+		sight := p.Sub(f.pos).Scale(1 / dist)
+		j := [3][3]float64{sight, f.along.Sub(sight.Scale(u)).Scale(1 / dist), normal}
+		inv = invert(j)
+		step := geo.Vec3{rng - dist, m.u - u, height + m.surface - alt}.Mul(&inv)
+		p = p.Add(step)
+		if step.Dot(step) < 1e-4 {
+			break
+		}
+	}
+	lon, lat, alt = geo.FromECEF(p)
+	sigma := math.Hypot(e.Terrain, 30*slope) // a slope turns the coarseness of the map into height
+	if m.d.Mode == maritime {
+		sigma = e.Sea
+	}
+	var cov covariance
+	for k, s := range [3]float64{sigmaR, m.sigmaU, sigma} {
+		cov = cov.plus(outer(geo.Vec3{inv[0][k], inv[1][k], inv[2][k]}, s))
+	}
+	return feed.Position{Lon: lon, Lat: lat, Alt: alt, Cov: cov}, p
+}
+
+// terrain gives the height and its slope to the east and north. Slopes are held
+// to what still faces away from a radar, because a steeper one has no single
+// place for each range.
+func terrain(lon, lat float64) (h, east, north float64) {
+	const d = 250.0 // metres
+	e0, _ := geo.Step(lon, lat, d, 0)
+	_, n0 := geo.Step(lon, lat, 0, d)
+	h = world.Height(lon, lat)
+	hold := func(x float64) float64 { return max(-0.15, min(0.15, x)) }
+	return h, hold((world.Height(e0, lat) - world.Height(2*lon-e0, lat)) / (2 * d)), hold((world.Height(lon, n0) - world.Height(lon, 2*lat-n0)) / (2 * d))
+}
+
+type covariance [6]float64
+
+func outer(v geo.Vec3, s float64) covariance {
+	v = v.Scale(s)
+	return covariance{v[0] * v[0], v[0] * v[1], v[0] * v[2], v[1] * v[1], v[1] * v[2], v[2] * v[2]}
+}
+
+func (a covariance) plus(b covariance) covariance {
+	for i := range a {
+		a[i] += b[i]
+	}
+	return a
+}
+
+func invert(m [3][3]float64) [3][3]float64 {
+	a, b, c := geo.Vec3(m[0]), geo.Vec3(m[1]), geo.Vec3(m[2])
+	x, y, z := cross(b, c), cross(c, a), cross(a, b)
+	k := 1 / a.Dot(x)
+	return geo.Transpose([3][3]float64{x.Scale(k), y.Scale(k), z.Scale(k)})
+}
+
+// file makes the content.
+func (m *measured) file() ([]byte, error) {
+	r := rand.New(rand.NewPCG(m.seed, 0))
+	h := m.profile(r)
+	e, cfg := &m.sys.cfg.Errors, &m.sys.cfg
+	res := lightSpeed / (2 * m.mode.Bandwidth)
+	thermal := rmsAperture * res / math.Sqrt(2*m.power)
+	fixed := math.Hypot(e.Range, e.Ephemeris)
+	sigmaR := math.Sqrt(thermal*thermal + fixed*fixed + h.offSigma*h.offSigma)
+	rng := m.dist + h.offset + m.d.biasRange + thermal*m.noiseR
+
+	p, at := m.locate(rng, sigmaR)
+	round(&p)
+	// The platform's place error enters by the geometry, so it is not in rng.
+	cov := p.ENU()
+	d := m.d.told.pos.Sub(at)
+	axes := geo.ENU(p.Lon, p.Lat)
+	v := d.Scale(1 / d.Norm()).Mul(&axes)
+	bearing := math.Atan2(v[0], v[1])
+	// The spread along the ground, across the line of sight.
+	ce, cn := math.Cos(bearing), -math.Sin(bearing)
+	acrossGround := math.Sqrt(ce*ce*cov[0] + 2*ce*cn*cov[1] + cn*cn*cov[3])
+
+	o := feed.Detection{Header: m.header, Mode: modeNames[m.d.Mode], Dwell: m.d.ID, Position: p,
+		Platform: feed.Platform{Pos: m.d.told.pos, Vel: m.d.told.vel},
+		Range:    rng, RangeSigma: sigmaR, CrossSigma: acrossGround, RangeRate: m.rate, RateSigma: m.sigmaRate,
+		SNR: db(m.power), Grazing: math.Asin(v[2]) / geo.Deg, LookBearing: math.Mod(bearing/geo.Deg+360, 360),
+		Frequency: cfg.Radar.Frequency, Polarization: m.mode.Pol, DwellSeconds: m.mode.Dwell(), FalseAlarmPFA: m.mode.PFA,
+		HRR: h.HRR}
+	gain := m.d.biasGain + e.GainTarget*m.noiseG
+	o.RCS = db(h.rcs) + gain
+	o.RCSSigma = math.Sqrt(e.Gain*e.Gain + e.GainTarget*e.GainTarget + h.rcsSigma*h.rcsSigma)
+	for i := range o.HRR.Profile {
+		o.HRR.Profile[i] += float32(gain)
+	}
+	return encode(&o), nil
+}
