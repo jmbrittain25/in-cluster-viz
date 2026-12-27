@@ -15,6 +15,7 @@ import sys
 import numpy as np
 import pandas as pd
 
+NEAR = 2  # seconds from a true state within which errors are judged
 DOMAINS = ["ground", "maritime", "air"]
 
 
@@ -90,7 +91,13 @@ class Run:
             self.times = np.sort(s.t.unique())
             self.names = {n: i for i, n in enumerate(s.object.unique())}
             n = len(self.names)
-            self.grid = {c: np.asarray(s[c]).reshape(n, len(self.times)) for c in ("lon", "lat", "alt", "ve", "vn", "vu", "type", "phase")}
+            at = s.object.map(self.names).values, np.searchsorted(self.times, s.t.values)
+            self.grid = {}
+            for c in ("lon", "lat", "alt", "ve", "vn", "vu", "type", "phase"):
+                v = np.asarray(s[c])
+                # An entity may have no state for some minutes.
+                self.grid[c] = np.full((n, len(self.times)), "", object) if v.dtype.kind in "OU" else np.full((n, len(self.times)), np.nan)
+                self.grid[c][at] = v
         ok = np.array([e in self.names for e in entity])
         row = np.array([self.names.get(e, 0) for e in entity])
         i = np.clip(np.searchsorted(self.times, t) - 1, 0, len(self.times) - 2)
@@ -110,6 +117,7 @@ class Run:
         for v in ("ve", "vn", "vu"):
             out[v] = g(v, 0) * (1 - w) + g(v, 1) * w
         out["type"] = self.grid["type"][row, i]
+        ok &= np.isfinite(out["lon"]) & np.isfinite(out["ve"])
         return ok, out
 
     def errors(self, entity, t, lon, lat, alt, cov, vel=None):
@@ -127,7 +135,15 @@ class Run:
         ok, s, e, n2, sig = self.errors(p.entity.values, p.t.values, p.lon.values, p.lat.values, p.alt.values, p["cov"])
         p["ok"], p["domain"], p["err"], p["nees"], p["sigma"], p["erru"] = ok, np.where(ok, s["type"], ""), np.hypot(e[:, 0], e[:, 1]), n2, sig, e[:, 2]
         vl = np.einsum("nij,nj->ni", enu(p.lon.values, p.lat.values), p[["vx", "vy", "vz"]].values)
+        # The truth holds one state a minute. Between two, a car takes corners that
+        # no curve through them shows, which would count against the tracker.
+        off = (p.t.values - self.times[0]) % 60
+        p["near"] = np.minimum(off, 60 - off) <= NEAR
         p["ve"], p["vn"] = vl[:, 0], vl[:, 1]
+        r, c = enu(p.lon.values, p.lat.values), full(np.array(list(p["cov"])))[:, 3:, 3:]
+        cv = (r @ c @ np.swapaxes(r, 1, 2))[:, :2, :2] + 1e-6 * np.eye(2)
+        dv = np.stack([vl[:, 0] - s["ve"], vl[:, 1] - s["vn"]], -1)
+        p["vnees"] = np.einsum("ni,nij,nj->n", dv, np.linalg.inv(cv), dv)
         p["verr"] = np.hypot(vl[:, 0] - s["ve"], vl[:, 1] - s["vn"])
         p["true_class"] = [self.entities[x]["class"] if x in self.entities else "" for x in p.entity]
 
@@ -144,6 +160,9 @@ class Run:
         spans = moving.groupby("track").agg(a=("t", "min"), b=("t", "max"), entity=("entity", "first"))
         seen = mti.groupby("entity").collected.agg(["min", "max"])
         used = self.uses.merge(mti[["id", "collected"]], on="id").sort_values("collected")
+        owner = {e["address"]: i for i, e in self.entities.items() if e.get("address")}
+        last_name = moving[moving.address != ""].groupby("track").address.last()
+        named_as = last_name.map(lambda a: owner.get(a.split("/")[-1], ""))
         for d in DOMAINS:
             es = count.index[(count >= 5) & (home.reindex(count.index) == d)]
             tracked = set(live.entity) & set(es)
@@ -160,7 +179,7 @@ class Run:
                     if y > x:
                         got, end = got + y - x, y
                 cover.append(got / max(b - a, 1))
-            q = live[live.ok & (live.domain == d)]
+            q = live[live.ok & live.near & (live.domain == d)]
             last = moving[moving.domain == d].groupby("track").last()
             kinds = moving[moving.kind == d].groupby("track").first()
             false = [t for t in kinds.index if self.main.get(t, "") == "" or self.purity.get(t, 0) < 0.5]
@@ -175,6 +194,7 @@ class Run:
                 "velocity error median, m/s": q.verr.median(),
                 "NEES (2 is right), mean": q.nees.mean(),
                 "NEES below 95 % limit, %": 100 * (q.nees < 5.99).mean(),
+                "velocity below 95 % limit, %": 100 * (q.vnees < 5.99).mean(),
                 "tracks": len(kinds),
                 "false or mixed tracks, %": 100 * len(false) / max(len(kinds), 1),
                 "track purity, mean %": 100 * np.mean([self.purity.get(t, 0) for t in kinds.index]) if len(kinds) else np.nan,
@@ -185,6 +205,10 @@ class Run:
                 "tracks with a name or address, %": 100 * (last.address != "").mean(),
                 "of these with the right address, %": 100 * np.mean([self.entities[e]["address"] == a.split("/")[-1] for e, a in zip(last.entity, last.address) if a and e]) if (last.address != "").any() else np.nan,
             }
+            # Radar measurements that went to a track named after something else.
+            r = used[used.track.isin(named_as.index)]
+            r = r[r.entity.map(home) == d]
+            out[d]["detections given to a track of another name, %"] = 100 * (named_as.reindex(r.track).values != r.entity.values).mean()
         return pd.DataFrame(out)
 
 

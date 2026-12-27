@@ -79,7 +79,7 @@ def plot_map(run, out):
 
 
 def plot_errors(run, out):
-    q = run.points[run.points.ok & (run.points.status == "confirmed") & (run.points.track.str[0] != "S")]
+    q = run.points[run.points.ok & run.points.near & (run.points.status == "confirmed") & (run.points.track.str[0] != "S")]
     fig, axes = plt.subplots(1, 3, figsize=(13, 3.8))
     for d in DOMAINS:
         e = np.sort(q[q.domain == d].err.values)
@@ -141,7 +141,7 @@ def plot_story(run, out):
     if t is None:
         print("no track for a story")
         return
-    g = run.points[run.points.track == t]
+    g = run.points[(run.points.track == t) & run.points.ok]
     ent = run.entities[g.entity.iloc[0]]
     named = g[g.address != ""].iloc[0]
     fig, axes = plt.subplots(3, 1, figsize=(11, 8), sharex=True)
@@ -170,7 +170,7 @@ def plot_story(run, out):
         a.axvline(hour(run, named.issued), color=INK, lw=1, ls=":")
         grid(a)
         a.legend(loc="upper left", bbox_to_anchor=(1.005, 1), fontsize=8)
-    axes[0].annotate(f"name arrives:\n{named['name'] or named['address']}", (hour(run, named.issued), axes[0].get_ylim()[1]), xytext=(5, -3), textcoords="offset points", va="top", fontsize=8)
+    axes[0].annotate(f"name arrives:\n{named['name'] or named['address']}", (hour(run, named.issued), axes[0].get_ylim()[0]), xytext=(5, 6), textcoords="offset points", va="bottom", fontsize=8)
     fig.tight_layout()
     fig.savefig(f"{out}/story.png")
     plt.close(fig)

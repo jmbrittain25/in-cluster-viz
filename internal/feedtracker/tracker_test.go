@@ -257,6 +257,53 @@ func TestLateReportNamesTrack(t *testing.T) {
 	}
 }
 
+// A ship that lies in port and says so keeps its name to itself when another
+// one sets out from the same port.
+func TestHarbour(t *testing.T) {
+	s := newScene(7)
+	a := &thing{name: "a", mode: "maritime", lon: 28, lat: 33, address: "237000001"}
+	b := &thing{name: "b", mode: "maritime", lon: 28.003, lat: 33, speed: 5, course: 1}
+	for i := range 12 {
+		s.report(a, float64(600*i), 120)
+	}
+	s.play([]*thing{b}, 3600, 7200, 300)
+	ps, _ := s.track()
+	of, mixed := s.score(t, ps)
+	if len(of["b"]) != 1 || mixed != 0 {
+		t.Errorf("%v, %d mixed", of, mixed)
+	}
+	for _, p := range ps {
+		if len(of["b"]) == 1 && p.ID == of["b"][0] && p.Name != "" {
+			t.Fatalf("it is named %s", p.Name)
+		}
+	}
+}
+
+// A track named after one ship gets the name of another if the first has long
+// been silent and several reports of the other fit.
+func TestSilentName(t *testing.T) {
+	s := newScene(12)
+	x := &thing{name: "x", mode: "maritime", lon: 28, lat: 33, speed: 7, course: 1, address: "237000001"}
+	s.play([]*thing{x}, 0, 1200, 300)
+	s.report(x, 1200, 60)
+	s.play([]*thing{x}, 1200, 4800, 300)
+	x.address = "237000002"
+	for i := range 5 {
+		s.report(x, float64(4800+900*i), 60)
+		s.play([]*thing{x}, float64(4800+900*i), float64(5700+900*i), 300)
+	}
+	ps, _ := s.track()
+	names := map[string]bool{}
+	for _, p := range ps {
+		if p.Issued < t0.UnixMilli()+4800e3 {
+			names[p.Name] = true
+		}
+	}
+	if last := ps[len(ps)-1]; !names["SHIP 237000001"] || last.Name != "SHIP 237000002" || last.ID[0] != 'T' {
+		t.Errorf("%v, at the end %s is %q", names, last.ID, last.Name)
+	}
+}
+
 // Filtering again with a late file gives what files in time would have given.
 func TestLateEqualsInTime(t *testing.T) {
 	s := newScene(8)

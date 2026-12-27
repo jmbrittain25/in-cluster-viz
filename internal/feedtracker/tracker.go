@@ -446,7 +446,8 @@ func (tr *Tracker) emit(t *track, p feed.TrackPoint) {
 // continues finds the track that a newly confirmed one goes on with: one that
 // would now be in the same place with the same velocity. It was lost before the
 // new one began, or both share an object. Two detections in one dwell are two
-// things, so tracks that were seen together stay apart.
+// things, so tracks that were seen together stay apart. What says that it stands
+// still is not what moves here.
 func (tr *Tracker) continues(n *track) *track {
 	e := n.now()
 	g := e.merged()
@@ -459,7 +460,7 @@ func (tr *Tracker) continues(n *track) *track {
 	var best *track
 	gain, second := 0.0, 0.0
 	for _, t := range tr.live {
-		if t == n || t.dead || !t.confirmed || t.together(n) || n.address != "" && t.address != "" || !t.near(o.lon, o.lat, o.t, 5*n.sigma) {
+		if t == n || t.dead || !t.confirmed || t.together(n) || n.address != "" && t.address != "" || !t.near(o.lon, o.lat, o.t, 5*n.sigma) || t.stillAt(o.t) {
 			continue
 		}
 		mt := t.match(&o)
