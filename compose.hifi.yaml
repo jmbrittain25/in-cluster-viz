@@ -1,6 +1,7 @@
 # The high-fidelity simulator, a basic tracker and the map, joined only by files in S3.
 #   docker compose -f compose.hifi.yaml up -d --build
 #   RUN=night SPEED=300 DURATION=24h docker compose -f compose.hifi.yaml up -d
+# TRACKS=fusion shows the tracks in runs/<run>/fusion/tracks in place of those in out/tracks.
 # Stop the other prototype first (docker compose down): both use the same ports.
 name: in-cluster-viz-hifi
 
@@ -43,7 +44,7 @@ services:
   viz:
     <<: *app
     command: ["viz", "serve"]
-    environment: {<<: *env, VIZ_WATCH: "1"}
+    environment: {<<: *env, VIZ_WATCH: "1", VIZ_TRACKS: "${TRACKS:-out}"}
     restart: unless-stopped
     mem_limit: 2g
     ports: ["127.0.0.1:${VIZ_PORT:-8080}:8080"]

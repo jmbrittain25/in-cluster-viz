@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/ingest"
 	"github.com/jmbrittain25/in-cluster-viz/internal/memory"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
@@ -70,7 +71,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if *watch {
 			go func() {
 				defer close(watched)
-				if err := runs.Watch(ctx, st, obj, runsRoot(), runStale()); err != nil && ctx.Err() == nil {
+				if err := runs.Watch(ctx, st, obj, runsRoot(), env("VIZ_TRACKS", feed.Out), runStale()); err != nil && ctx.Err() == nil {
 					slog.Error("no longer watching for runs", "err", err)
 				}
 			}()
@@ -103,6 +104,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return ingest.Run(ctx, live, st)
 	case "watch":
 		root := fs.String("root", runsRoot(), "prefix in the bucket that holds the runs")
+		tracks := fs.String("tracks", env("VIZ_TRACKS", feed.Out), "folder of a run whose tracks to show; changing it reads the runs again")
 		fs.Parse(args)
 		st, obj, err := open(ctx)
 		if err != nil {
@@ -112,7 +114,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if err := obj.EnsureBucket(ctx); err != nil {
 			slog.Warn("the S3 bucket cannot be reached yet", "err", err)
 		}
-		return runs.Watch(ctx, st, obj, *root, runStale())
+		return runs.Watch(ctx, st, obj, *root, *tracks, runStale())
 	case "receive":
 		addr := fs.String("addr", env("VIZ_RECEIVE_ADDR", ":8070"), "listen address")
 		fs.Parse(args)

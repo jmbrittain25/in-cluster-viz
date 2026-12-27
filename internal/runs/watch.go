@@ -15,9 +15,10 @@ import (
 )
 
 // Watch follows every run under a root prefix, such as "runs", until ctx ends.
+// It shows the tracks in the folder <run>/<tracks>/tracks, usually feed.Out.
 // Several may run side by side: one works and the others wait to take over.
-func Watch(ctx context.Context, st *store.Store, obj *objstore.Store, root string, stale time.Duration) error {
-	root = strings.Trim(root, "/")
+func Watch(ctx context.Context, st *store.Store, obj *objstore.Store, root, tracks string, stale time.Duration) error {
+	root, tracks = strings.Trim(root, "/"), strings.Trim(tracks, "/")
 	for said := false; ; said = true {
 		release, err := st.Claim(ctx, "watch:"+root)
 		if err == nil {
@@ -39,7 +40,7 @@ func Watch(ctx context.Context, st *store.Store, obj *objstore.Store, root strin
 	var mu sync.Mutex
 	busy := map[string]bool{}
 	for {
-		if err := discover(ctx, st, obj, root, func(prefix, name string, known *store.Run) {
+		if err := discover(ctx, st, obj, root, tracks, func(prefix, name string, known *store.Run) {
 			mu.Lock()
 			defer mu.Unlock()
 			if busy[prefix] {
@@ -49,7 +50,7 @@ func Watch(ctx context.Context, st *store.Store, obj *objstore.Store, root strin
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				f := &follower{st: st, obj: obj, prefix: prefix, name: name, stale: stale}
+				f := &follower{st: st, obj: obj, prefix: prefix, name: name, tracks: tracks, stale: stale}
 				err := f.follow(ctx, known)
 				if err != nil && ctx.Err() == nil && !errors.Is(err, errOver) {
 					slog.Error("following a run; it will be tried again", "run", prefix, "err", err)
@@ -69,7 +70,7 @@ func Watch(ctx context.Context, st *store.Store, obj *objstore.Store, root strin
 
 // discover finds the runs in the bucket, and drops the datasets of those that
 // were removed from it.
-func discover(ctx context.Context, st *store.Store, obj *objstore.Store, root string, start func(prefix, name string, known *store.Run)) error {
+func discover(ctx context.Context, st *store.Store, obj *objstore.Store, root, tracks string, start func(prefix, name string, known *store.Run)) error {
 	folders, err := obj.Folders(ctx, root+"/")
 	if err != nil {
 		return err
@@ -113,7 +114,7 @@ func discover(ctx context.Context, st *store.Store, obj *objstore.Store, root st
 			if gone, err := st.Removed(ctx, name); err != nil {
 				return err
 			} else if gone {
-				if id, err := identity(ctx, obj, prefix, c); err != nil || id == r.Identity {
+				if id, err := identity(ctx, obj, prefix, tracks, c); err != nil || id == r.Identity {
 					continue
 				}
 			}

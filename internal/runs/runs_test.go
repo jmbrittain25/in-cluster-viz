@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,10 +134,10 @@ func TestFollowRun(t *testing.T) {
 			t.Log(known[name], err, all, err2)
 		}
 	})
-	watching := func() (stop func()) {
+	watching := func(tracks string) (stop func()) {
 		c, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
-		go func() { Watch(c, st, obj, root, time.Hour); close(done) }()
+		go func() { Watch(c, st, obj, root, tracks, time.Hour); close(done) }()
 		return func() { cancel(); <-done }
 	}
 	set := func() store.Dataset {
@@ -180,27 +181,27 @@ func TestFollowRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Stopped at any moment of taking up a run, it never leaves one that is known
-	// but off the list: that would look like a person's wish, and be left alone.
+	// Stopped at any moment of taking up a run, it never leaves one that looks as if
+	// a person took it off the list, or like a recording of that name.
 	must(r.Clock(sample.Start, "running"))
 	for i := range 12 {
-		stop := watching()
+		stop := watching(feed.Out)
 		time.Sleep(300*time.Millisecond + time.Duration(i)*40*time.Millisecond)
 		stop()
 		known, err := st.Runs(ctx)
 		must(err)
-		if _, ok := known[name]; ok && set().Name == "" {
-			t.Fatal("known, but not in the list")
+		if r, ok := known[name]; ok && r.Identity != "" && set().Name == "" || !ok && set().Name != "" {
+			t.Fatalf("known: %v %+v; in the list: %+v", ok, r, set())
 		}
 		must(st.Delete(ctx, name))
 		must(st.ForgetRun(ctx, name))
 	}
-	stop := watching()
+	stop := watching(feed.Out)
 	for m := range 12 {
 		must(r.Minute(m, 200, "running"))
 		if m == 3 || m == 8 { // in the middle of things
 			stop()
-			stop = watching()
+			stop = watching(feed.Out)
 		}
 	}
 	check(r)
@@ -234,6 +235,20 @@ func TestFollowRun(t *testing.T) {
 	if ls, err := st.LinksTo(ctx, name, "E-00001", store.Window{From: sample.Start.Add(-24 * time.Hour), To: sample.Start.Add(time.Hour)}, 100); err != nil || len(ls) < 12 {
 		t.Errorf("%d links, %v", len(ls), err)
 	}
+
+	// Another tracker's tracks can be shown in their place, and the first again.
+	stop()
+	stop = watching("other")
+	until(t, "the tracks to go", func() bool { d := set(); return d.Tracks == 0 && int(d.Measurements) >= 12*200 })
+	list, err := obj.List(ctx, root+"/"+name+"/out/tracks/")
+	must(err)
+	b, err := obj.Get(ctx, list[0].Key)
+	must(err)
+	must(obj.Put(ctx, strings.Replace(list[0].Key, "/out/", "/other/", 1), b))
+	until(t, "the other track", func() bool { return set().Tracks == 1 })
+	stop()
+	stop = watching(feed.Out)
+	check(r)
 
 	// Started over, with less in it.
 	must(obj.RemoveAll(ctx, root+"/"+name+"/"))

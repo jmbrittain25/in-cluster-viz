@@ -38,6 +38,7 @@ type follower struct {
 	obj    *objstore.Store
 	prefix string // such as runs/demo
 	name   string // of the dataset
+	tracks string // the folder of the run whose tracks to show, usually feed.Out
 	stale  time.Duration
 
 	mu     sync.Mutex
@@ -49,13 +50,18 @@ type follower struct {
 }
 
 // identity tells a run from one that takes its place: its settings are written
-// once, when it starts.
-func identity(ctx context.Context, obj *objstore.Store, prefix string, c feed.Clock) (string, error) {
+// once, when it starts. A run with other tracks counts as another one too, so that
+// it is read again when the choice of tracks changes.
+func identity(ctx context.Context, obj *objstore.Store, prefix, tracks string, c feed.Clock) (string, error) {
+	id := ""
+	if tracks != feed.Out {
+		id = " " + tracks
+	}
 	at, err := obj.Modified(ctx, prefix+"/truth/scenario.yaml")
 	if objstore.IsMissing(err) {
-		return c.Start.UTC().Format(time.RFC3339), nil
+		return c.Start.UTC().Format(time.RFC3339) + id, nil
 	}
-	return at.UTC().Format(time.RFC3339Nano), err
+	return at.UTC().Format(time.RFC3339Nano) + id, err
 }
 
 // follow works until ctx ends, or returns errOver.
@@ -66,7 +72,7 @@ func (f *follower) follow(ctx context.Context, known *store.Run) error {
 	} else if err != nil {
 		return err
 	}
-	id, err := identity(ctx, f.obj, f.prefix, clock)
+	id, err := identity(ctx, f.obj, f.prefix, f.tracks, clock)
 	if err != nil {
 		return err
 	}
@@ -85,8 +91,14 @@ func (f *follower) follow(ctx context.Context, known *store.Run) error {
 		}
 		f.run = store.Run{Dataset: f.name, Prefix: f.prefix, Identity: id, Clock: clock, Stored: clock.Start}
 		f.set = store.Dataset{Name: f.name, Prefix: f.prefix, Status: "running", From: clock.Start, To: clock.Start, Created: time.Now().UTC()}
-		// The list first. Stopped in between, a run that is known but not in the
-		// list would look like one that a person took off it, and stay away.
+		// Stopped in between, one that is only in the list would look like a
+		// recording, and one that is only known like one that a person took off the
+		// list. So it is known without its identity until it is in the list.
+		unsure := f.run
+		unsure.Identity = ""
+		if err := f.st.SaveRun(ctx, unsure); err != nil {
+			return err
+		}
 		if err := f.st.SaveDataset(ctx, f.set); err != nil {
 			return err
 		}
@@ -143,7 +155,7 @@ func (f *follower) watchClock(ctx context.Context) error {
 			run, caught, dirty := f.run, f.caught, f.dirty
 			f.mu.Unlock()
 			if time.Since(checked) > 5*time.Second || back {
-				id, err := identity(ctx, f.obj, f.prefix, c)
+				id, err := identity(ctx, f.obj, f.prefix, f.tracks, c)
 				if err == nil && id != run.Identity || back {
 					return errOver
 				}
@@ -222,7 +234,7 @@ func (f *follower) watchFiles(ctx context.Context, in bool) error {
 	prefix, feeds, mark := f.prefix+"/"+feed.In, feed.All, f.run.InMark
 	keep, stored := f.storeIn, f.st.StoredItems
 	if !in {
-		prefix, feeds, mark = f.prefix+"/"+feed.Out, []string{feed.Tracks}, f.run.OutMark
+		prefix, feeds, mark = f.prefix+"/"+f.tracks, []string{feed.Tracks}, f.run.OutMark
 		keep, stored = f.storeTracks, f.st.StoredTracks
 	}
 	from := since(mark)
@@ -317,7 +329,7 @@ func (f *follower) tracksGone(ctx context.Context) (bool, error) {
 	if mark == "" {
 		return false, nil
 	}
-	days, err := f.obj.Folders(ctx, f.prefix+"/"+feed.Out+"/"+feed.Tracks+"/")
+	days, err := f.obj.Folders(ctx, f.prefix+"/"+f.tracks+"/"+feed.Tracks+"/")
 	if err != nil || len(days) > 0 && path.Base(days[len(days)-1]) >= mark[:8] {
 		return false, err
 	}
