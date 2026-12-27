@@ -49,9 +49,9 @@ For `rect` that average is what `RCS` returns.
 Points are gridded with a Kaiser-Bessel kernel before the FFT, which is within
 0.1% of the peak of the plain sum.
 
-`Measure` (RCS and profile together, 150 MHz) takes about 5-9 µs for a car, 15 µs
-for an airliner, 70 µs for a tanker and 75-95 µs for a container ship on a busy machine,
-with one allocation. All layouts together take about 24 MB and are built on first use
+`Measure` (RCS and profile together, 150 MHz) takes 5-10 µs for a car, 14-20 µs
+for an airliner, 70-100 µs for a tanker and 75-185 µs for a container ship, the range
+being how busy the shared machine was, with one allocation. All layouts together take about 24 MB and are built on first use
 (20 to 150 ms each).
 
 ## Checks
@@ -62,13 +62,13 @@ with one allocation. All layouts together take about 24 MB and are built on firs
 |---|---|---|
 | RCS from the scatterers, plain sum, 32 looks | same | within 0.003 dB |
 | Profile from the scatterers, 4 windows | same | within 6e-4 of the peak |
-| Sum of profile / `Spread` / RCS, rect | just under 1 (far sidelobes are cut) | 0.983 to 1.000 |
+| Sum of profile / `Spread` / RCS, rect | just under 1 (far sidelobes are cut) | 0.984 to 1.000 |
 | Ideal plate, sphere, cylinder, dihedral, trihedral, edge | textbook peaks | within 0.1 dB (Go test) |
 | Width at half power, rect / Hann / Hamming / Taylor | 0.886 / 1.44 / 1.30 / 1.19 cells | within 0.02 (Go test) |
 | HV below HH, medians | about 10 dB [1] | 8 to 10 dB |
 | Speckle of a bulk carrier over 2° | exponential, deviation/mean 1 | 0.96, distributions at most 0.016 apart |
 | Correlation: same entity 0.1° on / same class / other class | falling | 0.97 / 0.91 / 0.52 |
-| Class from one noisy profile, 26 classes, unseen entities | chance is 4% | 70% |
+| Class from one noisy profile, 26 classes, unseen entities | chance is 4% | 71% |
 | Growth of merchant ships' RCS, 5 to 17 GHz | f⁰ to f⁰·⁵ | f⁰·⁰⁵ to f⁰·¹¹ |
 | Ships: mean RCS against 1 m² a ton [2] | within 3 dB | -1.5 to **+5.3 dB: patrol boat and fast boat are too high** |
 
@@ -106,12 +106,12 @@ Where the parts are, coloured by their best RCS over all directions.
 
 ## Known limits
 
-- Mean power of aircraft is 4 to 8 dB above the textbook value because of the broadside
+- Mean power of aircraft is 6 to 11 dB above the textbook value because of the broadside
   flash of the body; the median fits. Textbooks give one number for all aspects.
 - No creeping waves, no multiple bounces beyond corners, no true Bragg lines of corrugated walls.
 - Propellers, rotors and fans stand still: no blade flash or Doppler lines.
 - Skolnik's formula for ships at grazing angles (52 √f D^1.5, 63 dBsm for 50,000 tons)
-  is not reproduced: ships are 10 to 15 dB lower here, as looks from space are well above grazing.
+  is not reproduced: large merchant ships are 16 to 19 dB lower here, as looks from space are well above grazing.
 - The amphibious vehicle keeps a road as its floor when afloat, and is not sunk in the water.
 - Shadows are worked out down to 30° below the deck plane; lower looks use that row.
 - The classifier test uses templates from this same model: it shows that classes
