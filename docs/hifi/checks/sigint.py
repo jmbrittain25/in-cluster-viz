@@ -154,9 +154,9 @@ print(f"collected: {len(made)}, {len(made) / hours / 3600:.2f} a second")
 print("levels:", {k: pct(v) for k, v in d.level.value_counts(normalize=True).items()})
 print("spurious:", pct(d.entity.isna().mean()), " wrong PRI:", pct(real.note.str.contains("pri_").mean()))
 print("lowest elevation:", round(real.elevation.min(), 2))
-for name, g in (("surface", fixes[~fixes.flying]), ("flying", fixes[fixes.flying])):
+for name, g in (("surface", fixes[~fixes.flying]), ("flying", fixes[fixes.flying]), ("kind guessed right", fixes[fixes.top == fixes.kind])):
     print(f"{name}: {len(g)} positions, {pct((g.nees2 < stats.chi2.ppf(.95, 2)).mean())} within 95% ellipse, {pct((g.nees2 < stats.chi2.ppf(.5, 2)).mean())} within 50%,"
-          f" NEES {g.nees2.mean():.2f} (2), 3D {g.nees3.mean():.2f} (3); median error {g.error.median():.0f} m, median major axis {g.major.median():.0f} m")
+          f" NEES {g.nees2.mean():.2f} (2), 3D median {g.nees3.median():.2f} (2.37), {pct((g.nees3 < stats.chi2.ppf(.95, 3)).mean())} within 95% ellipsoid; median error {g.error.median():.0f} m, median major axis {g.major.median():.0f} m")
 z = bears.bearing_error / bears.bearing_sigma
 print(f"bearings: {len(z)}, median sigma {bears.bearing_sigma.median():.2f} deg, rms of error/sigma {math.sqrt((z ** 2).mean()):.3f}, mean {z.mean():.3f}")
 print("delay, minutes:", {k: [round(float(x)) for x in np.percentile(g.delay, [0, 5, 50, 95, 100])] for k, g in d.groupby("level")})
@@ -221,7 +221,7 @@ box.set(xticks=[], yticks=[])
 box.margins(0.25)
 for side in box.spines.values():
     side.set_visible(True)
-box.set_title(f"one ship: major axis {s.major:.0f} m (1 sigma)", fontsize=7.5)
+box.set_title(f"one ship: major axis {s.major:.0f} m (1 sigma)", fontsize=7.5, backgroundcolor="white")
 for a in ax:
     a.set(xlim=(18, 41), ylim=(27, 44), xlabel="longitude, degrees", ylabel="latitude, degrees")
     a.set_aspect(1 / math.cos(math.radians(35.5)))
@@ -276,8 +276,9 @@ def expected(cross, along, count, spread, ns, incl, h=600e3):
 
 
 fig, ax = plt.subplots(1, 2, figsize=(10, 3.9), sharex=True)
-sea = fixes[fixes.kind.isin(["marine_navigation_radar_x", "marine_navigation_radar_s", "small_boat_radar"]) & (fixes.top.isin(["marine_navigation_radar_x", "marine_navigation_radar_s", "small_boat_radar"]))]
-sea = sea[sea.major < 3000]
+# Only S band: there nothing but a ship's radar fits, so what is assumed about
+# height and speed is the same for all, as in the calculation.
+sea = fixes[(fixes.kind == "marine_navigation_radar_s") & (fixes.top == fixes.kind) & (fixes.prob > 0.97)]
 edges = np.arange(0, 1101, 100)
 for a, prefix, count, spread, ns, incl, title in ((ax[0], "SIGLOC", 3, (1.4, 1.6), 70, 50, "Triangles of three"), (ax[1], "SIGQUAD", 4, (1.6, 1.2), 50, 60, "Diamonds of four")):
     g = sea[sea.sensor.str.startswith(prefix)]
@@ -289,7 +290,7 @@ for a, prefix, count, spread, ns, incl, title in ((ax[0], "SIGLOC", 3, (1.4, 1.6
     a.plot(np.array(mid)[keep], by.major.median().to_numpy()[keep], "s-", color=ORANGE, lw=1.6, ms=5, label="median stated major axis")
     xs = np.arange(25, 1100, 50)
     a.plot(xs, [np.median([expected(x * 1e3, y * 1e3, count, spread, ns, incl) for y in np.arange(-700, 701, 100) if math.hypot(x, y) < 1150] or [np.nan]) for x in xs], color=INK, lw=1.4, ls="--", label="major axis, separate calculation")
-    a.set(yscale="log", ylim=(10, 5000), xlim=(0, 1100), xlabel="distance of the emitter from the ground track, km", title=f"{title}: {len(g)} ships' radars")
+    a.set(yscale="log", ylim=(10, 5000), xlim=(0, 1100), xlabel="distance of the emitter from the ground track, km", title=f"{title}: {len(g)} S-band radars of ships")
 ax[0].set_ylabel("metres")
 ax[0].legend(loc="lower right", fontsize=8)
 save(fig, "error_by_distance.png")

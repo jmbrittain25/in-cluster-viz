@@ -69,9 +69,9 @@ func Defaults() Config {
 	uhf := Dwell{430, 480, 4}
 	return Config{
 		Fleets: []Fleet{
-			{Level: detection, Shell: shell("SIGDET", 8, 4, 53, 550, 60, 10, 0), Members: 1, Gain: 15, MinElevation: 8, Spot: 17, Capacity: 20,
+			{Level: detection, Shell: shell("SIGDET", 10, 5, 53, 550, 60, 10, 0), Members: 1, Gain: 15, MinElevation: 8, Spot: 18, Capacity: 24,
 				Plan: []Dwell{x, s, vhf, x, l, xLow, s, sat, x, uhf, xHigh, s, c, low}},
-			{Level: bearing, Shell: shell("SIGDF", 6, 3, 63, 700, 60, 40, 20), Members: 1, Gain: 6, MinElevation: 8, Capacity: 18, Boresite: 0.5, Array: 1.0,
+			{Level: bearing, Shell: shell("SIGDF", 6, 3, 63, 700, 60, 40, 20), Members: 1, Gain: 6, MinElevation: 8, Capacity: 15, Boresite: 0.5, Array: 1.0,
 				Plan: []Dwell{x, s, l, xLow, c, sat, xHigh}},
 			{Level: geolocation, Shell: shell("SIGLOC", 3, 3, 50, 580, 60, 0, 60), Members: 3, AlongDeg: 1.4, CrossDeg: 1.6, Gain: 7, MinElevation: 8, Capacity: 24, TimingNS: 70, Clock: 2e-11,
 				Plan: []Dwell{x, s, vhf, l, xLow, sat, c, uhf, xHigh, low}},
