@@ -229,6 +229,13 @@ type TrackPoint struct {
 	Status  string   `json:"status,omitempty"`  // tentative, confirmed, coasting or dropped
 	Sources []string `json:"sources,omitempty"` // IDs of the measurements used since the last point
 	Hits    int      `json:"hits,omitempty"`
+	// Length and its deviation in metres, from trackers that estimate it.
+	Length      float64 `json:"length_m,omitempty"`
+	LengthSigma float64 `json:"length_sigma_m,omitempty"`
+	// Close holds the sources that nearly went elsewhere: by how much the score of
+	// this track was better than the next best choice, as a difference of log
+	// likelihoods. From trackers that say so.
+	Close map[string]float64 `json:"close,omitempty"`
 }
 
 // Key is where a file goes under the input or output prefix: a folder for each

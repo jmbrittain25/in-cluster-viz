@@ -25,7 +25,7 @@ func TestFusionHelps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pts := r.Kinematic(nil)
+	pts := r.Kinematic()
 	fuse := func() *fusion.Engine {
 		e := fusion.NewEngine(fusion.DefaultConfig(), fusion.Trained(), fusion.Physics())
 		r.Fuse(t.Context(), e, pts, nil)

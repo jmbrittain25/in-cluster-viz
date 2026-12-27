@@ -85,7 +85,7 @@ func Run(ctx context.Context, s *objstore.Store, o Options) error {
 	if o.Out == o.In || o.Out == o.Tracks {
 		return fmt.Errorf("the fusion needs an output prefix of its own, not %s", o.Out)
 	}
-	b, err := json.Marshal([]any{o.Model, o.Feeds, o.Config.Every, o.Config.Cut, o.Config.Draws, o.Config.Uses, o.Config.Seed})
+	b, err := json.Marshal([]any{o.Model, o.Feeds, o.Config.Every, o.Config.Cut, o.Config.Draws, o.Config.Uses, o.Config.Seed, o.Config.Forget})
 	if err != nil {
 		return err
 	}

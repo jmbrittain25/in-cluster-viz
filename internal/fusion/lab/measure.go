@@ -25,6 +25,8 @@ type Report struct {
 	Calibration   []Bucket
 	Known         map[string][2]Known   // by group: tracker, then fusion
 	Lag           map[string][][2]Known // by group and lag: see Hindsight
+	Returns       []Return
+	Remembered    float64 // entities that have to be kept at hand
 	Seconds       float64
 }
 
@@ -197,6 +199,8 @@ func Measure(r *Recording, pts []feedtracker.Point, e *fusion.Engine) *Report {
 		}
 	}
 	r.places(rep, pts, e, owner, groups)
+	rep.Returns = r.Returns(e)
+	rep.Remembered = Remembered(e, float64(r.Start.Unix()), float64(r.End.Unix()))
 	return rep
 }
 

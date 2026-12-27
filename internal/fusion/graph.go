@@ -116,6 +116,7 @@ type Graph struct {
 	first    float64
 	starts   *starts
 	Use      Uses
+	Forget   float64 // seconds without a sign of an entity after which it can't come back
 	prints   *prints
 	seq      int
 	told     map[*Entity]told // what the outside knows
@@ -131,11 +132,10 @@ type Uses struct {
 }
 
 func NewGraph(l *Learned, u Uses) *Graph {
-	return &Graph{L: l, prior: l.Prior(), Streams: map[string]*Stream{}, Entities: map[*Entity]bool{}, starts: newStarts(), Use: u, prints: newPrints(), told: map[*Entity]told{}}
+	return &Graph{L: l, prior: l.Prior(), Streams: map[string]*Stream{}, Entities: map[*Entity]bool{}, starts: newStarts(), Use: u, Forget: 12 * 3600, prints: newPrints(), told: map[*Entity]told{}}
 }
 
 const (
-	maxGap     = 12 * 3600 // seconds that a chain may bridge without a report
 	maxPreds   = 10
 	otherLand  = -4.0 // log chance that an entity changes domain between nodes
 	leastMatch = -7.0
@@ -277,7 +277,7 @@ func (g *Graph) Connect(changed []*Node) {
 	}
 	try := func(out []match, a, b *Node) []match {
 		dt := b.A.T - a.B.T
-		if dt < -touch || dt > maxGap || a == b {
+		if dt < -touch || dt > g.Forget || a == b {
 			return out
 		}
 		reach := (max(dt, 0)+90)*topSpeed[max(a.Dom, b.Dom)] + 3000
@@ -425,7 +425,7 @@ func (g *Graph) fit(n *Node, s *Stream) *fit {
 	if f.inside || f.before >= 0 {
 		v += g.L.Kinematic * (f.in - n.place)
 	}
-	f.good = (f.inside || f.before >= 0 && n.A.T-r[f.before].T < maxGap || f.after >= 0 && r[f.after].T-n.B.T < maxGap) && v-math.Log(3600)-n.rate > leastMatch
+	f.good = (f.inside || f.before >= 0 && n.A.T-r[f.before].T < g.Forget || f.after >= 0 && r[f.after].T-n.B.T < g.Forget) && v-math.Log(3600)-n.rate > leastMatch
 	return f
 }
 
@@ -511,7 +511,7 @@ func (g *Graph) near(n *Node, s *Stream) bool {
 				k, dt = &at, 0
 			}
 		}
-		if dt > maxGap {
+		if dt > g.Forget {
 			continue
 		}
 		if geo.Distance(k.Lon, k.Lat, r[j].Lon, r[j].Lat) > (dt+90)*topSpeed[n.Dom]+2000 {

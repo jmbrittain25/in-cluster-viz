@@ -201,8 +201,30 @@ func (r *Recording) Save(path string) error {
 	return errors.Join(err, z.Close(), f.Close())
 }
 
+// Box is an area by west, south, east and north.
+type Box [4]float64
+
+func (b *Box) holds(it *Item) bool {
+	var p feed.Position
+	switch {
+	case it.Detection != nil:
+		p = it.Detection.Position
+	case it.Classified != nil:
+		p = it.Classified.Position
+	case it.Report != nil:
+		p = it.Report.Position
+	default:
+		return false // signals often have no place
+	}
+	return p.Lon >= b[0] && p.Lon < b[2] && p.Lat >= b[1] && p.Lat < b[3]
+}
+
 // Load reads a recording, or only its first part if part is not zero.
-func Load(path string, part time.Duration) (*Recording, error) {
+func Load(path string, part time.Duration) (*Recording, error) { return LoadBox(path, part, nil) }
+
+// LoadBox keeps only what was measured in a box, if it is not nil, so that long
+// recordings fit into memory. Signals are left out then.
+func LoadBox(path string, part time.Duration, box *Box) (*Recording, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -231,7 +253,9 @@ func Load(path string, part time.Duration) (*Recording, error) {
 		if !it.Header().Available.Before(r.End) && r.End.Before(h.End) {
 			break
 		}
-		r.Items = append(r.Items, it)
+		if box == nil || box.holds(&it) {
+			r.Items = append(r.Items, it)
+		}
 	}
 	return r, nil
 }

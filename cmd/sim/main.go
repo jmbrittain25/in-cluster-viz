@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/feedtracker"
+	"github.com/jmbrittain25/in-cluster-viz/internal/fusion"
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/run"
 	"github.com/jmbrittain25/in-cluster-viz/internal/memory"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
@@ -105,11 +106,16 @@ func main() {
 	case "feed-tracker":
 		in := fs.String("in", env("FEED_IN_PREFIX", "runs/demo/in"), "prefix to read measurement files from")
 		out := fs.String("out", env("FEED_OUT_PREFIX", "runs/demo/out"), "prefix to write track files to")
-		feeds := fs.String("feeds", env("TRACKER_FEEDS", strings.Join(feedtracker.Feeds, ",")), "feeds to use, comma separated; mti alone gives a purely kinematic tracker")
+		feeds := fs.String("feeds", env("TRACKER_FEEDS", strings.Join(feedtracker.Feeds, ",")), "feeds to use, comma separated; mti alone with -features none gives a purely kinematic tracker")
+		features := fs.String("features", env("TRACKER_FEATURES", feedtracker.OwnFeatures), "what to compare besides place and speed: own (size and strength), none, or state (class and size estimated for each track, see docs/fusion)")
 		fs.Parse(os.Args[2:])
 		var store *objstore.Store
 		if store, err = openStore(ctx); err == nil {
-			err = feedtracker.Run(ctx, store, strings.Trim(*in, "/"), strings.Trim(*out, "/"), split(*feeds))
+			var f feedtracker.Features
+			if *features == feedtracker.StateFeatures {
+				f = fusion.NewTrackFeatures(fusion.Trained(), fusion.Physics())
+			}
+			err = feedtracker.Run(ctx, store, strings.Trim(*in, "/"), strings.Trim(*out, "/"), split(*feeds), *features, f)
 		}
 	case "load":
 		rate := fs.Int("rate", 100_000, "measurements a second")

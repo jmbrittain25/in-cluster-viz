@@ -3,6 +3,7 @@ package feedtracker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -80,7 +81,7 @@ func TestRunOnS3(t *testing.T) {
 				time.Sleep(100 * time.Millisecond)
 			}
 		}()
-		if err := Run(c, store, root+"/in", root+out, Feeds); err != context.Canceled {
+		if err := Run(c, store, root+"/in", root+out, Feeds, OwnFeatures, nil); err != context.Canceled {
 			t.Fatal(err)
 		}
 	}
@@ -103,6 +104,10 @@ func TestRunOnS3(t *testing.T) {
 		if a[k] != v {
 			t.Fatalf("%s differs:\n%s\n%s", k, a[k], v)
 		}
+	}
+	// Another way to use features must not replace what is there.
+	if err := Run(ctx, store, root+"/in", root+"/b", Feeds, NoFeatures, nil); err == nil || errors.Is(err, context.Canceled) {
+		t.Errorf("tracks of another mode were replaced: %v", err)
 	}
 	// Another run under the same name.
 	if err := store.RemoveAll(ctx, root+"/in/"); err != nil {

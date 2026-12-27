@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/feedtracker"
 	"github.com/jmbrittain25/in-cluster-viz/internal/fusion"
@@ -25,12 +27,17 @@ func liveRun(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	tracks := fs.String("tracks", env("FUSION_TRACKS_PREFIX", "runs/demo/out"), "prefix that the tracker writes to")
 	out := fs.String("out", env("FUSION_OUT_PREFIX", "runs/demo/fusion"), "prefix to write to")
 	with := fs.String("uses", env("FUSION_USES", "features,reports,images,signals"), "kinds of evidence, separated by commas")
+	forget := fs.String("forget", env("FUSION_FORGET", "12h"), "how long an entity without a sign is remembered")
 	model := fs.String("learned", env("FUSION_LEARNED", ""), "learned numbers to use, instead of those that come with the program")
 	fs.Parse(args)
 	o := live.Options{In: strings.Trim(*in, "/"), Tracks: strings.Trim(*tracks, "/"), Out: strings.Trim(*out, "/"),
 		Feeds: feedtracker.Feeds, Config: fusion.DefaultConfig(), Model: fusion.Trained(), Libs: fusion.Physics()}
 	o.Config.Draws = 6
-	var err error
+	memory, err := time.ParseDuration(*forget)
+	if err != nil || memory <= 0 {
+		return fmt.Errorf("forget: %q is no time such as 12h", *forget)
+	}
+	o.Config.Forget = memory.Seconds()
 	if o.Config.Uses, err = uses(*with); err != nil {
 		return err
 	}

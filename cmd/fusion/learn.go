@@ -6,8 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/feedtracker"
 	"github.com/jmbrittain25/in-cluster-viz/internal/fusion"
 	"github.com/jmbrittain25/in-cluster-viz/internal/fusion/lab"
 )
@@ -17,6 +19,8 @@ func learn(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	out := fs.String("o", "internal/fusion/learned.json", "file to write")
 	hours := fs.Float64("hours", 0, "use only the first hours")
 	gateOf := fs.String("gate-only", "", "fit only the gate, and keep the rest of this file")
+	tracker := fs.String("tracker", feedtracker.NoFeatures, "what the tracker compares besides place and speed: "+strings.Join(feedtracker.Modes, ", "))
+	close := fs.Float64("close", 0, "let the tracker say where another choice was this near, and cut there")
 	fs.Parse(args)
 	var runs [][]fusion.Labelled
 	var ends []float64
@@ -39,8 +43,13 @@ func learn(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		cfg.Uses = fusion.Uses{}
 		cfg.Draws = 0
 		cfg.OnlyPieces = true
+		cfg.Cut.Close = *close
 		e := fusion.NewEngine(cfg, fusion.Untrained(), fusion.Physics())
-		r.Fuse(ctx, e, r.Kinematic(nil), nil)
+		pts := r.Track(lab.Tracking{Mode: *tracker, Features: fusion.NewTrackFeatures(fusion.Trained(), fusion.Physics()), Close: *close})
+		r.Fuse(ctx, e, pts, nil)
+		if ctx.Err() != nil {
+			return ctx.Err() // half a run teaches nothing
+		}
 		if emitters == nil {
 			emitters = r.Emitters()
 			gate = r.LearnGate()

@@ -53,12 +53,14 @@ services:
       s3: {condition: service_started}
 
   # The fusion beside a tracker, with docker compose -f compose.hifi.yaml --profile fusion up -d
-  # kinematic stands in for an existing low-latency tracker: it sees MTI only.
+  # kinematic stands in for an existing low-latency tracker: it sees MTI only,
+  # and no features unless TRACKER_FEATURES is own (it compares sizes) or state (see
+  # docs/fusion/REPORT.md). Another choice needs another RUN.
   # docs/fusion/README.md says what comes out in runs/<run>/fusion.
   kinematic:
     <<: *app
     profiles: [fusion]
-    command: ["sim", "feed-tracker", "-feeds", "mti", "-out", "runs/${RUN:-demo}/kinematic"]
+    command: ["sim", "feed-tracker", "-feeds", "mti", "-features", "${TRACKER_FEATURES:-none}", "-out", "runs/${RUN:-demo}/kinematic"]
     restart: unless-stopped
     mem_limit: 1500m
     depends_on:

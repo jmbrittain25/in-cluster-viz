@@ -35,7 +35,7 @@ func TestPieces(t *testing.T) {
 	}
 	seen := map[*fusion.Piece]bool{}
 	var pieces []*fusion.Piece
-	pts := r.Kinematic(nil)
+	pts := r.Kinematic()
 	for i := range pts {
 		for _, p := range cut.Track(&pts[i].TrackPoint) {
 			if !seen[p] {

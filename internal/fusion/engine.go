@@ -22,6 +22,9 @@ type Config struct {
 	// Draws is how many sweeps of the sampler each round makes.
 	Draws int
 	Seed  uint64
+	// Forget is how long an entity without a sign is remembered, in seconds. One
+	// that reports itself is known by its address for ever.
+	Forget float64
 	// Trace, if set, hears how much each round has to do.
 	Trace func(pieces, nodes, streams int)
 	// OnlyPieces makes nodes but does not match them, to prepare for learning.
@@ -34,7 +37,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{Uses: Uses{true, true, true, true}, Cut: DefaultCut, Every: 300, Draws: 2, Seed: 1}
+	return Config{Uses: Uses{true, true, true, true}, Cut: DefaultCut, Every: 300, Draws: 2, Seed: 1, Forget: 12 * 3600}
 }
 
 // Engine is the fusion layer. Give it files and track points in the order in
@@ -70,7 +73,11 @@ func (e *Engine) Advise() {
 const again = 3600
 
 func NewEngine(cfg Config, l *Learned, libs Libraries) *Engine {
-	return &Engine{Config: cfg, Learned: l, Libs: libs, Graph: NewGraph(l, cfg.Uses), cutter: NewCutter(cfg.Cut, l.Gate),
+	g := NewGraph(l, cfg.Uses)
+	if cfg.Forget > 0 {
+		g.Forget = cfg.Forget
+	}
+	return &Engine{Config: cfg, Learned: l, Libs: libs, Graph: g, cutter: NewCutter(cfg.Cut, l.Gate),
 		changed: map[*Piece]bool{}, nodes: map[*Piece]*Node{}, lastOf: map[string]*Node{}, reports: map[string][]*feed.Report{},
 		rnd: rand.New(rand.NewPCG(cfg.Seed, 99))}
 }

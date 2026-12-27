@@ -3,7 +3,9 @@ package fusion
 import (
 	"math/rand/v2"
 	"testing"
+	"time"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
@@ -97,5 +99,35 @@ func TestGateFlagsNoise(t *testing.T) {
 	}
 	if len(Trained().Gate.Weights) != len(gateNames)+1 {
 		t.Fatal("the gate was learned for other features")
+	}
+}
+
+// After the time to forget, what comes back is new.
+func TestForgets(t *testing.T) {
+	for hours, joined := range map[float64]bool{0.2: false, 12: true} {
+		g := NewGraph(Trained(), Uses{true, true, true, true})
+		g.Forget = hours * 3600
+		a, b := seen("a", 25, 33.5, 7, 3, 10000, 12000, 180), seen("b", 25, 33.5, 7, 3, 13000, 15000, 185)
+		settleAll(g, append(scene(g), a, b), nil)
+		if (a.ent == b.ent) != joined {
+			t.Errorf("memory of %v h: joined %v", hours, !joined)
+		}
+	}
+}
+
+func TestCutsWhereItWasClose(t *testing.T) {
+	c := NewCutter(Cut{Gap: DefaultCut.Gap, Odd: 1e9, Most: 400, Close: 1}, Trained().Gate)
+	tp := &feed.TrackPoint{Close: map[string]float64{"d2": 0.5, "d3": 2}}
+	tp.ID = "T"
+	for i, id := range []string{"d0", "d1", "d2", "d3"} {
+		d := glint(30, 0)
+		d.ID, d.Collected = id, d.Collected.Add(time.Duration(i)*time.Minute)
+		h := NewHit(d)
+		c.hits[id] = h
+		tp.Sources = append(tp.Sources, id)
+	}
+	c.Track(tp)
+	if p := c.open["T"]; p == nil || p.Part != 1 || len(p.Hits) != 2 {
+		t.Errorf("wrong cut: %+v", p)
 	}
 }

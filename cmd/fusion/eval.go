@@ -50,6 +50,18 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	study := fs.String("study", "", "write here a library that has learned from entities that report their class")
 	examples := fs.String("examples", "", "write here what happened to some entities that the tracker lost often")
 	hook := fs.Bool("hook", false, "let the tracker ask for scores")
+	tracker := fs.String("tracker", feedtracker.NoFeatures, "what the tracker compares besides place and speed: "+strings.Join(feedtracker.Modes, ", "))
+	weight := fs.Float64("tracker-weight", 0, "weight of features in the state of the tracker, if not the learned one")
+	most := fs.Float64("tracker-most", 0, "most that those features can speak for a match, if not the usual")
+	least := fs.Float64("tracker-least", 0, "most that they can speak against one, negative")
+	eager := fs.Float64("tracker-eager", 0, "add this to every score of the tracker, to compare at the same purity")
+	oracle := fs.Float64("tracker-oracle", 0, "let the truth bend scores of the tracker by up to this much: the most that keeping other hypotheses could bring")
+	tile := fs.Float64("tracker-tile", 0, "run one tracker for each region of so many degrees, with no handoff")
+	fs.Float64Var(&cfg.Cut.Close, "close", 0, "let the tracker say where another choice was this near, and cut there")
+	box := fs.String("box", "", "use only what is measured in this area: west,south,east,north")
+	forget := fs.Float64("forget", cfg.Forget/3600, "hours without a sign after which an entity is forgotten")
+	brief := fs.Bool("brief", false, "leave out how sure matches are and what was known when, which takes long on long recordings")
+	alone := fs.Bool("alone", false, "score the tracker only, without the fusion")
 	library := fs.String("library", "", "library to use, instead of the one that comes with the program")
 	l := fusion.Trained()
 	fs.Float64Var(&l.Strays, "strays", l.Strays, "how many more things there are that no entity explains")
@@ -88,7 +100,15 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 			return err
 		}
 	}
-	r, err := lab.Load(*in, time.Duration(*hours*float64(time.Hour)))
+	cfg.Forget = *forget * 3600
+	var area *lab.Box
+	if *box != "" {
+		area = new(lab.Box)
+		if _, err := fmt.Sscanf(*box, "%f,%f,%f,%f", &area[0], &area[1], &area[2], &area[3]); err != nil {
+			return fmt.Errorf("box %q: %w", *box, err)
+		}
+	}
+	r, err := lab.LoadBox(*in, time.Duration(*hours*float64(time.Hour)), area)
 	if err != nil {
 		return err
 	}
@@ -104,11 +124,29 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	if *hook {
 		pts = r.Together(ctx, e)
 	} else {
-		pts = r.Kinematic(nil)
+		state := fusion.NewTrackFeatures(l, libs)
+		if *weight > 0 {
+			state.Weight = *weight
+		}
+		if *most > 0 {
+			state.Most = *most
+		}
+		if *least < 0 {
+			state.Least = *least
+		}
+		pts = r.Track(lab.Tracking{Mode: *tracker, Features: state, Eager: *eager, Oracle: *oracle, Tile: *tile, Close: cfg.Cut.Close})
+		if *alone {
+			fmt.Printf("%-24s %v  (%.0f s)\n", *name, lab.ScoreIdentity(r.Pairs(lab.Sources(pts))), time.Since(began).Seconds())
+			return ctx.Err()
+		}
 		hour := 0
-		past = r.Hindsight(pts)
+		if !*brief {
+			past = r.Hindsight(pts)
+		}
 		r.Fuse(ctx, e, pts, func(now float64) {
-			past.Look(now, e)
+			if past != nil {
+				past.Look(now, e)
+			}
 			if h := int(now-float64(r.Start.Unix())) / 3600; h > hour {
 				hour = h
 				fmt.Fprintf(os.Stderr, "%s: hour %d after %.0f s, a round looks at %d pieces, %d nodes, %d addresses\n", *name, h, time.Since(began).Seconds(),
@@ -128,7 +166,9 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 			return err
 		}
 	}
-	e.Doubt(0, *walk)
+	if !*brief {
+		e.Doubt(0, *walk)
+	}
 	if *examples != "" {
 		b, err := json.Marshal(r.Examples(pts, e, 60))
 		if err == nil {
@@ -172,6 +212,12 @@ func show(r *lab.Report) {
 		q := r.Lag["silent"][i]
 		fmt.Printf("  known near %4.0f min ago   tracker %.3f, fused %.3f; silent ones %.3f, %.3f\n", lab.Lags[i]/60, k[0].Near, k[1].Near, q[0].Near, q[1].Near)
 	}
+	for _, x := range r.Returns {
+		if x.True > 0 || x.Joined > 0 {
+			fmt.Printf("  back after %4.1f h       %5d, %5d joined again; %5d joins, %5d right\n", x.From, x.True, x.Kept, x.Joined, x.Right)
+		}
+	}
+	fmt.Printf("  remembered %.0f entities\n", r.Remembered)
 	fmt.Printf("  signals %+v  loose detections %+v\n  chances %v\n", r.Signals, r.Loose, r.Calibration)
 }
 

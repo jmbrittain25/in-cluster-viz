@@ -107,7 +107,9 @@ type track struct {
 	past      []entry
 	cut       bool // older entries were forgotten
 	belief    belief
-	fastest   float64 // highest speed that is sure
+	close     map[string]float64 // sources since the last point that nearly went elsewhere
+	features  FeatureState       // nil if the tracker does not estimate them
+	fastest   float64            // highest speed that is sure
 
 	// what crosses worked out last, and from what: it is asked far more often
 	// than the belief changes
@@ -361,11 +363,20 @@ func join(a, b *track) (keep, gone *track) {
 		a.belief[i] += b.belief[i]
 	}
 	a.belief.settle()
+	if a.features == nil {
+		a.features = b.features
+	} else if b.features != nil {
+		a.features.Join(b.features)
+	}
 	if a.address == "" {
 		a.address, a.system, a.name, a.strikes = b.address, b.system, b.name, 0
 	}
 	a.vouched = max(a.vouched, b.vouched)
 	a.sources, b.sources = append(a.sources, b.sources...), nil
+	for id, lead := range b.close {
+		a.doubt(id, lead, math.Inf(1))
+	}
+	b.close = nil
 	return a, b
 }
 
@@ -373,10 +384,11 @@ func join(a, b *track) (keep, gone *track) {
 func (t *track) point(e estimate, status string) feed.TrackPoint {
 	b, k := t.identity(&e)
 	g := e.merged()
-	p := feed.TrackPoint{Classes: b.guesses(), Name: t.name, Status: status, Hits: t.hits, Sources: t.sources}
+	p := feed.TrackPoint{Classes: b.guesses(), Name: t.name, Status: status, Hits: t.hits, Sources: t.sources, Close: t.close}
 	if t.address != "" {
 		p.Names = []string{t.address}
 	}
+	t.describe(&p)
 	p.ID, p.Kind, p.State = t.id, k, g.state(e.t)
 	if status != "dropped" {
 		ahead := []float64{5, 10, 20, 30}

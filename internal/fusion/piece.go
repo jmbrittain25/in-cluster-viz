@@ -296,9 +296,12 @@ type Cut struct {
 	Gap  [4]float64
 	Odd  float64 // squared distance of a hit from the prediction
 	Most int     // hits in one piece
+	// Close is how near the next best choice of the tracker must have been, if the
+	// tracker says so.
+	Close float64
 }
 
-var DefaultCut = Cut{Gap: [4]float64{400, 400, 1200, 240}, Odd: 25, Most: 400}
+var DefaultCut = Cut{Gap: [4]float64{400, 400, 1200, 240}, Odd: 25, Most: 400, Close: 1}
 
 // splitAt decides whether hit h opens a new piece after p.
 func (c *Cut) splitAt(p *Piece, h *Hit) bool {

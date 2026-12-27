@@ -63,7 +63,8 @@ func (c *Cutter) Track(tp *feed.TrackPoint) []*Piece {
 		}
 		was := p
 		if p != nil && h.Obs.T >= p.Hits[len(p.Hits)-1].Obs.T {
-			if c.cut.splitAt(p, h) {
+			lead, close := tp.Close[id]
+			if c.cut.splitAt(p, h) || close && lead < c.cut.Close {
 				p.done = true
 				mark() // a last time
 				p = nil

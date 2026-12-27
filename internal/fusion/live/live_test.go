@@ -52,7 +52,7 @@ func TestRunOnS3(t *testing.T) {
 	for i := range rec.Items {
 		put(in, *rec.Items[i].Header(), rec.Items[i].Value())
 	}
-	for _, p := range rec.Kinematic(nil) {
+	for _, p := range rec.Kinematic() {
 		put(out, feed.Header{ID: p.File, Feed: feed.Tracks, Available: time.UnixMilli(p.Issued)}, &p.TrackPoint)
 	}
 	for _, p := range []*feed.Publisher{in, out} {
