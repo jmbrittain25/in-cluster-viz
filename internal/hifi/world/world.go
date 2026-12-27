@@ -1,7 +1,6 @@
 package world
 
-// A STAND-IN with the final interface: entities go straight. The real one
-// replaces this file.
+// For now entities go straight; terrain, places and weather are the real ones.
 
 import (
 	"fmt"
@@ -19,12 +18,13 @@ type World struct {
 	entities []Entity
 	states   []State
 	sites    []Site
+	sky      *weather
 }
 
 func Defaults() Config { return Config{Scale: 1} }
 
 func New(cfg Config) (*World, error) {
-	w := &World{now: cfg.Start.UTC()}
+	w := &World{now: cfg.Start.UTC(), sites: loadPlaces().sites, sky: newWeather(cfg.Seed, cfg.Start.UTC())}
 	r := rand.New(rand.NewPCG(cfg.Seed, 1))
 	for i := range class.All {
 		c := &class.All[i]
@@ -51,20 +51,6 @@ func New(cfg Config) (*World, error) {
 			w.entities, w.states = append(w.entities, e), append(w.states, s)
 		}
 	}
-	box := func(e, n, wd, h float64) [][2]float64 {
-		return [][2]float64{{e - wd/2, n - h/2}, {e + wd/2, n - h/2}, {e + wd/2, n + h/2}, {e - wd/2, n + h/2}}
-	}
-	w.sites = []Site{
-		{Num: 0, ID: "P-01", Name: "Limassol port", Kind: Port, Lon: 33.01, Lat: 34.65, Radius: 1500,
-			Shapes: []Shape{{"land", box(0, 500, 3000, 1000), 0}, {"water", box(0, -500, 3000, 1000), 0}, {"quay", box(0, 20, 1200, 60), 3}, {"containers", box(100, 200, 400, 150), 12}},
-			Slots:  []Slot{{"berth", 0, -35, math.Pi / 2, 300}}},
-		{Num: 1, ID: "A-01", Name: "Larnaca airfield", Kind: Airfield, Lon: 33.625, Lat: 34.875, Radius: 1800,
-			Shapes: []Shape{{"runway", box(0, 0, 3000, 45), 0}, {"apron", box(300, 300, 600, 200), 0}, {"hangar", box(300, 450, 120, 60), 18}},
-			Slots:  []Slot{{"stand", 200, 300, 0, 70}}},
-		{Num: 2, ID: "G-01", Name: "Depot", Kind: Ground, Lon: 33.3, Lat: 35.1, Radius: 500,
-			Shapes: []Shape{{"yard", box(0, 0, 400, 300), 0}, {"building", box(0, 250, 100, 40), 8}},
-			Slots:  []Slot{{"parking", 0, 0, 0, 20}}},
-	}
 	return w, nil
 }
 
@@ -85,8 +71,5 @@ func (w *World) Step() {
 
 // Weather at a place, for any time near the run.
 func (w *World) Weather(lon, lat float64, t time.Time) Weather {
-	return Weather{Cloud: 0.2, SeaState: 2}
+	return w.sky.at(lon, lat, t, IsWater(lon, lat))
 }
-
-// IsWater reports whether a place is sea or a large lake.
-func IsWater(lon, lat float64) bool { return ground().isWater(lon, lat) }
