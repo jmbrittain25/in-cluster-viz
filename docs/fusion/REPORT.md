@@ -177,7 +177,7 @@ Purity is the share of an identity's detections that belong to its main entity. 
 always uses all looks of the identity; the rows differ in what was joined.
 
 Two more days, recorded with newer versions of the simulator, give the same picture: 0.57 and 0.59
-for the tracker, 0.66 and 0.68 joined on kinematics, 0.70 and 0.70 with features, 0.76 and 0.78 with
+for the tracker, 0.66 and 0.68 joined on kinematics, 0.70 and 0.70 with features, 0.76 and 0.77 with
 everything. In the last of them the order of IDs is shuffled, so nothing was read from that.
 
 ![Who gains](plots/groups.png)
