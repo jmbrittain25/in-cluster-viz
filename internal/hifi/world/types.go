@@ -56,15 +56,38 @@ type State struct {
 	Num        int
 	Domain     wire.Kind // where it is now: an aircraft on an apron is on the ground
 	Lon, Lat   float64
-	Alt        float64 // of its reference point, above sea level
-	Pos        geo.Vec3
+	Alt        float64  // of its reference point, above sea level
+	Pos        geo.Vec3 // the middle of the entity at ground, wheel or water level
 	VE, VN, VU float64
 	// Attitude in radians. Heading is of the nose, clockwise from north, and may
 	// differ from the course over ground. Pitch is nose up, Roll right side down.
 	Heading, Pitch, Roll float64
-	Phase                string // parked, taxi, takeoff, climb, cruise, descent, approach, landing, driving, halted, berthed, anchored, underway, fishing, patrol, loiter, dwell, ...
+	Phase                string // see Phases below
 	Site                 int    // index in Sites of the place it is at, or -1
 }
+
+// Phases, as written in State.Phase:
+//
+//	on the road   parked, driving, stopped (in traffic), off_road, setup (a radar
+//	              truck putting its mast up or down), halted (a radar truck that
+//	              stands in the field with its radar ON; no other class halts),
+//	              ramp (on a beach or slipway), swimming
+//	at sea        berthed, anchored, manoeuvring (in harbour), underway, fishing,
+//	              patrol, drifting (stopped at sea), moored (a seaplane at rest
+//	              on the water)
+//	in the air    parked, pushback (and starting engines), taxi, takeoff (from the
+//	              start of the run to 100 m), climb, cruise, descent, approach,
+//	              landing (from touchdown until it leaves the runway), hover,
+//	              training, loiter, patrol
+//	away          has left the region. Sensors must skip it: State.Away. It stands
+//	              at 30 W on the equator until it comes back over the edge.
+//
+// Engines run in every phase but parked, berthed, anchored and moored; ships there
+// keep their AIS and hotel load on.
+
+// Away reports whether the entity is outside the region, where it is not
+// simulated and nothing can see it.
+func (s *State) Away() bool { return s.Phase == "away" }
 
 // Speed is over ground, in m/s.
 func (s *State) Speed() float64 { return math.Hypot(s.VE, s.VN) }
@@ -134,21 +157,23 @@ type Site struct {
 	Kind     SiteKind
 	Lon, Lat float64
 	Alt      float64
-	Radius   float64 // of a circle around everything, metres
+	Radius   float64 // of a circle around everything but the anchorages, metres
 	Shapes   []Shape // later ones lie on top of earlier ones
 	Slots    []Slot
 }
 
 // Shape kinds: water, land, quay, breakwater, runway, taxiway, apron, road,
-// yard, building, hangar, tank, containers, crane, trees, field, wall.
+// yard, building, hangar, tank, containers, crane, trees, field, wall. Water and
+// land come first and agree with IsWater to 5 m within Radius.
 type Shape struct {
 	Kind   string
 	Poly   [][2]float64 // east, north; not closed
 	Height float64      // above the ground, metres
 }
 
-// Slot is where one entity can stand. Kinds: berth, anchorage, gate, stand,
-// helipad, parking, ramp (slipway for amphibians and seaplanes).
+// Slot is where the middle of one entity can stand. Kinds: berth, anchorage (off
+// the port, outside Radius), gate, stand, helipad, parking, ramp (above a slipway
+// for seaplanes).
 type Slot struct {
 	Kind      string
 	E, N      float64

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -54,8 +55,13 @@ func Open(cfg Config) (*Store, error) {
 	if cfg.AccessKey == "" {
 		creds = credentials.NewIAM("")
 	}
+	tr, err := minio.DefaultTransport(cfg.TLS)
+	if err != nil {
+		return nil, err
+	}
+	tr.MaxIdleConnsPerHost = 128 // a run is many small files, which are read side by side
 	c, err := minio.New(cfg.Endpoint, &minio.Options{Creds: creds, Secure: cfg.TLS, Region: cfg.Region,
-		BucketLookup: minio.BucketLookupPath})
+		BucketLookup: minio.BucketLookupPath, Transport: tr})
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +107,41 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 	}
 	defer o.Close()
 	return io.ReadAll(o)
+}
+
+// GetRange reads up to n bytes of an object from an offset, or its last n bytes
+// if the offset is negative. It also returns the size of the whole object. With
+// n zero it reads everything. It makes one request, without the goroutine that
+// Get costs.
+func (s *Store) GetRange(ctx context.Context, key string, from, n int64) ([]byte, int64, error) {
+	var opts minio.GetObjectOptions
+	if n > 0 {
+		end := from + n - 1
+		if from < 0 {
+			from, end = 0, -n
+		}
+		if err := opts.SetRange(from, end); err != nil {
+			return nil, 0, err
+		}
+	}
+	body, info, head, err := (minio.Core{Client: s.c}).GetObject(ctx, s.Bucket, key, opts)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer body.Close()
+	size := info.Size
+	if r := head.Get("Content-Range"); r != "" { // bytes 0-99/1234
+		fmt.Sscan(r[strings.LastIndexByte(r, '/')+1:], &size)
+	}
+	b := bytes.NewBuffer(make([]byte, 0, info.Size+512))
+	_, err = b.ReadFrom(body)
+	return b.Bytes(), size, err
+}
+
+// Modified tells when an object was last written.
+func (s *Store) Modified(ctx context.Context, key string) (time.Time, error) {
+	o, err := s.c.StatObject(ctx, s.Bucket, key, minio.StatObjectOptions{})
+	return o.LastModified, err
 }
 
 func IsMissing(err error) bool {

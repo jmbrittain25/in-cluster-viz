@@ -212,6 +212,11 @@ type Report struct {
 	Status   string   `json:"status,omitempty"` // such as under way using engine
 	Length   float64  `json:"length_m,omitempty"`
 	Beam     float64  `json:"beam_m,omitempty"`
+	// Aircraft measure height by air pressure against the standard atmosphere.
+	// Position.Alt is geometric (GNSS) if AltSource says so, else that pressure
+	// altitude, which can be wrong by hundreds of metres.
+	PressureAlt float64 `json:"pressure_altitude_m,omitempty"`
+	AltSource   string  `json:"altitude_source,omitempty"` // geometric or barometric
 }
 
 // TrackPoint is one track file: what the tracker believed about one track at

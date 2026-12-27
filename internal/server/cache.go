@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -96,4 +97,14 @@ func fetch[T any](ctx context.Context, c *cache, key string, make func() (val T,
 			return none, err
 		}
 	}
+}
+
+// each runs f for every number below n, some at a time, and stops at an error.
+func each(ctx context.Context, n, wide int, f func(ctx context.Context, i int) error) error {
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(wide)
+	for i := range n {
+		g.Go(func() error { return f(ctx, i) })
+	}
+	return g.Wait()
 }
