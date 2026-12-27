@@ -2,6 +2,7 @@ package classify
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,8 +16,9 @@ import (
 
 // TestDumpObjects writes, for docs/hifi/checks/reports.py, every true object of
 // every image that the imagery system takes in some days, and whether it was
-// found: the files of a run do not hold what was missed. It only runs if
-// REPORTS_DUMP names a directory.
+// found: the files of a run do not hold what was missed. The classification files
+// themselves go to classified.jsonl, each with what it really is, so that days of
+// images need not be drawn. It only runs if REPORTS_DUMP names a directory.
 func TestDumpObjects(t *testing.T) {
 	dir := os.Getenv("REPORTS_DUMP")
 	if dir == "" {
@@ -31,6 +33,17 @@ func TestDumpObjects(t *testing.T) {
 	defer out.Flush()
 	out.Write([]string{"image", "kind", "target", "gsd", "resolution", "km2", "entity", "class", "length", "width", "visible", "contrast", "moving", "expected", "found"})
 
+	files, err := os.Create(filepath.Join(dir, "classified.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	type row struct {
+		File   json.RawMessage `json:"file"`
+		Note   string          `json:"note"`
+		Object *hifi.Object    `json:"object"`
+	}
+
 	cfg := world.Defaults()
 	cfg.Seed, cfg.Start = 1, start
 	w, err := world.New(cfg)
@@ -44,10 +57,21 @@ func TestDumpObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	im, err := imagery.New(env, imagery.Defaults(), func(s hifi.Shot, _ hifi.Emit) {
-		found := map[string]bool{}
+		found, truly := map[string]bool{}, map[string]*hifi.Object{}
+		for i := range s.Objects {
+			truly[s.Objects[i].Entity] = &s.Objects[i]
+		}
 		c.Image(s, func(it hifi.Item) {
+			b, err := it.Data()
+			r := row{File: b, Note: it.Note}
 			for _, e := range it.Entities {
-				found[e] = true
+				found[e], r.Object = true, truly[e]
+			}
+			if err == nil {
+				err = json.NewEncoder(files).Encode(r)
+			}
+			if err != nil {
+				t.Fatal(err)
 			}
 		})
 		l := &look{Shot: s, sar: s.Image.Kind == "sar", res: max(s.Image.GSD, s.Image.Resolution)}

@@ -7,6 +7,7 @@ second for a few) and differentiates them itself. The coast in the maps comes fr
 the embedded water mask, the roads and lanes from places.json.gz."""
 import collections, gzip, json, os, sys
 import numpy as np
+from PIL import Image
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -16,7 +17,6 @@ src = sys.argv[1]
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../..")
 data, out = root + "/internal/hifi/world/data/", root + "/docs/hifi/plots/world/"
 BLUE, ORANGE, AQUA, INK, SOFT, GRID = "#257de0", "#f47230", "#00b894", "#191919", "#666666", "#e4e4e4"
-DOMAIN = {1: ("air", AQUA), 2: ("sea", BLUE), 3: ("ground", ORANGE)}
 plt.rcParams.update({"font.size": 9, "axes.edgecolor": "#bbbbbb", "axes.labelcolor": SOFT, "text.color": INK, "xtick.color": SOFT, "ytick.color": SOFT, "axes.titlesize": 10,
                      "axes.titlelocation": "left", "axes.spines.top": False, "axes.spines.right": False, "axes.grid": False, "savefig.dpi": 150, "lines.linewidth": 1.5})
 COLS = "sec num dom phase site lon lat alt ve vn vu hdg pitch roll".split()
@@ -46,9 +46,11 @@ def kind_codes():
 DOMAIN = kind_codes()
 
 
-def save(f, name):
-    f.savefig(out + name, facecolor="white")
+def save(f, name, dpi=150):
+    f.savefig(out + name, dpi=dpi, facecolor="white")
     plt.close(f)
+    # 96 colours are plenty here and keep the files small.
+    Image.open(out + name).convert("RGB").quantize(96, kmeans=3, dither=Image.Dither.NONE).save(out + name, optimize=True, dpi=(dpi, dpi))
     print(name, os.path.getsize(out + name) >> 10, "kB")
 
 
@@ -92,7 +94,7 @@ def tracks():
             a.annotate(p["Name"], (p["Lon"], p["Lat"]), (6, 3), textcoords="offset points", fontsize=8, clip_on=True)
     a.set(xlim=(31.4, 33), ylim=(29.95, 31.9), xlabel="longitude, degrees", ylabel="latitude, degrees")
     a.set_title("Merchant ships between Damietta, Port Said and the Suez Canal")
-    save(f, "tracks.png")
+    save(f, "tracks.png", 125)
 
 
 SHAPE = {"water": "#dbe9f8", "land": "#f0ece3", "quay": "#c4c0b8", "breakwater": "#8f897e", "yard": "#ddd8cc", "road": "#a8a49c", "crane": "#f2a600", "containers": "#c9705f", "tank": "#ffffff", "building": "#b3a598",
@@ -133,7 +135,7 @@ def draw(a, p, t, box):
         a.add_patch(plt.Polygon([c + d * u * L + r * v * w for u, v in o], fc=DOMAIN[int(s[2])][1], ec=INK, lw=.3, zorder=5))
         n += 1
     a.set(xlim=box[:2], ylim=box[2:], aspect=1, xlabel="metres east", ylabel="metres north")
-    a.set_title(f"{p['Name']} {p['Kind'] if p['Kind'] != 'ground' else ''}: {n} there")
+    a.set_title(p["Name"] + (" " + p["Kind"] if p["Kind"] != "ground" else "") + f", entities here: {n}")
 
 
 def layouts():
@@ -143,11 +145,10 @@ def layouts():
     f, ax = plt.subplots(2, 3, figsize=(15, 10), constrained_layout=True)
     h = by["port", "Haifa"]
     todo = [(h, (-2300, 2300, -2300, 2300)), (by["port", "Port Said East"], (-2300, 2300, -2300, 2300)), (h, (-300, 800, -1400, -300)),
-            (by["airfield", "Larnaca"], (-1500, 1500, -1500, 1500)), (by["airfield", "Athens"], (-1150, -150, -950, 50)), (g, (-g["Radius"], g["Radius"], -g["Radius"], g["Radius"]))]
+            (by["airfield", "Larnaca"], (-1500, 1500, -1500, 1500)), (by["airfield", "Athens"], (-2600, 2600, -2600, 2600)), (g, (-g["Radius"], g["Radius"], -g["Radius"], g["Radius"]))]
     for a, (p, b) in zip(ax.flat, todo):
         draw(a, p, t, b)
-    ax.flat[2].set_title("Haifa port, detail: " + ax.flat[2].get_title().split(": ")[1])
-    ax.flat[4].set_title("Athens airfield, detail: " + ax.flat[4].get_title().split(": ")[1])
+    ax.flat[2].set_title("Haifa port, detail: " + ax.flat[2].get_title("left").split(", ")[1])
     f.legend(handles=[plt.Rectangle((0, 0), 1, 1, fc=c) for _, c in DOMAIN.values()] + [plt.Rectangle((0, 0), 1, 1, fc="none", ec="#8a8a8a")],
              labels=[f"entity, domain {n} now" for n, _ in DOMAIN.values()] + ["slot"], loc="outside lower center", ncol=4, frameon=False)
     save(f, "sites.png")
@@ -287,9 +288,9 @@ def limits():
             la = np.radians(s[:, 6])
             # Positions are single precision (0.1 to 0.3 m): use 10 s baselines.
             q = 10
-            x, y = s[::q, 5] * 111320 * np.cos(la[::q]), s[::q, 6] * 111132
-            k = ok[::q][1:] & ok[::q][:-1]
-            sp = np.hypot(np.diff(x), np.diff(y)) / q
+            p, co = s[::q, 5:7], np.cos(la[::q])
+            k = ok[::q][1:] & ok[::q][:-1] & (np.diff(s[::q, 0]) < 15)
+            sp = np.hypot(np.diff(p[:, 0]) * 111320 * (co[1:] + co[:-1]) / 2, np.diff(p[:, 1]) * 111132) / np.diff(s[::q, 0])
             v.append(sp[k & (sp < 1000)])
             u = np.hypot(s[:, 8], s[:, 9])
             k = ok[1:] & ok[:-1] & (s[1:, 0] - s[:-1, 0] < 1.5)

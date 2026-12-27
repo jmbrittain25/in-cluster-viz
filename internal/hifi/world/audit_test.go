@@ -100,9 +100,11 @@ func audit(w *World, seconds int) (worst, map[string]int) {
 
 // waterWithin reports whether there is water (or land) within d metres.
 func waterWithin(lon, lat, d float64, want bool) bool {
-	for _, q := range [5][2]float64{{}, {-d, 0}, {d, 0}, {0, -d}, {0, d}} {
-		if x, y := geo.Step(lon, lat, q[0], q[1]); IsWater(x, y) == want {
-			return true
+	for r := 0.0; r <= d; r += d / 4 {
+		for a := 0.0; a < 2*math.Pi; a += math.Pi / 8 {
+			if x, y := geo.Step(lon, lat, r*math.Sin(a), r*math.Cos(a)); IsWater(x, y) == want {
+				return true
+			}
 		}
 	}
 	return false

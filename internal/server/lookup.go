@@ -688,7 +688,8 @@ func (s *Server) loadDataset(w http.ResponseWriter, r *http.Request) error {
 	if _, err := feed.ReadClock(r.Context(), s.obj, in.Prefix); err == nil {
 		// A run of the simulator: the watcher starts over with one it does not know.
 		in.Name = path.Base(in.Prefix)
-		if err := s.st.ForgetRun(r.Context(), in.Name); err != nil {
+		ctx := context.WithoutCancel(r.Context())
+		if err := errors.Join(s.st.Delete(ctx, in.Name), s.st.ForgetRun(ctx, in.Name)); err != nil {
 			return err
 		}
 		w.Header().Set("Content-Type", "application/json")

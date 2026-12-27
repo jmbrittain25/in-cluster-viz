@@ -15,7 +15,8 @@ go run ./cmd/sim feed-tracker -feeds mti -in runs/demo/in -out runs/demo/kinemat
 go run ./cmd/fusion run -in runs/demo/in -tracks runs/demo/kinematic -out runs/demo/fusion
 ```
 
-With containers, `RUN=demo docker compose --profile fusion up -d` starts the last two.
+With containers, `RUN=demo docker compose -f compose.hifi.yaml --profile fusion up -d` starts
+the simulator, both programs and the map.
 The `S3_*` and `AWS_*` variables say where the bucket is, as for every other program here.
 
 **With your own tracker**, leave out the second command and give its output prefix as

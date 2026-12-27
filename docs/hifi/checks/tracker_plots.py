@@ -102,13 +102,13 @@ def plot_errors(run, out):
     ok, s, e, n2, sig = run.errors(pr.entity.values, pr.t.values, pr.lon.values, pr.lat.values, pr.alt.values, pr["cov"])
     pr["err"], pr["sig"], pr["m"], pr["ok"] = np.hypot(e[:, 0], e[:, 1]), sig, ((pr.t - pr.t0) / 60).round(), ok
     for d in DOMAINS:
-        g = pr[pr.ok & (pr.domain == d)].groupby("m")
+        g = pr[pr.ok & (pr.domain == d) & pr.m.isin([2, 5, 10, 15] if d == "air" else [5, 10, 20, 30])].groupby("m")
         rms = g.err.apply(lambda v: np.sqrt(np.mean(np.minimum(v, np.quantile(v, .99)) ** 2)))
         rms = rms[g.size() > 50]
         axes[2].plot(rms.index, rms / 1000, "o-", color=COLOR[d], lw=2, ms=5)
         c = g.sig.apply(lambda v: np.sqrt(np.mean(v**2)))[rms.index]
         axes[2].plot(c.index, c / 1000, "--", color=COLOR[d], lw=1.2)
-    axes[2].legend([plt.Line2D([], [], color=SOFT, marker="o", ms=5, lw=2), plt.Line2D([], [], color=SOFT, ls="--")], ["true error, rms", "stated sigma"], loc="upper left")
+    axes[2].legend([plt.Line2D([], [], color=SOFT, marker="o", ms=5, lw=2), plt.Line2D([], [], color=SOFT, ls="--")], ["true error, rms", "stated sigma"], loc="lower right")
     axes[2].set(xlabel="Minutes ahead", ylabel="Horizontal, km", title="Projected positions", yscale="log")
     for a in axes:
         grid(a)

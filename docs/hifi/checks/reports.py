@@ -2,14 +2,15 @@
 """Checks the self reports and the image classifications of a run against the truth.
 
     . ./.env.dev
-    go run ./cmd/sim hifi -run runs/reports-check -duration 24h -speed 0 -fresh
+    go run ./cmd/sim hifi -run runs/reports-check -duration 12h -speed 0 -fresh
     mkdir -p /tmp/reports
     REPORTS_DUMP=/tmp/reports go test -run Dump ./internal/hifi/selfreport ./internal/hifi/classify
     python3 docs/hifi/checks/reports.py runs/reports-check /tmp/reports
 
 It reads the files as a tracker would and joins them with truth/links and
 truth/states; what a run cannot show (missed objects, unheard ships) comes from
-the dump of the second command. Needs numpy, matplotlib and pyarrow.
+the dump of the second command, and so do three days of classification files,
+which would else need hours of drawing images. Needs numpy, matplotlib and pyarrow.
 """
 import json, os, sys
 from collections import Counter, defaultdict
@@ -88,7 +89,8 @@ def save(fig, name):
     plt.close(fig)
 
 
-reports, classified = feed("self_reports"), feed("classification")
+reports = feed("self_reports")
+classified = [json.loads(x) for x in open(DUMP / "classified.jsonl")]
 entities = {e["id"]: e for e in json.loads(read(ROOT + "truth/entities.json"))}
 links = defaultdict(list)
 t = table("links", ["id", "feed", "entity", "note"]).to_pydict()
@@ -181,9 +183,9 @@ if moored:
     lon0, lat0 = round(lon0 * 600000) / 600000, round(lat0 * 600000) / 600000
     e, n = metres(lon0, lat0, np.array([r["position"]["lon"] for r in v]), np.array([r["position"]["lat"] for r in v]))
     fine = metres(lon0, lat0, lon0 + 1 / 600000, lat0 + 1 / 600000)
-    lim = 1.5
-    ax[1].set_xticks(np.arange(-20, 21) * fine[0], minor=True); ax[1].set_yticks(np.arange(-20, 21) * fine[1], minor=True)
-    ax[1].grid(which="minor", color=GRID, lw=0.6); ax[1].grid(which="major", visible=False)
+    lim = 4
+    ax[1].set_xticks(np.arange(-30, 31) * fine[0], minor=True); ax[1].set_yticks(np.arange(-30, 31) * fine[1], minor=True)
+    ax[1].grid(which="minor", color=GRID, lw=0.4); ax[1].grid(which="major", visible=False)
     ax[1].scatter(e, n, s=30, color=BLUE, edgecolor="white", lw=0.8, zorder=3)
     ax[1].set(xlim=(-lim, lim), ylim=(-lim, lim), aspect="equal", xlabel="east (m)", ylabel="north (m)", title=f"One moored ship, {len(v)} reports, close up:\npositions sit on the grid of 1/10,000 minute")
 for k, col, lab in (("geometric", BLUE, "GNSS height"), ("barometric", ORANGE, "pressure altitude only")):
@@ -279,24 +281,23 @@ if not classified:
 ORDER = [e for e in dict.fromkeys(e["class"] for e in entities.values())]
 conf = np.zeros((len(ORDER), len(ORDER)))
 first_said, first_right, sure, real = [], [], [], []
-length_error, d2c = [], []
+length_error, d2c, d2m = [], [], []
 notes, per_image = Counter(), Counter()
-for c in classified:
-    e, note = links[c["id"]][0]
+for x in classified:
+    c, note, o = x["file"], x["note"], x["object"]
+    e = o["Entity"] if o else ""
     notes[note or "found"] += 1
     sure.append(c["confidence"]); real.append(e != "")
     per_image[c["image"]] += note == "false_alarm"
     if e == "" or note:
         continue
     k = c["classes"][0]
-    right = k["name"] == entities[e]["class"]
-    conf[ORDER.index(entities[e]["class"]), ORDER.index(k["name"])] += 1
+    right = k["name"] == o["Class"]
+    conf[ORDER.index(o["Class"]), ORDER.index(k["name"])] += 1
     first_said.append(k["probability"]); first_right.append(right)
-    length_error.append((c["length_m"] - entities[e]["length_m"], c["sensor"], entities[e]["length_m"]))
-    tr = true_at(e, seconds(c["collected"]))
-    if tr and tr[3] < 0.3 and np.hypot(S["ve"][tr[4]], S["vn"][tr[4]]) < 0.5:
-        x = np.array(metres(tr[0], tr[1], c["position"]["lon"], c["position"]["lat"]))
-        d2c.append(x @ np.linalg.solve(local_cov(c["position"])[:2, :2], x))
+    length_error.append((c["length_m"] - o["Length"], c["sensor"], o["Length"]))
+    x = np.array(metres(o["Lon"], o["Lat"], c["position"]["lon"], c["position"]["lat"]))
+    (d2c if o["Moving"] < 1 else d2m).append(x @ np.linalg.solve(local_cov(c["position"])[:2, :2], x))
 first_said, first_right, sure, real = map(np.array, (first_said, first_right, sure, real))
 check("classification files: " + ", ".join(sorted(notes)), "few duplicates and splits", ", ".join(str(notes[k]) for k in sorted(notes)))
 check("images with files; false alarms in each", "some", f"{len(per_image)}; {np.mean(list(per_image.values())):.2f}")
@@ -306,11 +307,14 @@ at80 = (sure > 0.7) & (sure < 0.9)
 check(f"files with confidence 0.7 to 0.9 ({at80.sum()})", f"{sure[at80].mean():.2f} real", f"{real[at80].mean():.2f} real")
 check(f"position of things at rest: mean squared error over stated ({len(d2c)})", "2.00", f"{np.mean(d2c):.2f}")
 
+if d2m:
+    check(f"position of moving things ({len(d2m)}): outside the stated 95 % ellipse", "many: SAR displaces them", f"{100*np.mean(np.array(d2m) > 5.991):.0f} %")
+
 dump = np.genfromtxt(DUMP / "objects.csv", delimiter=",", names=True, dtype=None, encoding=None)
 clear = (dump["visible"] > 0.95)
 res = np.maximum(dump["gsd"], dump["resolution"])
 size = np.sqrt(dump["length"] * dump["width"]) / res
-found = dump["found"].astype(str) == "true"
+found = np.char.lower(dump["found"].astype(str)) == "true"
 fig, ax = plt.subplots(1, 2, figsize=(11, 3.9), sharey=True)
 edges = np.array([0.5, 0.8, 1.2, 1.8, 2.5, 3.5, 5, 8, 14, 30, 80, 200, 600])
 for a, kind, col in ((ax[0], "optical", BLUE), (ax[1], "sar", ORANGE)):

@@ -165,7 +165,7 @@ th { color: var(--soft); font-weight: 500; }
 details summary { cursor: pointer; color: var(--soft); margin: 14px 0 6px; }
 .scroll { max-height: 260px; overflow: auto; }
 
-#toast { position: fixed; z-index: 2000; left: 50%; top: 64px; transform: translateX(-50%); padding: 8px 14px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
+#toast { position: fixed; z-index: 2000; left: 50%; top: 104px; transform: translateX(-50%); padding: 8px 14px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
 [hidden] { display: none !important; }
 
 @media (max-width: 1360px) { #counts .less { display: none; } }
