@@ -143,7 +143,7 @@ func (m *measured) ground(rng float64) geo.Vec3 {
 	above := func(w float64) float64 {
 		lon, lat, alt := geo.FromECEF(at(w))
 		if world.IsWater(lon, lat) {
-			return alt - e.Sea*m.surface
+			return alt - world.Height(lon, lat) - e.Sea*m.surface // lakes lie higher than the sea
 		}
 		return alt - world.Height(lon, lat) - e.Terrain*m.surface
 	}

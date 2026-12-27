@@ -118,8 +118,6 @@ One minute of dwells. Footprints stretch at low grazing angles.
   noise, a ship 82%. Do not read length from a single look.
 - Range and Doppler ambiguities count as resolved. There are no range walk, rain
   echoes, jamming or wind turbines.
-- The world gives lakes in the mountains a height of 0 m, so places at their
-  shores can be wrong.
 - The NEES of the run uses only minutes of nearly even motion, because the truth is
   saved once a minute. The dump, with exact truth for all, gives 0.953, 0.963 and
   0.965 within 95%.
