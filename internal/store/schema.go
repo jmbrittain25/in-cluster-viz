@@ -246,6 +246,7 @@ func schema() []string {
 			dataset LowCardinality(String), t DateTime('UTC'), fault LowCardinality(String), id String
 		) ENGINE = ReplacingMergeTree ORDER BY (dataset, fault, id, t)`,
 	}
+	out = append(out, itemsSchema...)
 	out = append(out, total("cells_minute", "toStartOfMinute", MinuteLevel)...)
 	out = append(out, total("cells_hour", "toStartOfHour", MinuteLevel)...)
 	out = append(out, sixHours("cells_six_hours", "cells_hour")...)

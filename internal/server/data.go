@@ -37,6 +37,8 @@ const cachedTrail = 15 * time.Minute
 type data struct {
 	st    *store.Store
 	stale time.Duration // how old a track report may be and still be shown
+	// runStale is the same for runs of the simulator.
+	runStale time.Duration
 
 	mu    sync.Mutex
 	plans map[string]*plan
@@ -158,6 +160,13 @@ func (p *plan) tasksAt(at time.Time, back, ahead time.Duration, actual bool) []r
 
 func order(p render.Phase) int { return [3]int{0, 2, 1}[p] }
 
+func (d *data) staleFor(set *store.Dataset) time.Duration {
+	if set.Run && d.runStale > 0 {
+		return d.runStale
+	}
+	return d.stale
+}
+
 // tracksAt returns the tracks as known at a moment, moved along the tracker's
 // own projection from the last report to that moment. With once set, the moment
 // is only passed by, and what it needs from the database is not kept.
@@ -166,7 +175,7 @@ func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time, o
 	known := at
 	if set.Status != "live" && at.After(set.To) {
 		known = set.To
-	} else if now := time.Now(); at.After(now) {
+	} else if now := time.Now(); !set.Run && at.After(now) { // simulated time may be ahead of ours
 		known = now.Truncate(2 * time.Second)
 	}
 	key := fmt.Sprintf("tracks|%s|%d|%d", set.Key(), at.UnixMilli(), known.UnixMilli())
@@ -175,13 +184,24 @@ func (d *data) tracksAt(ctx context.Context, set *store.Dataset, at time.Time, o
 		if err != nil {
 			return nil, 0, 0, err
 		}
+		if set.Run {
+			// The tracker of a run says what it takes a track for, and when it is over.
+			notes, err := d.st.TrackNotes(ctx, set.Name, store.Window{From: known.Add(-d.staleFor(set)), To: known})
+			if err != nil {
+				return nil, 0, 0, err
+			}
+			ts = slices.DeleteFunc(ts, func(t store.Track) bool { return notes[t.ID].Status == "dropped" })
+			for i := range ts {
+				ts[i].Note = notes[ts[i].ID]
+			}
+		}
 		keep := ts[:0]
 		for _, t := range ts {
 			last := t.T
 			if n := len(t.Projected); n > 0 {
 				last = t.Projected[n-1].T
 			}
-			if at.Sub(last) > d.stale {
+			if at.Sub(last) > d.staleFor(set) {
 				continue // further ahead than the tracker looked
 			}
 			moveTo(&t, at)
@@ -221,7 +241,7 @@ func own(ts []store.Track, at time.Time) int {
 // newest picks each track's latest report known at a moment. Reports come from
 // the cache in blocks, so that scrubbing does not ask the database each time.
 func (d *data) newest(ctx context.Context, set *store.Dataset, at time.Time, once bool) ([]store.Track, error) {
-	from := at.Add(-d.stale)
+	from := at.Add(-d.staleFor(set))
 	if many, err := d.crowded(ctx, set, from, at); err != nil {
 		return nil, err
 	} else if many {
@@ -506,7 +526,7 @@ func (d *data) trailHour(ctx context.Context, set *store.Dataset, hour time.Time
 			return nil, 0, 0, err
 		}
 		ttl := lasting(set)
-		if set.Status == "loading" || (set.Status == "live" && time.Since(hour) < 62*time.Minute) {
+		if set.Status == "loading" || set.Growing() && set.To.Sub(hour) < 2*time.Hour || (set.Status == "live" && time.Since(hour) < 62*time.Minute) {
 			ttl = 20 * time.Second // the last few minutes come from where the track is now
 		}
 		size := 0
@@ -524,7 +544,7 @@ func (d *data) reports(ctx context.Context, set *store.Dataset, block time.Time)
 			return nil, 0, 0, err
 		}
 		ttl := lasting(set)
-		if set.Status == "loading" || (set.Status == "live" && time.Since(block) < store.Block+2*time.Minute) {
+		if set.Status == "loading" || set.Growing() && set.To.Sub(block) < time.Hour || (set.Status == "live" && time.Since(block) < store.Block+2*time.Minute) {
 			ttl = 3 * time.Second // more may be on the way
 		}
 		size := 0
@@ -586,6 +606,10 @@ func (d *data) truthAt(ctx context.Context, set *store.Dataset, at time.Time, ki
 		return nil, nil
 	}
 	key := fmt.Sprintf("truth|%s|%d|%v", set.Key(), at.UnixMilli(), kinds)
+	ttl := 10 * time.Minute
+	if set.Growing() {
+		ttl = 5 * time.Second // more of it is written every minute or so
+	}
 	return fetch(ctx, d.cache, key, func() ([]render.Object, int, time.Duration, error) {
 		ts, err := d.st.TruthAt(ctx, set.Name, at, kinds)
 		if err != nil {
@@ -597,6 +621,6 @@ func (d *data) truthAt(ctx context.Context, set *store.Dataset, at time.Time, ki
 			lon, lat := geo.Step(t.Lon, t.Lat, float64(t.VE)*dt, float64(t.VN)*dt)
 			out[i] = render.Object{ID: t.Object, Kind: t.Kind, Lon: lon, Lat: lat, Alt: t.Alt, VE: t.VE, VN: t.VN}
 		}
-		return out, 100 * len(out), 10 * time.Minute, nil
+		return out, 100 * len(out), ttl, nil
 	})
 }
