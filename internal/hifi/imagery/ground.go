@@ -1,8 +1,10 @@
 package imagery
 
 import (
+	"cmp"
 	"math"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/world"
 )
@@ -27,6 +29,7 @@ type layout struct {
 	floats []part // held up in the air, such as the arm of a crane
 	things []thing
 	covers []world.Shape // where people have built
+	fence  [][2]float64  // around all of that but the roads
 }
 
 // box2 is a rectangle on the ground: middle, unit vector along, half sizes.
@@ -86,6 +89,16 @@ func newLayout(st *world.Site, f *frame) *layout {
 			l.parts = append(l.parts, part{poly: s.Poly, mat: scrub, alb: 0.17, solid: true})
 		}
 	}
+	// Within the fence there are no fields: mown grass on an airfield, bare
+	// ground elsewhere.
+	l.fence = hull(l.covers, 45)
+	if len(l.fence) > 2 {
+		m, alb := soil, float32(0.19)
+		if st.Kind == world.Airfield {
+			m, alb = grass, 0.155
+		}
+		l.parts = append(l.parts, part{poly: l.fence, profile: decal, mat: m, alb: alb, only: true, over: scrub})
+	}
 	l.fields()
 	for i, s := range st.Shapes {
 		if s.Kind != "land" && len(s.Poly) > 2 {
@@ -93,6 +106,41 @@ func newLayout(st *world.Site, f *frame) *layout {
 		}
 	}
 	return l
+}
+
+// hull is the convex outline of everything but roads and walls, moved outwards.
+func hull(shapes []world.Shape, out float64) [][2]float64 {
+	var p [][2]float64
+	for _, s := range shapes {
+		if s.Kind == "road" || s.Kind == "wall" || s.Kind == "breakwater" || s.Kind == "trees" {
+			continue
+		}
+		for _, v := range s.Poly {
+			for _, d := range [4][2]float64{{out, out}, {out, -out}, {-out, out}, {-out, -out}} {
+				p = append(p, [2]float64{v[0] + d[0], v[1] + d[1]})
+			}
+		}
+	}
+	slices.SortFunc(p, func(a, b [2]float64) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) })
+	var o [][2]float64
+	for range 2 { // the lower side from left to right, then the upper one back
+		from := len(o)
+		for _, v := range p {
+			for len(o) > from+1 {
+				a, b := o[len(o)-2], o[len(o)-1]
+				if (b[0]-a[0])*(v[1]-a[1])-(b[1]-a[1])*(v[0]-a[0]) > 0 {
+					break
+				}
+				o = o[:len(o)-1]
+			}
+			o = append(o, v)
+		}
+		if len(o) > 0 {
+			o = o[:len(o)-1]
+		}
+		slices.Reverse(p)
+	}
+	return o
 }
 
 func (l *layout) add(b *body) {
@@ -180,6 +228,9 @@ func (l *layout) plot(b *body, w, h float64, r *rand.Rand, town float64) {
 
 // natural tells whether a place is open ground: not built on, not under water.
 func (l *layout) natural(e, n, margin float64) bool {
+	if inside(l.fence, e, n) {
+		return false
+	}
 	for _, s := range l.covers {
 		for _, d := range [5][2]float64{{0, 0}, {margin, 0}, {-margin, 0}, {0, margin}, {0, -margin}} {
 			if inside(s.Poly, e+d[0], n+d[1]) {
