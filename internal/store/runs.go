@@ -176,10 +176,12 @@ func (s *Store) UsedBy(ctx context.Context, dataset, item string) ([]TrackFile, 
 // TrackNote is what labels say about a track.
 type TrackNote struct{ Class, Name, Status string }
 
-// TrackNotes gives the newest note of every track with a point in a window.
+// TrackNotes gives the newest note of every track with a point in a window. The
+// newest is the one issued last: the point that ends a track has the time of its
+// last measurement, which is before that of the point that said it was coasting.
 func (s *Store) TrackNotes(ctx context.Context, dataset string, w Window) (map[string]TrackNote, error) {
-	rows, err := s.Conn.Query(ctx, fmt.Sprintf(`SELECT track, toString(argMax(class, t)), argMax(name, t), toString(argMax(status, t)) FROM track_files
-		WHERE dataset = %s AND t >= %s AND t <= %s AND issued <= %[3]s GROUP BY track`, quote(dataset), ts(w.From), ts(w.To)))
+	rows, err := s.Conn.Query(ctx, fmt.Sprintf(`SELECT track, toString(argMax(class, (issued, status = 'dropped'))), argMax(name, (issued, status = 'dropped')), toString(argMax(status, (issued, status = 'dropped'))) FROM track_files
+		WHERE dataset = %s AND (t >= %s OR issued >= %[2]s) AND t <= %[3]s AND issued <= %[3]s GROUP BY track`, quote(dataset), ts(w.From), ts(w.To)))
 	if err != nil {
 		return nil, err
 	}
