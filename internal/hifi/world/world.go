@@ -235,7 +235,7 @@ func (w *World) begin(m *mover, st *State, t float64) {
 // the middle of the Atlantic.
 func (w *World) vanish(st *State) {
 	st.Lon, st.Lat, st.Alt, st.Heading, st.Pitch, st.Roll = -30, 0, 0, 0, 0, 0
-	st.Site = -1
+	st.Site, st.Phase = -1, "away"
 }
 
 func phaseOf(name string) phase {

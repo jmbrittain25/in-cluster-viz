@@ -127,7 +127,13 @@ func (m *measured) profile(r *rand.Rand) profiled {
 
 	o := profiled{}
 	o.Bandwidth, o.Resolution, o.BinSpacing, o.Window, o.Noise = m.mode.Bandwidth, res*windowWidth, bin, window, db(noise)
-	first, last := extent(power, noise, 3, int(math.Ceil(gaps[m.d.Mode]/bin)))
+	all := -float64(size) * noise
+	for _, v := range power {
+		all += v
+	}
+	// Decks of a ship in the ground mode lie further apart than parts of vehicles.
+	gap := max(gaps[m.d.Mode], min(60, likelyLength(max(0, all)/gain)/4))
+	first, last := extent(power, noise, 3, int(math.Ceil(gap/bin)))
 	mid := float64(first+last) / 2
 	long := float64(last-first+1) * bin
 	o.RefBin, o.offset = mid, (mid-ref)*bin
@@ -149,13 +155,15 @@ func (m *measured) profile(r *rand.Rand) profiled {
 // gaps are metres without an echo that may lie within one target.
 var gaps = [3]float64{4, 60, 15}
 
+// likelyLength goes by strength: ships reflect more the longer they are, about
+// 20 dBsm at 22 m and 40 dBsm at 220 m in this simulation.
+func likelyLength(rcs float64) float64 { return min(300, 2.2*math.Sqrt(rcs)) }
+
 // offSigma is how far the middle of what a radar sees may lie from the middle of
 // the target in range. One end often stays below the noise or behind the rest,
-// so strength counts too: ships reflect more the longer they are, about 20 dBsm
-// at 22 m and 40 dBsm at 220 m in this simulation.
+// so strength counts too.
 func offSigma(rcs, long float64) float64 {
-	likely := min(300, 2.2*math.Sqrt(rcs))
-	x := max(long, likely)
+	x := max(long, likelyLength(rcs))
 	return 0.5 + 0.17*min(x, 40) + 0.04*max(0, x-40)
 }
 
