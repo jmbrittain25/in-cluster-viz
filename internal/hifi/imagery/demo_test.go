@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,6 +197,60 @@ func TestDump(t *testing.T) {
 			s := tryScene(kind, st, 3072, 0.5, 100, 28, 30, 155, map[string]float64{"port": 0, "field": 0.35}[name])
 			fill(s)
 			save(name+"-"+kind, s)
+		}
+	}
+}
+
+// TestDumpSites draws real sites with something in every slot:
+// IMAGERY_SITES=P-01,A-05 IMAGERY_OUT=/tmp/x go test -run DumpSites
+func TestDumpSites(t *testing.T) {
+	dir, ids := os.Getenv("IMAGERY_OUT"), os.Getenv("IMAGERY_SITES")
+	if dir == "" || ids == "" {
+		t.Skip("only when asked for")
+	}
+	env := testEnv(t, 1)
+	sats := []*sat{{Plane: Defaults().SAR[0]}}
+	for _, st := range env.World.Sites() {
+		if !strings.Contains(ids, st.ID) {
+			continue
+		}
+		for _, kind := range []string{optical, sar} {
+			at := st
+			lon, lat := st.Lon, st.Lat
+			s := tryScene(kind, &at, 3072, 0.5, 98, 28, 30, 155, 0)
+			at.Lon, at.Lat = lon, lat
+			aim := aims(&at, sats)[0]
+			s.frame = newFrame(lon, lat, aim[0], aim[1], 3072, 0.5)
+			if kind == sar {
+				s.turn(s.look.bearing + math.Pi)
+			}
+			pos := s.look.pos
+			for i, sl := range st.Slots {
+				pool := map[string][]string{"berth": {"container_ship", "bulk_carrier", "tanker", "ferry", "fishing_boat"}, "gate": {"airliner"}, "stand": {"fighter", "business_jet", "turboprop"},
+					"helipad": {"helicopter"}, "parking": {"car", "box_truck", "tractor_trailer", "pickup"}, "ramp": {"amphibious_vehicle"}, "anchorage": {"tanker"}}[sl.Kind]
+				for k := range pool {
+					if id := pool[(k+i)%len(pool)]; class.Get(id).Length <= sl.MaxLength {
+						a := put(s, i, id, sl.E, sl.N, sl.Heading/geo.Deg, 0)
+						// The test's sensor stands over another place.
+						a.State.Pos, a.Lon, a.Lat = geo.ToECEF(33.3, 35, 0), 33.3, 35
+						break
+					}
+				}
+			}
+			s.look.pos = pos
+			start := time.Now()
+			l := newLayout(s.site, &s.frame)
+			took := time.Since(start)
+			b, err := s.file(s.describe(feed.Header{ID: st.ID}, &task{}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Log(st.ID, st.Name, kind, "layout", took, len(l.parts), "parts, in all", time.Since(start), len(b)>>10, "kB")
+			os.WriteFile(filepath.Join(dir, st.ID+"-"+kind+".tif"), b, 0o644)
+			m, _ := geotiff.Preview(b, 1600, nil)
+			f, _ := os.Create(filepath.Join(dir, st.ID+"-"+kind+".png"))
+			png.Encode(f, m)
+			f.Close()
 		}
 	}
 }

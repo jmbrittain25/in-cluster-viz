@@ -6,9 +6,11 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/hifi"
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/imagery/geotiff"
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/world"
 )
@@ -230,5 +232,54 @@ func TestFile(t *testing.T) {
 		if m, err := geotiff.Decode(b); err != nil || m.Width != 512 {
 			t.Error(err)
 		}
+	}
+}
+
+// The same settings give the same tasks and images; an image is ready when due.
+func TestSystemRepeats(t *testing.T) {
+	run := func() (out []string) {
+		env := testEnv(t, 1)
+		c := Defaults()
+		for _, p := range [][]Plane{c.Optical, c.SAR} {
+			for i := range p {
+				p[i].Pixels = 256
+			}
+		}
+		s, err := New(env, c, func(h hifi.Shot, _ hifi.Emit) {
+			b, _ := json.Marshal([]any{h.Image, h.Objects, h.Clutter})
+			out = append(out, string(b))
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		drawn := 0
+		// The world stands still here: only the clock of the system moves.
+		for now := env.Start; now.Before(env.Start.Add(12 * time.Hour)); now = now.Add(time.Second) {
+			for _, k := range s.plan.step(now) {
+				b, _ := taskItem(k, now).Data()
+				out = append(out, string(b))
+			}
+			for _, k := range s.plan.due(now) {
+				s.take(k, func(it hifi.Item) {
+					if it.Header.Available.Before(it.Header.Collected.Add(10 * time.Minute)) {
+						t.Errorf("%s comes %v after its image", it.Header.ID, it.Header.Available.Sub(it.Header.Collected))
+					}
+					if drawn++; drawn < 4 {
+						b, err := it.Data()
+						if err != nil {
+							t.Error(err)
+						}
+						out = append(out, string(b))
+					}
+				})
+			}
+		}
+		if drawn < 10 {
+			t.Errorf("only %d images", drawn)
+		}
+		return out
+	}
+	if a, b := run(), run(); !slices.Equal(a, b) {
+		t.Error("two runs differ")
 	}
 }
