@@ -57,7 +57,7 @@ func main() {
 			err = os.WriteFile(*out, b, 0o644)
 		}
 	case "learn":
-		err = learn(fs, os.Args[2:])
+		err = learn(ctx, fs, os.Args[2:])
 	case "eval":
 		err = eval(ctx, fs, os.Args[2:])
 	default:

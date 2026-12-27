@@ -16,13 +16,17 @@ import (
 type Node struct {
 	ID   string
 	Dom  wire.Kind
-	A, B Kin // at its start and at its end
-	Ev   Evidence
-	Size int // hits, as a measure of weight
+	A, B Kin      // at its start and at its end
+	Ev   Evidence // own and heard
+	Size int      // hits, as a measure of weight
 
-	Piece *Piece
-	Image *Sighting
-	hint  *Node // the piece that the tracker had before it in the same track
+	Piece  *Piece
+	Image  *Sighting
+	Prints []Print // emitters heard while it was seen
+	Loose  []*Hit  // detections around that time that no track had taken
+	own    Evidence
+	heard  Evidence
+	hint   *Node // the piece that the tracker had before it in the same track
 
 	self    float64 // log evidence on its own
 	place   float64 // log density of things like it here, per m² and (m/s)²
@@ -45,9 +49,14 @@ type edge struct {
 // Stream is what one address reported: positions with an identity.
 type Stream struct {
 	ID      string // system and address
+	First   string // its first file
 	Reports []Kin
 	Ev      Evidence
 	Dom     wire.Kind
+	Prints  []Print
+	Loose   []*Hit
+	said    Evidence
+	heard   Evidence
 	self    float64
 	ent     *Entity
 	fitting []*Node // nodes that fit
@@ -70,10 +79,9 @@ type Entity struct {
 	ID     string
 	Nodes  []*Node // in order of time
 	Stream *Stream
-	Fixed  Evidence // of nodes that were forgotten, and of signals
 	score  float64
-	dirty  bool
-	moved  int // the sweep that last changed it
+	dirty  bool // score is out of date
+	moved  int  // the sweep that last changed it
 }
 
 // Graph holds all hypotheses that are open and the current best choice.
@@ -87,6 +95,7 @@ type Graph struct {
 	first    float64
 	starts   *starts
 	Use      Uses
+	prints   *prints
 	seq      int
 	sweeps   int
 }
@@ -100,7 +109,7 @@ type Uses struct {
 }
 
 func NewGraph(l *Learned, u Uses) *Graph {
-	return &Graph{L: l, prior: l.Prior(), Streams: map[string]*Stream{}, Entities: map[*Entity]bool{}, starts: newStarts(), Use: u}
+	return &Graph{L: l, prior: l.Prior(), Streams: map[string]*Stream{}, Entities: map[*Entity]bool{}, starts: newStarts(), Use: u, prints: newPrints()}
 }
 
 const (
@@ -304,6 +313,7 @@ func (g *Graph) Connect(changed []*Node) {
 		}
 	}
 	for n := range touched {
+		n.ent.dirty = true
 		slices.SortFunc(n.preds, func(a, b edge) int { return cmp.Or(cmp.Compare(b.kin, a.kin), cmp.Compare(a.from.ID, b.from.ID)) })
 		n.preds = slices.DeleteFunc(n.preds, func(e edge) bool { return e.from.gone })
 		if len(n.preds) > maxPreds {
@@ -407,17 +417,18 @@ func (s *Stream) dom(n *Node) wire.Kind {
 }
 
 // Report adds reports of one address, in any order.
-func (g *Graph) Report(id string, dom wire.Kind, reports []Kin, ev Evidence) *Stream {
+func (g *Graph) Report(id, first string, dom wire.Kind, reports []Kin, ev Evidence) *Stream {
 	s := g.Streams[id]
 	if s == nil {
-		s = &Stream{ID: id, Dom: dom, Ev: NewEvidence()}
+		s = &Stream{ID: id, First: first, Dom: dom, Ev: NewEvidence(), heard: NewEvidence(), said: NewEvidence()}
 		g.Streams[id] = s
 		g.alone(nil, s)
 	}
 	s.Reports = append(s.Reports, reports...)
 	slices.SortFunc(s.Reports, func(a, b Kin) int { return cmp.Compare(a.T, b.T) })
 	if ev != nil {
-		s.Ev = ev
+		s.said = ev
+		s.Ev = sum(s.said, s.heard)
 	}
 	s.self = logSum(s.Ev, g.prior)
 	s.version++
@@ -560,7 +571,7 @@ func (g *Graph) worth(a, b *span, s *Stream) float64 {
 			nodes = slices.Concat(a.nodes, b.nodes)
 		}
 	}
-	v := g.kinematics(nodes, s)
+	v := g.kinematics(nodes, s) + g.fingerprints(nodes, s)
 	if g.Use.Features && na+nb > 0 && (na+nb > 1 || s != nil) {
 		sum := NewEvidence()
 		copy(sum, a.ev)
@@ -582,4 +593,16 @@ func (g *Graph) worth(a, b *span, s *Stream) float64 {
 		v += g.L.Feature * clamp(logSum(sum, g.prior)-self, -maxFeature*joins, maxFeature*joins)
 	}
 	return v
+}
+
+// standing is the worth of an entity as it is now.
+func (g *Graph) standing(e *Entity) float64 {
+	if e.dirty {
+		s := g.spanOf(e.Nodes)
+		e.score, e.dirty = 0, false
+		if len(e.Nodes) > 0 {
+			e.score = g.worth(&s, nil, e.Stream)
+		}
+	}
+	return e.score
 }

@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+
+	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/class"
 )
 
 // Identity says how well detections were given lasting identities. Each true
@@ -107,4 +109,47 @@ func ScoreIdentity(pairs [][2]string) Identity {
 	s.Purity = float64(pure) / float64(max(1, s.Given))
 	s.Whole = float64(whole) / float64(max(1, s.Detections))
 	return s
+}
+
+// Groups splits the entities by domain, and by whether they ever reported
+// themselves within the recording.
+func (r *Recording) Groups() map[string]string {
+	told := map[string]bool{}
+	for i := range r.Items {
+		if it := &r.Items[i]; it.Report != nil {
+			for _, e := range it.Entities {
+				told[e] = true
+			}
+		}
+	}
+	o := map[string]string{}
+	for id, b := range r.Beings {
+		c := class.Get(b.Class)
+		g := c.Kind.String()
+		if c.Also != 0 {
+			g = "cross-domain"
+		}
+		if told[id] {
+			g += ", reports"
+		} else {
+			g += ", silent"
+		}
+		o[id] = g
+	}
+	return o
+}
+
+// ByGroup scores the detections of each group on their own.
+func ByGroup(pairs [][2]string, groups map[string]string) map[string]Identity {
+	split := map[string][][2]string{}
+	for _, p := range pairs {
+		if g := groups[p[0]]; g != "" {
+			split[g] = append(split[g], p)
+		}
+	}
+	o := map[string]Identity{}
+	for g, p := range split {
+		o[g] = ScoreIdentity(p)
+	}
+	return o
 }

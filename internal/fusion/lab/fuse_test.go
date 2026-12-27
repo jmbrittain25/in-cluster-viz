@@ -35,7 +35,7 @@ func TestAblation(t *testing.T) {
 			cfg := fusion.DefaultConfig()
 			cfg.Uses = c.u
 			e := fusion.NewEngine(cfg, fusion.Trained(), fusion.Physics())
-			r.Fuse(e, pts, nil)
+			r.Fuse(t.Context(), e, pts, nil)
 			t.Logf("%-18s %v (%.0f s)", c.name, ScoreIdentity(r.Pairs(Entities(e))), time.Since(a).Seconds())
 		})
 	}

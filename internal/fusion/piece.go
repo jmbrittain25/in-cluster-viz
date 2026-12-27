@@ -25,6 +25,7 @@ type Hit struct {
 	course  float64  // when the look was taken
 	ev      Evidence // of the look, once it was used
 	arrived float64
+	bogus   float64 // probability of a false alarm, by the gate
 }
 
 func seconds(t time.Time) float64 { return float64(t.UnixMilli()) / 1000 }
@@ -65,6 +66,7 @@ type Piece struct {
 	Speed float64
 	done  bool // no more hits will come
 	steps []Step
+	tip   Kin // of a plain filter over the hits, to judge the next one
 }
 
 func (p *Piece) Start() *Kin { return &p.Path[0] }
@@ -278,16 +280,42 @@ func (c *Cut) splitAt(p *Piece, h *Hit) bool {
 	if dt > c.Gap[p.Kind] || len(p.Hits) >= c.Most {
 		return true
 	}
-	if len(p.steps) == 0 {
-		return false
-	}
-	k := p.steps[len(p.steps)-1].Post.Predict(h.Obs.T, within[p.Kind])
+	k := p.tip.Predict(h.Obs.T, within[p.Kind])
 	_, d2 := k.Update(&h.Obs)
 	return d2 > c.Odd
+}
+
+// lead brings the plain filter up to date with hit i, the newest.
+func (p *Piece) lead(i int) {
+	o := &p.Hits[i].Obs
+	if i == 0 {
+		p.tip = Begin(o, startSpeed[p.Kind])
+		return
+	}
+	p.tip = p.tip.Predict(o.T, within[p.Kind])
+	p.tip.Update(o)
 }
 
 // Finish brings path and evidence up to date with the hits.
 func (p *Piece) Finish(libs Libraries, tu Tune) {
 	p.follow()
 	p.weigh(libs, tu)
+}
+
+// Around is the state at a time, and how far that is from the nearest hit.
+func (p *Piece) Around(t float64) (k Kin, wait float64, ok bool) {
+	n := len(p.Path)
+	if n == 0 {
+		return k, 0, false
+	}
+	i := sort.Search(n, func(i int) bool { return p.Path[i].T >= t })
+	switch {
+	case i == n:
+		wait = t - p.Path[n-1].T
+		return p.End().Predict(t, within[p.Kind]), wait, true
+	case i == 0:
+		wait = p.Path[0].T - t
+		return p.Start().Back(t, within[p.Kind]), wait, true
+	}
+	return p.At(t), min(t-p.Path[i-1].T, p.Path[i].T-t), true
 }

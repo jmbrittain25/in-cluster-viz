@@ -17,6 +17,8 @@ type Labelled struct {
 	Class  string
 }
 
+const window = 9 * 3600 // seconds of each run that the weights are learned from: more only takes longer
+
 // Learn fits what the kinematics, the waiting times and the weights of the
 // evidence should be. Each run is a set of nodes over one time span that ended
 // at end. It starts from l and says what it found.
@@ -152,6 +154,11 @@ func Learn(l *Learned, runs [][]Labelled, ends []float64, say func(string, ...an
 		g := NewGraph(&o, Uses{Features: true})
 		var ns []*Node
 		truth := map[*Node]string{}
+		begin := math.Inf(1)
+		for _, n := range run {
+			begin = min(begin, n.A.T)
+		}
+		run = slices.DeleteFunc(slices.Clone(run), func(n Labelled) bool { return n.A.T > begin+window })
 		for _, n := range run {
 			m := *n.Node // a fresh copy: other graphs hold the original
 			m.preds, m.succs, m.ent = nil, nil, nil

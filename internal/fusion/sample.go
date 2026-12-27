@@ -181,7 +181,7 @@ func (g *Graph) relink(n *Node, temperature float64, r *rand.Rand) bool {
 	}
 	// What is there now comes first, so that ties change nothing. Worths are
 	// against leaving the other entity as it is.
-	now := option{a: e.Nodes, sa: e.Stream, worth: g.worth(&head, &rest, e.Stream)}
+	now := option{a: e.Nodes, sa: e.Stream, worth: g.standing(e)}
 	all = append(all, choice{now, nil})
 	if at > 0 {
 		add(g.streams(nil, &head, nil, &rest, nil, e.Stream, nil), nil)
@@ -193,7 +193,7 @@ func (g *Graph) relink(n *Node, temperature float64, r *rand.Rand) bool {
 		}
 		k := slices.Index(o.Nodes, p.from) + 1
 		oh, or := g.spanOf(o.Nodes[:k]), g.spanOf(o.Nodes[k:])
-		base := g.worth(&oh, &or, o.Stream)
+		base := g.standing(o)
 		var opts []option
 		opts = g.streams(opts, &oh, &rest, &head, &or, e.Stream, o.Stream)
 		if len(or.nodes) > 0 && len(head.nodes) > 0 {
@@ -233,8 +233,7 @@ func (g *Graph) move(n *Node, temperature float64, r *rand.Rand) bool {
 	}
 	left := slices.Delete(slices.Clone(e.Nodes), at, at+1)
 	ls, one, none := g.spanOf(left), g.spanOf([]*Node{n}), g.spanOf(nil)
-	full := g.spanOf(e.Nodes)
-	o := []option{{a: e.Nodes, sa: e.Stream, worth: g.worth(&full, nil, e.Stream)}}
+	o := []option{{a: e.Nodes, sa: e.Stream, worth: g.standing(e)}}
 	to := []*Entity{nil}
 	without := 0.0
 	if len(left) > 0 {
@@ -256,8 +255,8 @@ func (g *Graph) move(n *Node, temperature float64, r *rand.Rand) bool {
 			return
 		}
 		with := slices.Insert(slices.Clone(x.Nodes), k, n)
-		was, is := g.spanOf(x.Nodes), g.spanOf(with)
-		w := g.worth(&is, &none, x.Stream) - g.worth(&was, nil, x.Stream) + without
+		is := g.spanOf(with)
+		w := g.worth(&is, &none, x.Stream) - g.standing(x) + without
 		o = append(o, option{a: left, b: with, sa: e.Stream, sb: x.Stream, worth: w})
 		to = append(to, x)
 	}
@@ -287,7 +286,7 @@ func (g *Graph) placeStream(s *Stream, temperature float64, r *rand.Rand) bool {
 	now := 0.0
 	bare := 0.0
 	if len(e.Nodes) > 0 {
-		now, bare = g.worth(&mine, nil, s), g.worth(&mine, nil, nil)
+		now, bare = g.standing(e), g.worth(&mine, nil, nil)
 	}
 	o := []option{{a: e.Nodes, sa: s, worth: now}}
 	to := []*Entity{nil}
@@ -303,7 +302,7 @@ func (g *Graph) placeStream(s *Stream, temperature float64, r *rand.Rand) bool {
 		}
 		seen[x] = true
 		sp := g.spanOf(x.Nodes)
-		was := g.worth(&sp, nil, x.Stream)
+		was := g.standing(x)
 		is := g.worth(&sp, nil, s)
 		if x.Stream == nil {
 			o = append(o, option{a: e.Nodes, b: x.Nodes, sb: s, worth: bare + is - was})
@@ -375,7 +374,7 @@ func (g *Graph) Sweep(nodes []*Node, streams []*Stream, temperature float64, r *
 			if n.gone {
 				continue
 			}
-			n.counts[n.before()]++
+			n.counts[n.Before()]++
 			n.draws++
 		}
 		for _, s := range streams {
@@ -388,10 +387,19 @@ func (g *Graph) Sweep(nodes []*Node, streams []*Stream, temperature float64, r *
 	return changes
 }
 
-// before is the node that comes before n in its entity, or nil.
-func (n *Node) before() *Node {
+// Before is the node that comes before n in its entity, or nil.
+func (n *Node) Before() *Node {
 	if i := slices.Index(n.ent.Nodes, n); i > 0 {
 		return n.ent.Nodes[i-1]
 	}
 	return nil
+}
+
+// Chance is how sure the match of a node with the one before it is, or that it
+// has none before it, by the last walk that counted.
+func (n *Node) Chance() (p float64, known bool) {
+	if n.draws == 0 {
+		return 0, false
+	}
+	return float64(n.counts[n.Before()]) / float64(n.draws), true
 }

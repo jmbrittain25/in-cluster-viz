@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"runtime"
 	"slices"
+	"sync"
 
 	"golang.org/x/sync/errgroup"
 
@@ -46,11 +47,15 @@ type Engine struct {
 	lastOf  map[string]*Node // by track, the node of its newest piece
 	reports map[string][]*feed.Report
 	images  []*feed.Classified
+	signals []*Heard
+	loose   []*Hit
+	Matched []Attached // interceptions that found their carrier
+	rounds  int
 	rnd     *rand.Rand
 }
 
 func NewEngine(cfg Config, l *Learned, libs Libraries) *Engine {
-	return &Engine{Config: cfg, Learned: l, Libs: libs, Graph: NewGraph(l, cfg.Uses), cutter: NewCutter(cfg.Cut),
+	return &Engine{Config: cfg, Learned: l, Libs: libs, Graph: NewGraph(l, cfg.Uses), cutter: NewCutter(cfg.Cut, l.Gate),
 		changed: map[*Piece]bool{}, nodes: map[*Piece]*Node{}, lastOf: map[string]*Node{}, reports: map[string][]*feed.Report{},
 		rnd: rand.New(rand.NewPCG(cfg.Seed, 99))}
 }
@@ -89,6 +94,13 @@ func (e *Engine) Add(v any) {
 		e.Advance(seconds(v.Available))
 		if e.Uses.Images {
 			e.images = append(e.images, v)
+		}
+	case *feed.Signal:
+		e.Advance(seconds(v.Available))
+		if e.Uses.Signals {
+			h := e.Learned.hear(v)
+			e.signals = append(e.signals, h)
+			e.Graph.prints.add(h.print)
 		}
 	}
 }
@@ -131,7 +143,8 @@ func (e *Engine) Round() {
 			e.lastOf[p.Track] = n
 			e.nodes[p] = n
 		}
-		n.Dom, n.A, n.B, n.Ev, n.Size = p.Kind, *p.Start(), *p.End(), p.Ev, len(p.Hits)
+		n.Dom, n.A, n.B, n.own, n.Size = p.Kind, *p.Start(), *p.End(), p.Ev, len(p.Hits)
+		n.Ev = sum(n.own, n.heard)
 		if n.ent == nil {
 			g.Add(n)
 		}
@@ -145,7 +158,7 @@ func (e *Engine) Round() {
 		if Water(s.Position.Lon, s.Position.Lat, [3]float64{100, 0, 100}) < 0.5 {
 			dom = wire.Ground
 		}
-		n := &Node{ID: c.ID, Image: s, Dom: dom, A: s.Position, B: s.Position, Ev: ev, Size: 1}
+		n := &Node{ID: c.ID, Image: s, Dom: dom, A: s.Position, B: s.Position, Ev: ev, own: ev, Size: 1}
 		g.Add(n)
 		fresh = append(fresh, n)
 	}
@@ -162,7 +175,7 @@ func (e *Engine) Round() {
 		for _, r := range rs {
 			ks = append(ks, ReportState(r))
 		}
-		s := g.Report(k, wire.ParseKind(rs[0].Domain), ks, ReportEvidence(rs[len(rs)-1]))
+		s := g.Report(k, rs[0].ID, wire.ParseKind(rs[0].Domain), ks, ReportEvidence(rs[len(rs)-1]))
 		streams = append(streams, s)
 		heard[s] = ks[0].T
 		for _, x := range ks {
@@ -171,12 +184,16 @@ func (e *Engine) Round() {
 		g.Match(s, g.Nodes)
 	}
 	clear(e.reports)
+	isFresh := map[*Node]bool{}
+	for _, n := range fresh {
+		isFresh[n] = true
+	}
 	if len(fresh) > 0 {
 		for _, k := range sortedKeys(g.Streams) {
 			if s := g.Streams[k]; heard[s] == 0 {
 				was := len(s.fitting)
 				g.Match(s, fresh)
-				if len(s.fitting) != was {
+				if len(s.fitting) != was || slices.ContainsFunc(s.fitting, func(n *Node) bool { return isFresh[n] }) {
 					streams = append(streams, s)
 				}
 			}
@@ -215,6 +232,43 @@ func (e *Engine) Round() {
 		e.Trace(len(pieces), len(work), len(streams))
 	}
 	e.think(work, streams, e.Draws, false)
+	e.attach()
+}
+
+// attach finds an entity for what has no chain of its own.
+func (e *Engine) attach() {
+	g := e.Graph
+	if e.Uses.Signals {
+		if e.rounds%12 == 0 {
+			g.prints.learn(e.rnd)
+		}
+		b := map[*Entity][]float64{}
+		for _, x := range g.sorted() {
+			b[x] = nil
+		}
+		var mu sync.Mutex
+		beliefs := func(x *Entity) []float64 {
+			mu.Lock()
+			v := b[x]
+			mu.Unlock()
+			if v == nil {
+				v = g.Beliefs(x).Class
+				mu.Lock()
+				b[x] = v
+				mu.Unlock()
+			}
+			return v
+		}
+		var done []Attached
+		e.signals, done = g.Hear(e.signals, beliefs)
+		e.Matched = append(e.Matched, done...)
+	}
+	// Tracks take their time to claim detections.
+	e.loose = append(e.loose, e.cutter.Unclaimed(e.now-1200)...)
+	if e.rounds%3 == 0 {
+		e.loose = g.Collect(e.loose)
+	}
+	e.rounds++
 }
 
 // think walks at temperature one, to leave dead ends, and then settles.

@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"math"
+	"os"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
@@ -77,12 +78,16 @@ type Learned struct {
 	Hint      float64 `json:"hint"`
 	// ClassPrior is the share of each class among pieces of tracks; empty: all alike.
 	ClassPrior []float64 `json:"class_prior,omitempty"`
-	Tune       Tune      `json:"tune"`
+	// Emitters are the shares of the classes among those that carry an emitter.
+	Emitters map[string][]float64 `json:"emitters,omitempty"`
+	Strays   float64              `json:"strays"` // how many more things there are that no entity explains
+	Gate     *GateModel           `json:"gate,omitempty"`
+	Tune     Tune                 `json:"tune"`
 }
 
 // Untrained is where learning starts: judgement only.
 func Untrained() *Learned {
-	l := &Learned{Note: "judgement, no data", Kinematic: 1, Feature: 1, Hint: 2, Tune: DefaultTune}
+	l := &Learned{Note: "judgement, no data", Kinematic: 1, Feature: 1, Hint: 2, Strays: 10, Tune: DefaultTune}
 	for d := range 4 {
 		for g := range gapBins {
 			w := []float64{2, 2, 2, 1, 1, 1, 1, 1, 1, 1}
@@ -116,6 +121,16 @@ func Trained() *Learned {
 		return Untrained()
 	}
 	return l
+}
+
+// ReadLearned reads learned numbers from a file.
+func ReadLearned(path string) (*Learned, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	l := new(Learned)
+	return l, json.Unmarshal(b, l)
 }
 
 // Prior over cells, with what was learned of the classes.

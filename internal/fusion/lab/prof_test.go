@@ -29,6 +29,6 @@ func TestSpeed(t *testing.T) {
 		}
 	}
 	e := fusion.NewEngine(cfg, fusion.Trained(), fusion.Physics())
-	r.Fuse(e, pts, nil)
+	r.Fuse(t.Context(), e, pts, nil)
 	t.Logf("%v (%.0f s)", ScoreIdentity(r.Pairs(Entities(e))), time.Since(a).Seconds())
 }

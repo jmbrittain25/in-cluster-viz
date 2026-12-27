@@ -13,24 +13,6 @@ import (
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 )
 
-// At gives the true place at a time, between the minutes.
-func (r *Recording) At(b *Being, t float64) (lon, lat float64, ok bool) {
-	x := (t - float64(r.Start.Unix())) / 60
-	i := int(x)
-	if x < 0 || i+1 >= len(b.States) {
-		return 0, 0, false
-	}
-	// Cubic through both places and speeds.
-	f := x - float64(i)
-	a, c := &b.States[i], &b.States[i+1]
-	de, dn := geo.Offset(a.Lon, a.Lat, c.Lon, c.Lat)
-	h := func(d, v0, v1 float64) float64 {
-		return d*(3*f*f-2*f*f*f) + 60*v0*(f-2*f*f+f*f*f) + 60*v1*(f*f*f-f*f)
-	}
-	lon, lat = geo.Step(a.Lon, a.Lat, h(de, float64(a.VE), float64(c.VE)), h(dn, float64(a.VN), float64(c.VN)))
-	return lon, lat, true
-}
-
 // TestPieces checks pieces, their smoothing and their evidence against the truth.
 func TestPieces(t *testing.T) {
 	path := os.Getenv("LAB_RECORDING")
@@ -42,7 +24,7 @@ func TestPieces(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := map[string]string{}
-	cut := fusion.NewCutter(fusion.DefaultCut)
+	cut := fusion.NewCutter(fusion.DefaultCut, fusion.Trained().Gate)
 	for i := range r.Items {
 		if d := r.Items[i].Detection; d != nil {
 			cut.Detect(d)

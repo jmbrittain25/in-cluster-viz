@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/jmbrittain25/in-cluster-viz/internal/feedtracker"
 	"github.com/jmbrittain25/in-cluster-viz/internal/fusion"
 	"github.com/jmbrittain25/in-cluster-viz/internal/fusion/lab"
 )
@@ -42,8 +43,11 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 	cfg := fusion.DefaultConfig()
 	fs.Float64Var(&cfg.Cut.Odd, "odd", cfg.Cut.Odd, "cut tracks where a hit is this far off (squared sigmas)")
 	gap := fs.Float64("gap", 1, "factor on the gaps at which tracks are cut")
+	out := fs.String("o", "", "file for the results as JSON")
+	walk := fs.Int("walk", 30, "sweeps to estimate how sure matches are")
 	name := fs.String("name", "", "label of the result")
 	l := fusion.Trained()
+	fs.Float64Var(&l.Strays, "strays", l.Strays, "how many more things there are that no entity explains")
 	model := fs.String("learned", "", "learned numbers to use, instead of those that come with the program")
 	fs.Float64Var(&l.Hint, "hint", l.Hint, "weight of the tracker's own links")
 	fs.Float64Var(&l.Feature, "feature", l.Feature, "weight of features")
@@ -76,21 +80,36 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		r.Cut(time.Duration(*hours * float64(time.Hour)))
 	}
 	pts := r.Kinematic(nil)
-	fmt.Printf("%-24s %v\n", "tracker alone", lab.ScoreIdentity(r.Pairs(sources(pts))))
 	began := time.Now()
 	e := fusion.NewEngine(cfg, l, fusion.Physics())
-	r.Fuse(e, pts, nil)
-	fmt.Printf("%-24s %v  (%.0f s)\n", *name, lab.ScoreIdentity(r.Pairs(lab.Entities(e))), time.Since(began).Seconds())
-	pieces := map[string]string{}
-	for _, n := range e.Graph.Nodes {
-		if n.Piece != nil {
-			for _, h := range n.Piece.Hits {
-				pieces[h.ID] = n.ID
-			}
+	r.Fuse(ctx, e, pts, nil)
+	e.Doubt(0, *walk)
+	rep := lab.Measure(r, pts, e)
+	rep.Name, rep.Seconds = *name, time.Since(began).Seconds()
+	show(rep)
+	if *out != "" {
+		b, err := json.MarshalIndent(rep, "", " ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(*out, b, 0o644); err != nil {
+			return err
 		}
 	}
-	fmt.Printf("%-24s %v\n", "  pieces", lab.ScoreIdentity(r.Pairs(pieces)))
 	return ctx.Err()
 }
 
-func sources(p []feedtracker.Point) map[string]string { return lab.Sources(p) }
+func show(r *lab.Report) {
+	fmt.Printf("%-24s %v\n", "tracker alone", r.Tracker)
+	fmt.Printf("%-24s %v  (%.0f s)\n", r.Name, r.Fused, r.Seconds)
+	fmt.Printf("%-24s %v\n", "  pieces", r.Pieces)
+	for _, g := range slices.Sorted(maps.Keys(r.FusedGroups)) {
+		b, a := r.TrackerGroups[g], r.FusedGroups[g]
+		k := r.Known[g]
+		fmt.Printf("  %-22s %4d entities %6d detections  F1 %.3f to %.3f  purity %.3f to %.3f  ids/entity %.2f to %.2f  known near %.2f to %.2f\n",
+			g, a.Entities, a.Detections, b.F1, a.F1, b.Purity, a.Purity, b.PerEntity, a.PerEntity, k[0].Near, k[1].Near)
+	}
+	fmt.Printf("  place, all               tracker %+v\n                           fused   %+v\n", r.Known["all"][0], r.Known["all"][1])
+	fmt.Printf("  class                    tracker %+v\n                           fused   %+v\n", r.TrackClass, r.Class)
+	fmt.Printf("  signals %+v  loose detections %+v\n  chances %v\n", r.Signals, r.Loose, r.Calibration)
+}

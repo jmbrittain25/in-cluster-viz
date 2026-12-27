@@ -92,7 +92,7 @@ func logSum(e Evidence, prior Evidence) float64 {
 	}
 	s := 0.0
 	for i := range e {
-		if d := e[i] + prior[i] - m; d > -30 {
+		if d := e[i] + prior[i] - m; d > -14 { // the rest adds less than one in ten thousand
 			s += math.Exp(d)
 		}
 	}

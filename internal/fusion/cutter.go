@@ -16,24 +16,31 @@ type Cutter struct {
 	hits  map[string]*Hit // detections that no track has claimed yet
 	open  map[string]*Piece
 	parts map[string]int
+	gate  *GateModel
 }
 
-func NewCutter(c Cut) *Cutter {
-	return &Cutter{cut: c, hits: map[string]*Hit{}, open: map[string]*Piece{}, parts: map[string]int{}}
+func NewCutter(c Cut, gate *GateModel) *Cutter {
+	return &Cutter{cut: c, hits: map[string]*Hit{}, open: map[string]*Piece{}, parts: map[string]int{}, gate: gate}
 }
 
 // Detect remembers a detection until a track claims it.
-func (c *Cutter) Detect(d *feed.Detection) { c.hits[d.ID] = NewHit(d) }
+func (c *Cutter) Detect(d *feed.Detection) {
+	h := NewHit(d)
+	h.bogus = c.gate.Prob(GateFeatures(d, h.Water))
+	c.hits[d.ID] = h
+}
 
-// Forget drops detections that arrived before t and that no track wanted.
-func (c *Cutter) Forget(t float64) (n int) {
-	for id, h := range c.hits {
-		if h.arrived < t {
+// Unclaimed takes out the detections that arrived before t and that no track
+// wanted until now.
+func (c *Cutter) Unclaimed(t float64) []*Hit {
+	var o []*Hit
+	for _, id := range sortedKeys(c.hits) {
+		if h := c.hits[id]; h.arrived < t {
+			o = append(o, h)
 			delete(c.hits, id)
-			n++
 		}
 	}
-	return n
+	return o
 }
 
 // Track takes one track point and returns the pieces that it changed.
@@ -51,10 +58,10 @@ func (c *Cutter) Track(tp *feed.TrackPoint) []*Piece {
 			continue // not a detection, or claimed already
 		}
 		delete(c.hits, id)
+		if h.bogus > 0.95 {
+			continue
+		}
 		if p != nil && h.Obs.T >= p.Hits[len(p.Hits)-1].Obs.T {
-			if p.steps == nil || p.steps[len(p.steps)-1].Post.T < p.Hits[len(p.Hits)-1].Obs.T {
-				p.follow()
-			}
 			if c.cut.splitAt(p, h) {
 				p.done = true
 				p = nil
@@ -95,7 +102,11 @@ func (p *Piece) insert(h *Hit) {
 	p.Hits = append(p.Hits, nil)
 	copy(p.Hits[i+1:], p.Hits[i:])
 	p.Hits[i] = h
-	if i < len(p.Hits)-1 {
-		p.steps = nil
+	if i == len(p.Hits)-1 {
+		p.lead(i)
+		return
+	}
+	for i := range p.Hits { // it came late: once more from the start
+		p.lead(i)
 	}
 }
