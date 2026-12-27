@@ -162,9 +162,9 @@ func (s *System) Step(ctx context.Context, emit hifi.Emit) error {
 			d := s.point(i, j, at)
 			for _, v := range s.view[i] {
 				if math.Abs(v.u-j.v.u) < d.uHalf && math.Abs(v.w-j.v.w) < d.wHalf {
-					// A weak look counts in part.
+					// A weak look counts in part, but nothing is looked at again at once.
 					last := &s.cells[v.cell].last[j.mode]
-					*last = max(*last, mid-(1-v.credit[j.mode])*mode.Goal)
+					*last = max(*last, mid-min(0.4, 1-v.credit[j.mode])*mode.Goal)
 				}
 			}
 			if s.OnDwell != nil {

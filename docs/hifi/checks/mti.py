@@ -283,6 +283,7 @@ ax[1].set(xlabel="slant range, km", title="Fast enough, by distance")
 
 def marcum(n, snr, limit):
     k = np.arange(400)[:, None]
+    snr = np.minimum(snr, 200)
     return (stats.poisson.pmf(k, snr) * stats.gamma.sf(limit, n + k)).sum(0)
 
 
@@ -393,7 +394,7 @@ for o in omm:
     dist = np.linalg.norm(los, axis=2)
     graz = np.degrees(np.arcsin(-(los * U[None]).sum(2) / dist))
     squint = np.abs((los * v[:, None]).sum(2) / dist)
-    seen_by[near] += (graz > 6) & (graz < 70) & (squint < np.sin(np.radians(50)) * np.cos(np.radians(graz)))
+    seen_by[near] += (graz > 6) & (graz < 70) & (squint < np.sin(np.radians(60)) * np.cos(np.radians(graz)))
 on = seen_by > 0
 fig, ax = plt.subplots(1, 3, figsize=(11.5, 3.5), gridspec_kw={"width_ratios": [1.25, 1.3, 1]})
 im = ax[0].pcolormesh(lon, lat, 100 * on.mean(0).reshape(lon.shape), cmap=SEQ, vmin=60, vmax=100)

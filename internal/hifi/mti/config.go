@@ -115,8 +115,8 @@ type Latency struct {
 
 func Defaults() Config {
 	return Config{
-		Constellation: space.Shell{Prefix: "MTI", Total: 32, Planes: 8, Phasing: 1, Inclination: 45, AltitudeKm: 1000, HalfFOV: 59.3},
-		CellDeg:       0.25, MinGrazing: 6, MaxGrazing: 70, MaxSquint: 50,
+		Constellation: space.Shell{Prefix: "MTI", Total: 24, Planes: 6, Phasing: 1, Inclination: 45, AltitudeKm: 1000, HalfFOV: 59.3},
+		CellDeg:       0.25, MinGrazing: 6, MaxGrazing: 70, MaxSquint: 60,
 		Radar:     Radar{Frequency: 9.8e9, Length: 16, Height: 4, Power: 15000, Efficiency: 0.65, NoiseFigure: 2.5, Loss: 4, Mismatch: -35, Overhead: 0.004},
 		Ground:    Mode{PRFs: []float64{4700, 5300, 6100}, CPI: 0.05, Bandwidth: 600e6, Cell: 6, PFA: 2e-10, MinSpeed: 0.8, MaxSpeed: 45, Pol: "HH", Goal: 240, Rest: 0.7, Target: 10, Enough: 22},
 		Maritime:  Mode{PRFs: []float64{4700, 5300, 6100}, CPI: 0.06, Bandwidth: 150e6, Cell: 30, PFA: 2e-10, MinSpeed: 0.5, MaxSpeed: 45, Pol: "HH", Goal: 400, Rest: 0.7, Target: 30, Enough: 22},
