@@ -7,12 +7,13 @@ import (
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 )
 
-// measure gives the parameters as the ground processing states them. doppler is
+// measure gives the parameters as the ground processing states them, hours after
+// the start of the run. doppler is
 // the share by which frequency and PRI are still off because the emitter's place
 // is not known well, and dopplerSigma what the processing says about that.
-func measure(u *unit, h heard, dwell, doppler, dopplerSigma float64, r *rand.Rand) feed.SignalParams {
+func measure(u *unit, h heard, hours, dwell, doppler, dopplerSigma float64, r *rand.Rand) feed.SignalParams {
 	m := &u.Modes[u.mode]
-	f := u.Frequency + m.Shift
+	f := u.Frequency + m.Shift + u.Drift*math.Sin(2*math.Pi*(hours/u.DriftHours+u.Phase))
 	snr := math.Pow(10, h.snr/10)
 	p := feed.SignalParams{PRIType: m.PRIType, ScanType: "unknown", Power: round(h.power+0.5*r.NormFloat64(), 1), SNR: round(h.snr, 1), Pulses: h.pulses}
 	n := max(1, float64(h.pulses))

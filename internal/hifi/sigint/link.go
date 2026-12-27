@@ -13,8 +13,8 @@ const (
 	// A steady signal is found by its energy over the whole dwell, which works
 	// below the noise too, as far as the level of the noise is known: 0 dB here.
 	steadyThreshold = 0.0
-	polLoss   = 3.0  // dB, a circular antenna for linear signals
-	minPulses = 8    // fewer are not taken for an emitter
+	polLoss         = 3.0 // dB, a circular antenna for linear signals
+	minPulses       = 8   // fewer are not taken for an emitter
 )
 
 // pathLoss in free space, in dB: 20 log10(4 pi d f / c).
