@@ -45,7 +45,7 @@ const saveState = () => {
 /* ---- map: every layer is a finished picture from the server ---- */
 
 const at = (start.get('at') || '3,25,10').split(',').map(Number);
-const map = L.map('map', { zoomControl: false, fadeAnimation: false, worldCopyJump: true, minZoom: 2, maxZoom: 14,
+const map = L.map('map', { zoomControl: false, fadeAnimation: false, worldCopyJump: true, minZoom: 2, maxZoom: 18, // or 14, once the dataset is known
   maxBounds: [[-86, -1e6], [86, 1e6]], maxBoundsViscosity: 1, center: [at[1] || 0, at[2] || 0], zoom: at[0] || 3 });
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', imperial: false }).addTo(map);

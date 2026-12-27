@@ -92,10 +92,10 @@ func TestWords(t *testing.T) {
 }
 
 func TestDistanceToABearing(t *testing.T) {
-	if d := toLine(-10, 5, 10, 5); math.Abs(d-5) > 1e-9 {
+	if d, x, y := toLine(-10, 5, 10, 5); math.Abs(d-5) > 1e-9 || x != 0 || y != 5 {
 		t.Errorf("a line 5 away is %v away", d)
 	}
-	if d := toLine(3, 4, 30, 40); math.Abs(d-5) > 1e-9 { // the near end counts
+	if d, _, _ := toLine(3, 4, 30, 40); math.Abs(d-5) > 1e-9 { // the near end counts
 		t.Errorf("a line that begins 5 away is %v away", d)
 	}
 }
