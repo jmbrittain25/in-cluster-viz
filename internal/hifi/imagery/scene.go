@@ -78,7 +78,7 @@ func newScene(env hifi.Env, t *task, shift [2]float64, seed uint64) *scene {
 func (s *scene) toGround(px, py float64) (lon, lat float64) { return s.lonlat(s.ground(px, py)) }
 
 func (s *scene) describe(h feed.Header, t *task) feed.Image {
-	im := feed.Image{Header: h, Kind: s.kind, Task: t.wire.ID, Target: s.site.Name, Width: s.n, Height: s.n, Corners: s.corners(s.shift),
+	im := feed.Image{Header: h, Kind: s.kind, Task: t.wire.ID, Target: PlaceName(s.site), Width: s.n, Height: s.n, Corners: s.corners(s.shift),
 		GSD: s.gsd, Resolution: s.sat.Resolution, Platform: feed.Platform{Pos: s.look.pos, Vel: s.look.vel},
 		OffNadir: round(s.look.offNadir, 3), Grazing: round(s.look.elevation/geo.Deg, 3), LookBearing: round(math.Mod(s.look.bearing/geo.Deg+360, 360), 3),
 		SunElevation: round(s.sunEl/geo.Deg, 3), SunAzimuth: round(s.sunAz/geo.Deg, 3), Cloud: round(s.cloudy, 3), Bits: 11, GeoSigma: s.sat.GeoSigma}
@@ -225,17 +225,23 @@ func (s *scene) judge(o *hifi.Object, a *actor, l *layout) {
 // blocked tells whether something tall stands in the line from a place at
 // height top towards a direction.
 func (l *layout) blocked(e, n, top, bearing, elevation float64) bool {
+	if l.tall == nil {
+		for i := range l.parts {
+			if p := &l.parts[i]; p.top() > 2 && p.mat != tree {
+				l.tall = append(l.tall, outlineOf(&world.Shape{Poly: p.poly, Height: p.top()}))
+			}
+		}
+	}
 	sn, cs := math.Sincos(bearing)
 	t := math.Tan(elevation)
-	for i := range l.parts {
-		p := &l.parts[i]
-		if p.top() < top+1 || p.mat == tree {
+	for _, p := range l.tall {
+		// How far from the place it is still tall enough.
+		far := (p.Height - top) / t
+		if far <= 2 || p.lo[0] > e+far || p.hi[0] < e-far || p.lo[1] > n+far || p.hi[1] < n-far {
 			continue
 		}
-		// Is the polygon crossed within the distance at which it is tall enough?
-		far := (p.top() - top) / t
 		for d := 2.0; d < far; d += 4 {
-			if inside(p.poly, e+d*sn, n+d*cs) {
+			if p.holds(e+d*sn, n+d*cs) {
 				return true
 			}
 		}
