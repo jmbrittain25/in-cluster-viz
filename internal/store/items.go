@@ -252,6 +252,31 @@ func (s *Store) CountItems(ctx context.Context, dataset string, v View, f ItemFi
 	return out, rows.Err()
 }
 
+// NewestItems tells when the newest file of each feed that had arrived by a
+// moment did so, or was measured. The times are in milliseconds.
+func (s *Store) NewestItems(ctx context.Context, dataset string, feeds []string, by time.Time, byArrival bool) (map[string]int64, error) {
+	col := "t"
+	if byArrival {
+		col = "avail"
+	}
+	rows, err := s.Conn.Query(ctx, fmt.Sprintf("SELECT toString(feed), toUnixTimestamp64Milli(max(%s)) FROM items WHERE dataset = %s AND feed IN (%s) AND avail <= %s GROUP BY feed",
+		col, quote(dataset), list1(feeds), ts(by)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var k string
+		var t int64
+		if err := rows.Scan(&k, &t); err != nil {
+			return nil, err
+		}
+		out[k] = t
+	}
+	return out, rows.Err()
+}
+
 // ItemsByID returns items in no given order. Those that are not there are left out.
 func (s *Store) ItemsByID(ctx context.Context, dataset string, ids ...string) ([]Item, error) {
 	if len(ids) == 0 {

@@ -87,6 +87,7 @@ input[type=checkbox] { flex: none; width: 15px; height: 15px; margin: 0; accent-
 #details { position: absolute; z-index: 900; top: 56px; right: 12px; width: 296px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; max-height: calc(100% - 230px); overflow: auto; }
 #details h2 { margin: 0 28px 0 0; font-size: 15px; overflow-wrap: anywhere; }
 #details h2 + p { margin: 0 0 8px; color: var(--soft); }
+#details .sort { margin: 10px 0 2px; font-size: 12px; font-weight: 600; color: var(--soft); }
 #details dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
 #details dt { color: var(--soft); }
 #details dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -182,6 +183,9 @@ details summary { cursor: pointer; color: var(--soft); margin: 14px 0 6px; }
 /* ---- runs of the simulator ---- */
 :root { --signal: #a9e86a; --image: #e8e2d0; }
 .dot.running { background: var(--good); } .dot.paused { background: var(--warn); }
+#feeds-section > .row { gap: 6px; white-space: nowrap; }
+#layers .last { white-space: nowrap; padding: 0 3px; border: 0; background: none; color: var(--soft); font-size: 12px; text-decoration: underline dotted; }
+#layers .last:hover { color: var(--ink); }
 #layers output { margin-left: auto; color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 #only-run { margin: 4px 0; padding: 3px 8px; font-size: 12px; color: var(--ink); background: var(--raised); border: 1px solid var(--satellite); border-radius: 99px; cursor: pointer; }
 #known:disabled + span { opacity: .5; }
@@ -242,3 +246,4 @@ a.field { display: inline-flex; align-items: center; color: var(--ink); text-dec
   .photo { height: 260px; } #run { left: 12px; right: 12px; transform: none; top: 92px; } #layers { top: 134px; } #feeds-open, #scores-open { display: none; }
   #feeds-panel { left: 8px; right: 8px; width: auto; max-width: none; }
 }
+#scores-body > .note { margin-bottom: 14px; }

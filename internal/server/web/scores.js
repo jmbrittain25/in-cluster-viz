@@ -88,7 +88,7 @@ export function showScores(box, rows, worst, show, others = [], compare, than, r
       el('b', { textContent: w.id }), el('span', { textContent: fmt(w.value) }), el('span', { textContent: (rows.length && hours > 24 ? w.t.slice(8, 10) + ' ' : '') + w.t.slice(11, 16) }))),
       ...of.length ? [] : [el('p', { textContent: 'None' })]);
   }));
-  const how = run ? [el('p', { className: 'note', textContent: 'How this is counted: an object counts as missed only if some sensor had measured it, and the file had arrived, in the last 30 minutes. Objects that nothing has measured for 6 hours are left out, and so are tracks that match an object of another type. A match is within 5 km, or within what the track itself allows for. Scores lag behind the map, since the truth is saved about once a minute.' })] : [];
+  const how = run ? [el('p', { className: 'note', textContent: 'How this is counted: an object counts as missed only if some sensor had measured it, and the file had arrived, in the last 30 minutes. Objects that nothing has measured for 6 hours are left out, and so are tracks that match an object of another type. A track matches the nearest object within 5 km. Scores lag behind the map, since the truth is saved about once a minute.' })] : [];
   box.replaceChildren(...how, ...against, tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: `The tracker is checked about every ${gap === 1 ? 'minute' : gap + ' minutes'}, and the charts even out neighbouring checks. Pick a name to see that moment on the map, with the truth.` }), bad, el('h3', { textContent: 'How projections hold up' }), el('div', { className: 'wide' }, table), all);
 }
 

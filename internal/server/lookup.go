@@ -148,6 +148,9 @@ func trackNote(t *store.Track) string {
 	if t.Note.Class == "" {
 		return t.Kind.String() + " track"
 	}
+	if t.Title() == t.ID {
+		return "track, " + lower(words(t.Note.Class))
+	}
 	return "track " + t.ID + ", " + lower(words(t.Note.Class))
 }
 
@@ -410,7 +413,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) error {
 	}
 	for _, id := range p.ids {
 		if t := knownTask(p.tasks[id], q.at); t != nil && (has(id) || has(t.Name)) && len(out) < 16 {
-			out = append(out, hit{Kind: "task", ID: id, Title: t.Name, Note: "task " + id + ", " + stamp(t.Start)})
+			out = append(out, hit{Kind: "task", ID: id, Title: t.Name, Note: "task, " + stamp(t.Start)})
 		}
 	}
 	if q.set.Run {
@@ -433,12 +436,15 @@ func (s *Server) searchRun(w http.ResponseWriter, r *http.Request, q *request, h
 	if err != nil {
 		return err
 	}
-	most := len(out) + 12
+	// Tracks come first: there are the most of them, and places have many tasks.
+	plan := out[:min(len(out), 8)]
+	out = []hit{}
 	for i := range ts {
-		if t := &ts[i]; len(out) < most && (has(t.ID) || has(t.Note.Name) || has(words(t.Note.Class))) {
+		if t := &ts[i]; len(out) < 12 && (has(t.ID) || has(t.Note.Name) || has(words(t.Note.Class))) {
 			out = append(out, hit{Kind: "track", ID: t.ID, Title: t.Title(), Note: trackNote(t)})
 		}
 	}
+	out = append(out, plan...)
 	if !q.layers["truth"] {
 		return reply(w, out)
 	}
@@ -446,7 +452,7 @@ func (s *Server) searchRun(w http.ResponseWriter, r *http.Request, q *request, h
 	if err != nil {
 		return err
 	}
-	most = len(out) + 8
+	most := len(out) + 8
 	for _, id := range slices.Sorted(maps.Keys(a.entities)) {
 		if e := a.entities[id]; len(out) < most && (has(id) || has(e.Name) || has(e.Title)) {
 			out = append(out, hit{Kind: "truth", ID: id, Title: e.Name, Note: "truth: " + lower(e.Title) + " " + id})

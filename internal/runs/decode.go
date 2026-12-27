@@ -71,7 +71,8 @@ func item(f feed.File, v any) *store.Item {
 		if b := v.Bearing; b != nil {
 			m.Shape.Line, m.Shape.Sigma, m.Dir = thin(b.Line), b.Sigma, float32(b.Azimuth)
 			if len(b.Line) > 0 {
-				m.Lon, m.Lat = b.Line[0][0], b.Line[0][1]
+				at := b.Line[len(b.Line)/2]
+				m.Lon, m.Lat = at[0], at[1]
 			}
 		}
 		if v.Position != nil {

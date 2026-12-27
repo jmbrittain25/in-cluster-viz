@@ -799,6 +799,9 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) error {
 		MaxEllipses  int    `json:"maxEllipses"`
 		// For runs: files in view by feed, whether or not they show.
 		Feeds map[string]uint64 `json:"feeds,omitempty"`
+		// Of feeds with nothing in view: when their newest file so far arrived or
+		// was measured, in milliseconds. Images come hours apart.
+		Last map[string]int64 `json:"last,omitempty"`
 	}
 	out.MaxEllipses = MaxEllipses
 	g, ctx := errgroup.WithContext(r.Context())
@@ -810,6 +813,10 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) error {
 			out.Feeds, err = s.st.CountItems(ctx, q.set.Name, v, f)
 			for _, n := range shown {
 				out.Measurements += out.Feeds[n]
+			}
+			none := slices.DeleteFunc(slices.Clone(feedNames), func(n string) bool { return out.Feeds[n] > 0 })
+			if err == nil && len(none) > 0 {
+				out.Last, err = s.st.NewestItems(ctx, q.set.Name, none, q.at, q.byArrival)
 			}
 			return
 		}

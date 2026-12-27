@@ -70,7 +70,7 @@ func TestItems(t *testing.T) {
 			return !m.Located && len(m.Shape.Ring) <= mostCorners && len(m.Shape.Ring) > 40
 		}},
 		{feed.Signals, &feed.Signal{Header: h, Level: "bearing", Region: ring, Bearing: &feed.Bearing{Azimuth: 200, Sigma: 2, Line: line}}, func(m *store.Item) bool {
-			return !m.Located && m.Lon == 34 && m.Shape.Sigma == 2 && len(m.Shape.Line) == 2
+			return !m.Located && m.Lon == 33 && m.Shape.Sigma == 2 && len(m.Shape.Line) == 2
 		}},
 		{feed.SelfReports, &feed.Report{Header: h, Domain: "maritime", Position: p, Course: 90, Heading: &hdg, Callsign: "CALL"}, func(m *store.Item) bool { return m.Name == "CALL" && m.Dir == 12 }},
 	} {
@@ -203,6 +203,10 @@ func TestFollowRun(t *testing.T) {
 	w.Window = store.Window{From: sample.Start.Add(4 * time.Minute), To: sample.Start.Add(6 * time.Minute)}
 	if n, err := st.CountItems(ctx, name, world, w); err != nil || n[feed.Classification] != 6 {
 		t.Errorf("6 arrived in that time, but got %v %v", n, err)
+	}
+	if last, err := st.NewestItems(ctx, name, []string{feed.MTI, feed.Classification}, sample.Start.Add(5*time.Minute), true); err != nil ||
+		last[feed.MTI] == 0 || last[feed.Classification] > sample.Start.Add(5*time.Minute).UnixMilli() {
+		t.Errorf("the newest by the fifth minute: %v %v", last, err)
 	}
 	if ls, err := st.LinksTo(ctx, name, "E-00001", store.Window{From: sample.Start.Add(-24 * time.Hour), To: sample.Start.Add(time.Hour)}, 100); err != nil || len(ls) < 12 {
 		t.Errorf("%d links, %v", len(ls), err)

@@ -1,6 +1,7 @@
 import { Slider, TaskTimeline } from './slider.js';
 import { showScores } from './scores.js';
 import { Items } from './item.js';
+import { FEED } from './kit.js';
 import { Activity } from './activity.js';
 
 const $ = id => document.getElementById(id);
@@ -44,7 +45,7 @@ const saveState = () => {
 /* ---- map: every layer is a finished picture from the server ---- */
 
 const at = (start.get('at') || '3,25,10').split(',').map(Number);
-const map = L.map('map', { zoomControl: false, fadeAnimation: false, worldCopyJump: true, minZoom: 2, maxZoom: 14,
+const map = L.map('map', { zoomControl: false, fadeAnimation: false, worldCopyJump: true, minZoom: 2, maxZoom: 18, // or 14, once the dataset is known
   maxBounds: [[-86, -1e6], [86, 1e6]], maxBoundsViscosity: 1, center: [at[1] || 0, at[2] || 0], zoom: at[0] || 3 });
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', imperial: false }).addTo(map);
@@ -83,7 +84,7 @@ const plain = () => S.layers.has('measurements') && !S.set?.run;
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer (' + r.status + ')');
+  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || 'The server did not answer (' + r.status + ')'), { status: r.status });
   return r;
 }
 
@@ -202,6 +203,19 @@ async function refreshOverlay() {
   } catch (e) { trouble(e); }
 }
 
+// newest stands in place of the number of a feed that shows nothing, and leads
+// to its newest file: images come hours apart, and are easily missed.
+function newest(t) {
+  const at = new Date(t).toISOString().slice(11, 16), arrival = S.by === 'arrival';
+  return el('button', { className: 'last', textContent: at, title: arrival ? `Nothing arrived within the look back. Go to the last one, at ${at}` : `Nothing was measured within the look back. Look back to the last one, at ${at}`,
+    onclick: e => {
+      e.preventDefault(); // or it would switch the layer
+      if (arrival) { goLive(false); if (S.playing) togglePlay(false); return setTime(slider.clamp(t + 1000)); }
+      const i = BACK.findIndex(s => s * 1000 >= S.t - t);
+      $('back').value = i < 0 ? BACK.length - 1 : i; $('back').dispatchEvent(new Event('input'));
+    } });
+}
+
 let sumAbort;
 async function refreshSummary() {
   sumAbort?.abort();
@@ -214,7 +228,10 @@ async function refreshSummary() {
     const add = (n, text, less) => { const e = el('span', { className: less ? 'less' : '' }, el('b', { textContent: num(n) }), ' ' + text); c.append(e); };
     add(s.measurements, one(s.measurements, 'measurement') + ' in view'); add(s.tracks, one(s.tracks, 'track')); add(s.satellites, one(s.satellites, 'satellite'), true);
     add(s.tasks, one(s.tasks, 'active task'), true); if (S.ahead) add(s.upcoming, one(s.upcoming, 'upcoming task'), true);
-    for (const o of document.querySelectorAll('[data-count]')) o.textContent = s.feeds ? num(s.feeds[o.dataset.count] || 0) : '';
+    for (const o of document.querySelectorAll('[data-count]')) {
+      const last = s.last?.[o.dataset.count];
+      o.replaceChildren(!s.feeds ? '' : last ? newest(last) : num(s.feeds[o.dataset.count] || 0));
+    }
     const many = !S.set.run && s.measurements > s.maxEllipses, note = $('ellipse-note');
     note.hidden = !(S.layers.has('ellipses') && S.layers.has('measurements') && many);
     note.textContent = `Measurement ellipses show when ${num(s.maxEllipses)} or fewer are in view. Zoom in or look back less.`;
@@ -224,7 +241,7 @@ async function refreshSummary() {
 // settle brings everything to full detail, then drops the rough picture.
 let settling = 0, settled = 0, counted = 0;
 async function settle() {
-  if (!S.set) return;
+  if (!S.set || S.set.status === 'gone') return;
   const id = ++settling;
   saveState(); refreshDetails(); refreshTasks();
   await Promise.all([refreshTiles(), refreshOverlay()]);
@@ -438,6 +455,7 @@ async function followRun() {
     }
     await new Promise(r => setTimeout(r, Math.max(200, 1000 - performance.now() + began)));
   }
+  if (S.live && mine === round && S.set.run && !growing()) { goLive(false); bounds(); setTime(slider.clamp(runEdge), true); settle(); } // it ended
 }
 
 let runEdge = 0, runTimer, runBusy = false;
@@ -449,35 +467,68 @@ async function refreshRun() {
   try {
     const r = await (await api(`api/runs/${ds}`)).json(), c = r.clock;
     if (ds !== S.ds) return 0;
+    if (S.set.status === 'gone') { // it started over
+      await datasets();
+      if (ds === S.ds) await useDataset(ds);
+      return runEdge;
+    }
     const stored = Date.parse(r.stored), now = Date.parse(c.now), was = S.set.status;
     runEdge = Math.max(Date.parse(S.set.from), Math.min(now, stored > 0 ? stored : now));
-    if (r.box && !placed) { placed = ds; map.fitBounds([[r.box[1], r.box[0]], [r.box[3], r.box[2]]], { animate: false, maxZoom: 7, paddingTopLeft: innerWidth > 760 ? [230, 60] : [0, 60] }); }
-    if (was !== r.status) { S.set.status = r.status; pollSets(); }
+    if (r.box && !placed) { placed = ds; const wide = innerWidth > 760; // a little of the rim may lie under the edges, for a zoom step more
+      map.fitBounds(L.latLngBounds([r.box[1], r.box[0]], [r.box[3], r.box[2]]).pad(wide ? -.07 : 0), { animate: false, maxZoom: 7, paddingTopLeft: wide ? [230, 50] : [0, 60] }); }
+    if (was !== r.status) {
+      S.set.status = r.status;
+      // One that was done and starts over has yet to reach the time shown.
+      if (was === 'ready' && growing() && S.t > runEdge + 1000) { await datasets(); if (ds === S.ds) await useDataset(ds); return runEdge; }
+      pollSets();
+    }
     // A clock that stands still although it should run tells of a program that ended.
     const quiet = c.state !== 'done' && Date.now() + skew - Date.parse(c.wall) > 20e3;
     const at = new Date(now).toISOString(), late = now - stored, live = growing();
-    $('run').hidden = !live;
+    // Without tracks at the newest time it helps to know how far the tracker is.
+    const tracked = Date.parse(r.tracked), behind = Math.min(now, stored > 0 ? stored : now) - tracked > Math.max(10 * 60e3, 20e3 * c.achieved);
+    const upTo = new Date(behind ? tracked : now);
+    const tracks = behind ? `racks so far up to ${upTo.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} ${upTo.toISOString().slice(11, 16)}` : '';
+    $('run').hidden = !live && !tracks;
     document.querySelector('#run .dot').className = 'dot ' + (quiet ? 'failed' : c.state === 'paused' ? 'paused' : 'running');
     $('run-text').textContent = quiet ? 'The simulator has stopped answering'
-      : c.state === 'paused' ? 'Simulation paused' : `Simulating at ${c.achieved >= 10 ? Math.round(c.achieved) : c.achieved.toFixed(1)}×` + (late > Math.max(20e3, 5e3 * c.achieved) ? `, map ${Math.round(late / 60e3)} min behind` : '');
+      : c.state === 'paused' ? 'Simulation paused' : `Simulating at ${c.achieved >= 10 ? Math.round(c.achieved) : c.achieved.toFixed(1)}×` + (late > Math.max(20e3, 5e3 * c.achieved) ? `, map ${Math.round(late / 60e3)} min behind` : '') + (tracks && ', t' + tracks);
+    if (!live && tracks) { $('run-text').textContent = 'T' + tracks; document.querySelector('#run .dot').className = 'dot paused'; }
     $('run-text').title = `The simulation is at ${at.slice(0, 19).replace('T', ' ')} UTC`;
     if (!runBusy) { $('run-pause').textContent = c.state === 'paused' ? 'Resume' : 'Pause'; const o = [...$('run-speed').options].find(o => +o.value === c.speed); if (document.activeElement !== $('run-speed') && o) $('run-speed').value = o.value; }
     $('run-pause').disabled = $('run-speed').disabled = quiet;
+    $('run-pause').hidden = $('run-speed').hidden = !live;
     document.querySelector('#dataset .dot').className = 'dot ' + S.set.status;
     $('live').hidden = !live;
     return runEdge;
-  } catch (e) { if (S.live) toast(e.message); return 0; }
+  } catch (e) {
+    if (e.status === 404 && ds === S.ds) runGone(); else if (S.live) toast(e.message);
+    return 0;
+  }
 }
-async function control(paused) {
+// runGone says that the files of the run on the map were removed. Its picture
+// goes, since nothing in it could be opened. If the run starts over, the page
+// follows it again.
+function runGone() {
+  if (S.set.status === 'gone') return;
+  goLive(false); if (S.playing) togglePlay(false);
+  S.set.status = 'gone';
+  clearTimeout(again); items.closeAll(); select('');
+  over?.remove(); over = null; $('counts').replaceChildren(); $('live').hidden = true;
+  document.querySelector('#run .dot').className = document.querySelector('#dataset .dot').className = 'dot failed';
+  $('run').hidden = false; $('run-pause').hidden = $('run-speed').hidden = true;
+  $('run-text').textContent = 'This run was removed. If it starts over, it shows here.'; $('run-text').title = '';
+}
+async function control(paused, pace) {
   runBusy = true;
   try {
     await api(`api/runs/${S.ds}/control`, { method: 'POST', body: JSON.stringify({ speed: +$('run-speed').value, paused }) });
-    toast(paused ? 'The simulation pauses within a second or two.' : 'The simulation changes its pace within a second or two.');
+    toast(paused && pace ? 'It will run at this pace once you resume it.' : paused ? 'The simulation pauses within a second or two.' : 'The simulation changes its pace within a second or two.');
   } catch (e) { trouble(e); }
   setTimeout(() => runBusy = false, 2500);
 }
 $('run-pause').onclick = () => { const pause = $('run-pause').textContent === 'Pause'; control(pause); $('run-pause').textContent = pause ? 'Resume' : 'Pause'; };
-$('run-speed').onchange = () => { control(false); $('run-pause').textContent = 'Pause'; };
+$('run-speed').onchange = () => control($('run-pause').textContent === 'Resume', true); // one that stands still stays so
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.live) goLive(true); });
 addEventListener('hashchange', () => location.reload()); // a link to another view, pasted into this page
@@ -500,6 +551,7 @@ async function histogram() {
 }
 // minutely shows what arrived late, for those who look at the past of live data.
 function minutely() {
+  if (S.set.status === 'gone') return;
   histogram();
   if (growing()) return pollSets();
   if (S.set.status !== 'live' || S.live || busy() || document.hidden) return;
@@ -680,6 +732,7 @@ if (innerWidth < 760) $('layers-toggle').click(); // a phone needs the room for 
 const box = $('details-body');
 function select(kind, id, fly) {
   if (kind === 'item') return items.open(id);
+  beneath = '';
   S.sel = kind ? `${kind}:${id}` : ''; tasksView.sel = kind === 'task' ? id : null; tasksView.draw();
   if (!kind) $('details').hidden = true;
   flying = fly || 0;
@@ -703,7 +756,7 @@ async function refreshDetails() {
     box.replaceChildren(el('h2', { textContent: e.title }), el('p', { textContent: e.note }), facts(e.facts));
     const does = el('div', { className: 'actions' });
     if (spot) does.append(el('button', { className: 'field', textContent: 'Go to it', onclick: () => flyTo(closeUp(S.sel.split(':')[0])) }));
-    if (e.start) does.append(el('button', { className: 'field', textContent: 'Go to its start', onclick: () => { goLive(false); setTime(slider.clamp(e.start + 1000)); } }));
+    if (e.start >= slider.lo && e.start <= slider.hi) does.append(el('button', { className: 'field', textContent: 'Go to its start', onclick: () => { goLive(false); setTime(slider.clamp(e.start + 1000)); } }));
     if (S.sel.startsWith('satellite:')) {
       const sat = S.sel.slice(10), only = S.sensor === sat;
       does.append(el('button', { className: 'field', textContent: only ? 'Show all measurements' : 'Only its measurements', onclick: () => onlySensor(only ? '' : sat) }));
@@ -734,8 +787,14 @@ map.on('click', async e => {
     if (first.kind !== 'measurement' && hits.filter(h => h.kind !== 'task' || first.kind === 'task').length === 1) return select(first.kind, first.id);
     if (S.sel) { S.sel = ''; settle(); }
     detailsFor++;
-    box.replaceChildren(el('h2', { textContent: 'At this point' }), el('p', { textContent: hits.length + (hits.length === 1 ? ' thing found' : ' things found') }),
-      ...hits.map(h => {
+    const most = S.set.run && hits.filter(h => h.kind !== 'task').length >= 24; // the server gives no more
+    // Under a heading for each sort of thing, the nearest sort first.
+    const sorts = new Map(), sort = h => h.feed ? FEED[h.feed][0] : { track: 'Tracks', truth: 'Truth', satellite: 'Satellites', task: 'Tasks', measurement: 'Measurements' }[h.kind];
+    for (const h of hits) sorts.set(sort(h), [...sorts.get(sort(h)) || [], h]);
+    box.replaceChildren(el('h2', { textContent: 'At this point' }), el('p', { textContent: most ? `The nearest ${hits.length} things. Zoom in to tell them apart.` : hits.length + (hits.length === 1 ? ' thing found' : ' things found') }),
+      ...most && map.getZoom() < map.getMaxZoom() ? [el('div', { className: 'actions' }, el('button', { className: 'field', textContent: 'Zoom in here', onclick: () => { $('details').hidden = true; map.setView(e.latlng, map.getZoom() + 3); } }))] : [],
+      ...[...sorts].flatMap(([name, of]) => [...sorts.size > 1 ? [el('h3', { className: 'sort', textContent: name })] : [], ...of]).map(h => {
+        if (h instanceof Element) return h;
         const b = el('button', { className: 'hit' }, h.title, el('small', { textContent: h.note }));
         b.onclick = () => h.kind === 'item' ? items.open(h.id) : h.kind === 'measurement'
           ? box.replaceChildren(el('h2', { textContent: h.title }), el('p', { textContent: h.note }), facts(h.data)) : select(h.kind, h.id);
@@ -846,10 +905,19 @@ map.on('moveend', () => { tasksView.draw(); if (S.playing) return; settle(); });
 map.on('zoomstart', () => { frame?.remove(); frame = null; if (!S.playing) setRough(false); });
 new ResizeObserver(() => map.invalidateSize({ pan: false })).observe($('map'));
 
+let beneath = '';
 const items = new Items($('windows'), {
   api, query, ds: () => S.ds, truth: () => S.layers.has('truth') && S.set?.truth > 0,
   // The item of the window in front is marked on the map.
-  mark(id) { const sel = id ? 'item:' + id : ''; if (S.sel === sel || !id && !S.sel.startsWith('item:')) return; S.sel = sel; if (id) $('details').hidden = true; S.playing || S.live || settle(); },
+  // What was selected before stays in its panel, and is selected again after.
+  mark(id) {
+    const item = S.sel.startsWith('item:');
+    if (id ? S.sel === 'item:' + id : !item) return;
+    if (id && !item) beneath = $('details').hidden ? '' : S.sel;
+    S.sel = id ? 'item:' + id : $('details').hidden ? '' : beneath;
+    S.playing || S.live || settle();
+  },
+  beside: () => $('details').hidden ? 0 : $('details').offsetWidth + 12,
   goTo(lat, lon, zoom) { map.setView([lat, lon], Math.max(map.getZoom(), zoom)); },
   goAt(t) { goLive(false); if (S.playing) togglePlay(false); setTime(slider.clamp(t)); },
   select, trouble, toast,
