@@ -175,6 +175,8 @@ func TestUse(t *testing.T) {
 		{"ship", world.Covert, false, "underway", 8, 5, 15},
 		{"ship", world.Covert, true, "underway", 8, 0, 0},
 		{"radar", world.Military, false, "driving", 12, 0, 0},
+		{"radar", world.Military, false, "parked", 0, 0, 0},
+		{"ship", world.Civil, false, "away", 8, 0, 0},
 		{"radar", world.Military, false, "halted", 0, 35, 55},
 	} {
 		if got := run(c.class, c.p, c.silent, c.phase, c.v); got < c.lo || got > c.hi {

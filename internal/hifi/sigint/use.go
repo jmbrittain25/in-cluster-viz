@@ -14,7 +14,9 @@ type regime uint8
 
 const (
 	unknown regime = iota
-	still          // aircraft parked, ship at berth, vehicle halted
+	away           // out of the region
+	still          // aircraft parked, ship at berth, vehicle in its yard
+	halted         // vehicle at a place of work
 	anchored
 	moving // on the ground
 	sea
@@ -23,10 +25,14 @@ const (
 
 func regimeOf(s *world.State, kind wire.Kind) regime {
 	switch s.Phase {
-	case "parked", "berthed", "halted", "dwell", "ramp", "gate":
-		if s.Domain != wire.Air {
-			return still
-		}
+	case "away":
+		return away
+	case "parked", "berthed", "moored", "ramp":
+		return still
+	case "halted":
+		return halted
+	case "setup": // a radar truck that puts up or takes down its mast
+		return moving
 	case "anchored":
 		return anchored
 	}
@@ -45,6 +51,9 @@ func regimeOf(s *world.State, kind wire.Kind) regime {
 // how long one use lasts on average, in seconds. The rest follows from these.
 func use(kind string, p world.Persona, g regime) (duty, on float64) {
 	hour := 3600.0
+	if g == away {
+		return 0, 0
+	}
 	switch kind {
 	case MarineX, MarineS, SmallBoatRadar:
 		switch g {
@@ -72,7 +81,7 @@ func use(kind string, p world.Persona, g regime) (duty, on float64) {
 			duty, on = 0.015, 90
 		}
 	case AirSurveillance:
-		if g == still {
+		if g == halted {
 			duty, on = 0.45, 0.6*hour
 		}
 	case WeatherRadar:
@@ -165,8 +174,8 @@ func (u *unit) step(now int64, s *world.State) {
 		u.regime = g
 		u.on = r.Float64() < duty
 		if u.Kind == AirSurveillance && !first {
-			// The mast must go up before it can radiate: 8 to 20 minutes.
-			u.on, u.next = false, now+int64(between(r, 480, 1200))
+			// It takes some minutes to check everything before it radiates.
+			u.on, u.next = false, now+int64(between(r, 120, 600))
 			return
 		}
 	default:
