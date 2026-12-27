@@ -84,6 +84,9 @@ func (s *Store) SaveTrackPoints(ctx context.Context, dataset string, points []fe
 	if len(points) == 0 {
 		return nil
 	}
+	// Both parts or none: a watcher that is told to stop finishes this first.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	ts := make([]wire.Track, len(points))
 	b, err := s.Conn.PrepareBatch(ctx, "INSERT INTO track_files (dataset, track, t, issued, id, key, class, prob, name, status, hits, sources)")
 	if err != nil {

@@ -220,11 +220,14 @@ func (f *follower) watchFiles(ctx context.Context, in bool) error {
 	from := since(mark)
 	w := feed.NewWatcher(f.obj, prefix, feeds, from)
 	have := map[string]bool{}
-	if mark != "" {
-		// What came after the mark may be stored already, in part.
-		if err := f.persist(ctx, func() (err error) { have, err = stored(ctx, f.name, from); return }); err != nil {
-			return err
-		}
+	// What came after the mark may be stored already, in part, and all of it if
+	// the last watcher stopped before it could note a mark.
+	since := from
+	if since.Year() < 1970 {
+		since = time.UnixMilli(0)
+	}
+	if err := f.persist(ctx, func() (err error) { have, err = stored(ctx, f.name, since); return }); err != nil {
+		return err
 	}
 	looked := time.Now()
 	for {

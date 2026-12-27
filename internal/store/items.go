@@ -106,6 +106,12 @@ func (s *Store) StoredItems(ctx context.Context, dataset string, since time.Time
 
 // StoredTracks lists the same for track files.
 func (s *Store) StoredTracks(ctx context.Context, dataset string, since time.Time) (map[string]bool, error) {
+	// The tracks go in before what lies beside them. Those of an attempt that
+	// stopped in between would come twice.
+	q := quote(dataset)
+	if err := s.Conn.Exec(ctx, fmt.Sprintf("DELETE FROM tracks WHERE dataset = %[1]s AND issued >= %[2]s AND (track, t, issued) NOT IN (SELECT track, t, issued FROM track_files WHERE dataset = %[1]s AND issued >= %[2]s)", q, ts(since))); err != nil {
+		return nil, err
+	}
 	return s.keys(ctx, "SELECT key FROM track_files WHERE dataset = "+quote(dataset)+" AND issued >= "+ts(since))
 }
 
