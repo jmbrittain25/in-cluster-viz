@@ -93,6 +93,11 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 		return err
 	}
 	began := time.Now()
+	var rounds, work [3]int
+	cfg.Trace = func(pieces, nodes, streams int) {
+		rounds[0]++
+		work[0], work[1], work[2] = work[0]+pieces, work[1]+nodes, work[2]+streams
+	}
 	e := fusion.NewEngine(cfg, l, libs)
 	var pts []feedtracker.Point
 	var past *lab.Hindsight
@@ -106,7 +111,9 @@ func eval(ctx context.Context, fs *flag.FlagSet, args []string) error {
 			past.Look(now, e)
 			if h := int(now-float64(r.Start.Unix())) / 3600; h > hour {
 				hour = h
-				fmt.Fprintf(os.Stderr, "%s: hour %d after %.0f s\n", *name, h, time.Since(began).Seconds())
+				fmt.Fprintf(os.Stderr, "%s: hour %d after %.0f s, a round looks at %d pieces, %d nodes, %d addresses\n", *name, h, time.Since(began).Seconds(),
+					work[0]/max(1, rounds[0]), work[1]/max(1, rounds[0]), work[2]/max(1, rounds[0]))
+				rounds, work = [3]int{}, [3]int{}
 			}
 		})
 	}

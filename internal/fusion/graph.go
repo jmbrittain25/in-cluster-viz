@@ -36,7 +36,7 @@ type Node struct {
 	preds   []edge // nodes that it may go on from, best first
 	succs   []*Node
 	fits    map[*Stream]*fit
-	streams []*Stream // those that it fits well
+	streams []*Stream     // those that it fits well
 	counts  map[*Node]int // how often each predecessor was drawn; nil key: none
 	draws   int
 }
@@ -61,6 +61,8 @@ type Stream struct {
 	ent     *Entity
 	fitting []*Node // nodes that fit
 	version int
+	added   [][]float64 // by version, the times of the reports that came with it
+	since   float64     // matches with nodes that end before this are not thought over
 	counts  map[*Entity]int
 	last    *feed.Report
 }
@@ -73,6 +75,20 @@ type fit struct {
 	inside  bool
 	in, out float64
 	good    bool
+	from    float64 // times of the reports before and after: news between them count
+	to      float64
+}
+
+// holds says that no report came in since that would change the fit.
+func (f *fit) holds(s *Stream) bool {
+	for _, ts := range s.added[min(f.version, len(s.added)):] {
+		for _, t := range ts {
+			if t >= f.from && t <= f.to {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Entity is a hypothesis: these nodes, and this stream, are one thing.
@@ -81,9 +97,13 @@ type Entity struct {
 	Nodes  []*Node // in order of time
 	Stream *Stream
 	score  float64
-	dirty  bool // score is out of date
-	moved  int  // the sweep that last changed it
+	dirty  bool  // score is out of date
+	whole  *span // sums over all nodes, nil if out of date
+	moved  int   // the sweep that last changed it
 }
+
+// touch says that something about the entity has changed.
+func (e *Entity) touch() { e.dirty, e.whole = true, nil }
 
 // Graph holds all hypotheses that are open and the current best choice.
 type Graph struct {
@@ -300,7 +320,7 @@ func (g *Graph) Connect(changed []*Node) {
 		}
 	}
 	for n := range touched {
-		n.ent.dirty = true
+		n.ent.touch()
 		slices.SortFunc(n.preds, func(a, b edge) int { return cmp.Or(cmp.Compare(b.kin, a.kin), cmp.Compare(a.from.ID, b.from.ID)) })
 		if len(n.preds) > maxPreds {
 			// Keep the best by all that is known, not only by kinematics.
@@ -332,17 +352,29 @@ func (n *Node) kinFrom(a *Node) (float64, bool) {
 // so the stream is the reference: the node must lie where the stream was.
 func (g *Graph) fit(n *Node, s *Stream) *fit {
 	f := n.fits[s]
-	if f != nil && f.version == s.version {
+	if f != nil && f.holds(s) {
+		if f.version != s.version { // the same reports, but at other places in the list
+			f.version = s.version
+			if f.before >= 0 {
+				f.before = sort.Search(len(s.Reports), func(i int) bool { return s.Reports[i].T >= n.A.T }) - 1
+			}
+			if f.after >= 0 {
+				f.after = sort.Search(len(s.Reports), func(i int) bool { return s.Reports[i].T > n.B.T })
+			}
+		}
 		return f
 	}
-	f = &fit{version: s.version, before: -1, after: -1}
+	f = &fit{version: s.version, before: -1, after: -1, from: math.Inf(-1), to: math.Inf(1)}
 	n.fits[s] = f
 	r := s.Reports
 	lo := sort.Search(len(r), func(i int) bool { return r[i].T >= n.A.T })
 	hi := sort.Search(len(r), func(i int) bool { return r[i].T > n.B.T })
 	f.before = lo - 1
 	if hi < len(r) {
-		f.after = hi
+		f.after, f.to = hi, r[hi].T
+	}
+	if lo > 0 {
+		f.from = r[lo-1].T
 	}
 	pen := 0.0
 	if s.Dom != n.Dom && s.Dom != wire.Unknown {
@@ -420,7 +452,12 @@ func (g *Graph) Report(id, first string, dom wire.Kind, reports []Kin, ev Eviden
 	}
 	s.self = logSum(s.Ev, g.prior)
 	s.version++
-	s.ent.dirty = true
+	var ts []float64
+	for i := range reports {
+		ts = append(ts, reports[i].T)
+	}
+	s.added = append(s.added, ts)
+	s.ent.touch()
 	return s
 }
 
@@ -546,6 +583,39 @@ func (g *Graph) spanOf(nodes []*Node) span {
 	return s
 }
 
+// all sums up a whole entity.
+func (g *Graph) all(e *Entity) *span {
+	if e.whole == nil {
+		s := g.spanOf(e.Nodes)
+		e.whole = &s
+	}
+	return e.whole
+}
+
+// split sums up the first k nodes of an entity, and the others.
+func (g *Graph) split(e *Entity, k int) (a, b span) {
+	all := g.all(e)
+	rest := func(s *span, nodes []*Node) span {
+		o := span{nodes: nodes, self: all.self - s.self}
+		if len(nodes) == 0 {
+			return g.spanOf(nil) // exactly nothing
+		}
+		if s.ev != nil {
+			o.ev = NewEvidence()
+			for i := range o.ev {
+				o.ev[i] = all.ev[i] - s.ev[i]
+			}
+		}
+		return o
+	}
+	if 2*k <= len(e.Nodes) {
+		a = g.spanOf(e.Nodes[:k])
+		return a, rest(&a, e.Nodes[k:])
+	}
+	b = g.spanOf(e.Nodes[k:])
+	return rest(&b, e.Nodes[:k]), b
+}
+
 // pair is how much better two nodes fit one entity than two, by their features.
 func (g *Graph) pair(a, b *Node) float64 {
 	var sum [600]float64
@@ -595,10 +665,9 @@ func (g *Graph) worth(a, b *span, s *Stream) float64 {
 // standing is the worth of an entity as it is now.
 func (g *Graph) standing(e *Entity) float64 {
 	if e.dirty {
-		s := g.spanOf(e.Nodes)
 		e.score, e.dirty = 0, false
 		if len(e.Nodes) > 0 {
-			e.score = g.worth(&s, nil, e.Stream)
+			e.score = g.worth(g.all(e), nil, e.Stream)
 		}
 	}
 	return e.score

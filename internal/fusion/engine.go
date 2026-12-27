@@ -1,6 +1,7 @@
 package fusion
 
 import (
+	"math"
 	"math/rand/v2"
 	"runtime"
 	"slices"
@@ -63,6 +64,10 @@ type Engine struct {
 func (e *Engine) Advise() {
 	e.hook = &hook{map[string]*Template{}, map[string]Evidence{}}
 }
+
+// again is how long before anything new, in seconds, matches with an address
+// are thought over once more. What is older stays, unless news of then comes in.
+const again = 3600
 
 func NewEngine(cfg Config, l *Learned, libs Libraries) *Engine {
 	return &Engine{Config: cfg, Learned: l, Libs: libs, Graph: NewGraph(l, cfg.Uses), cutter: NewCutter(cfg.Cut, l.Gate),
@@ -187,7 +192,7 @@ func (e *Engine) Round() {
 			g.Add(n)
 		}
 		clear(n.fits)
-		n.ent.dirty = true
+		n.ent.touch()
 		fresh = append(fresh, n)
 	}
 	for _, c := range e.images {
@@ -235,6 +240,17 @@ func (e *Engine) Round() {
 				if len(s.fitting) != was || slices.ContainsFunc(s.fitting, func(n *Node) bool { return isFresh[n] }) {
 					streams = append(streams, s)
 				}
+			}
+		}
+	}
+	for _, s := range streams {
+		s.since = math.Inf(1)
+		if t := heard[s]; t > 0 {
+			s.since = t - again
+		}
+		for _, n := range s.fitting {
+			if isFresh[n] {
+				s.since = min(s.since, n.A.T-again)
 			}
 		}
 	}
@@ -362,6 +378,7 @@ func (e *Engine) Doubt(since float64, draws int) {
 	for _, k := range sortedKeys(g.Streams) {
 		streams = append(streams, g.Streams[k])
 		g.Streams[k].counts = nil
+		g.Streams[k].since = math.Inf(-1)
 	}
 	e.think(nodes, streams, draws, true)
 }

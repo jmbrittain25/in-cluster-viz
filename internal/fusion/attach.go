@@ -17,9 +17,9 @@ const (
 	patience = 6 * 3600 // seconds for which something may wait for its entity
 )
 
-// again is when to try once more: what is known around a time grows ever more
+// retry is when to try once more: what is known around a time grows ever more
 // slowly.
-func again(now, t float64) float64 { return now + max(1200, (now-t)/2) }
+func retry(now, t float64) float64 { return now + max(1200, (now-t)/2) }
 
 // Attached is the match of one file with one entity, for the record.
 type Attached struct {
@@ -89,7 +89,7 @@ func (g *Graph) Hear(hs []*Heard, beliefs func(*Entity) []float64) (waiting []*H
 		if r.best == nil || r.prob < sure {
 			if h.t > g.Now-patience {
 				if g.Now >= h.next {
-					h.next = again(g.Now, h.t)
+					h.next = retry(g.Now, h.t)
 				}
 				waiting = append(waiting, h)
 			}
@@ -145,7 +145,7 @@ func (g *Graph) known(e *Entity, p *Print) float64 {
 // in time: if the entity is taken apart later, it goes where that goes.
 func (e *Entity) hear(h *Heard, prob float64, g *Graph) {
 	n, near := e.nearest(h.t, true)
-	e.dirty = true
+	e.touch()
 	if s := e.Stream; s != nil && (n == nil || near > 0) {
 		var fresh bool
 		if s.Prints, fresh = keep(s.Prints, h.print); fresh {
@@ -236,7 +236,7 @@ func (g *Graph) Collect(hits []*Hit) (waiting []*Hit) {
 			h.raw = nil
 		} else if h.Obs.T > g.Now-patience/2 {
 			if g.Now >= h.next {
-				h.next = again(g.Now, h.Obs.T)
+				h.next = retry(g.Now, h.Obs.T)
 			}
 			waiting = append(waiting, h)
 		}

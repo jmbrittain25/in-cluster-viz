@@ -48,7 +48,8 @@ func (g *Graph) pick(o []option, temperature float64, r *rand.Rand) int {
 }
 
 func (e *Entity) take(nodes []*Node, s *Stream) {
-	e.Nodes, e.Stream, e.dirty = nodes, s, true
+	e.Nodes, e.Stream = nodes, s
+	e.touch()
 	for _, n := range nodes {
 		n.ent = e
 	}
@@ -166,7 +167,7 @@ func (g *Graph) streams(out []option, a1, a2, b1, b2 *span, s1, s2 *Stream) []op
 func (g *Graph) relink(n *Node, temperature float64, r *rand.Rand) bool {
 	e := n.ent
 	at := slices.Index(e.Nodes, n)
-	head, rest := g.spanOf(e.Nodes[:at]), g.spanOf(e.Nodes[at:])
+	head, rest := g.split(e, at)
 	type choice struct {
 		option
 		other *Entity
@@ -192,7 +193,7 @@ func (g *Graph) relink(n *Node, temperature float64, r *rand.Rand) bool {
 			continue
 		}
 		k := slices.Index(o.Nodes, p.from) + 1
-		oh, or := g.spanOf(o.Nodes[:k]), g.spanOf(o.Nodes[k:])
+		oh, or := g.split(o, k)
 		base := g.standing(o)
 		var opts []option
 		opts = g.streams(opts, &oh, &rest, &head, &or, e.Stream, o.Stream)
@@ -280,7 +281,7 @@ func (g *Graph) move(n *Node, temperature float64, r *rand.Rand) bool {
 // placeStream decides anew which entity a stream belongs to.
 func (g *Graph) placeStream(s *Stream, temperature float64, r *rand.Rand) bool {
 	e := s.ent
-	mine := g.spanOf(e.Nodes)
+	mine := *g.all(e)
 	now := 0.0
 	bare := 0.0
 	if len(e.Nodes) > 0 {
@@ -295,11 +296,11 @@ func (g *Graph) placeStream(s *Stream, temperature float64, r *rand.Rand) bool {
 	seen := map[*Entity]bool{e: true}
 	for _, n := range s.fitting {
 		x := n.ent
-		if seen[x] {
+		if n.B.T < s.since || seen[x] {
 			continue
 		}
 		seen[x] = true
-		sp := g.spanOf(x.Nodes)
+		sp := *g.all(x)
 		was := g.standing(x)
 		is := g.worth(&sp, nil, s)
 		if x.Stream == nil {
