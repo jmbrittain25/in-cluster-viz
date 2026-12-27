@@ -1,0 +1,344 @@
+package feedtracker
+
+import (
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
+	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
+	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/class"
+	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
+)
+
+// Files that come minutes to hours after the fact. Each is compared with where
+// tracks were at its own time, and may change the past of a track; the state
+// now follows from filtering again.
+
+func fromReport(r *feed.Report) measurement {
+	k := wire.ParseKind(r.Domain)
+	m := measurement{t: seconds(r.Collected), kind: k, sure: 0.97, lon: r.Position.Lon, lat: r.Position.Lat, alt: r.Position.Alt, cov: r.Position.ENU()}
+	s, c := math.Sincos(r.Course * geo.Deg)
+	// Speed and course are as good as the receiver's: about half a metre a second.
+	m.vel[0] = velocity{1, 0, 0, r.Speed * s, 0.7}
+	m.vel[1] = velocity{0, 1, 0, r.Speed * c, 0.7}
+	if k == wire.Air {
+		m.vel[2] = velocity{0, 0, 1, r.Climb, 1.5}
+	}
+	return m
+}
+
+// solid is how close in time radar must have seen a track for a report of its
+// address to need no search for a better one.
+const solid = 600
+
+// report uses a self report. An address belongs to one track. The first reports
+// of an address look for a radar track that was there; without one, the address
+// has a track of its own, until a radar track turns out to be the same.
+func (tr *Tracker) report(r *feed.Report) {
+	m := fromReport(r)
+	o := m.observation()
+	key := r.System + "/" + r.Address
+	t := tr.byAddr[key]
+	if t == nil || !t.radarNear(m.t, solid) {
+		f := tr.fits(&o, 200, func(c *track) bool { return c.address == "" && c.radar > 0 })
+		if len(f) > 0 && clearly(f) && f[0].gain > 3 {
+			found := f[0].t
+			if t != nil {
+				if t.match(&o).d2 > 2*o.gate() {
+					// The address was on the wrong track.
+					t.address, t.name, t.system = "", "", ""
+				} else {
+					found = tr.unite(found, t)
+				}
+			}
+			t = found
+			tr.name(t, key, r)
+		}
+	}
+	if t != nil && t.address == key {
+		if t.match(&o).d2 > 3*o.gate() {
+			if t.strikes++; t.strikes < 2 {
+				return
+			}
+			t.address, t.name, t.system = "", "", ""
+			delete(tr.byAddr, key)
+			if t.radar == 0 {
+				tr.drop(t)
+			} else {
+				t.dirty = true
+			}
+			t = nil
+		} else {
+			t.strikes = 0
+		}
+	}
+	if t == nil {
+		t = &track{id: trackID("R", r.ID), born: m.t, belief: newBelief()}
+		tr.live = append(tr.live, t)
+		tr.name(t, key, r)
+	}
+	tr.revive(t)
+	tr.hit(t, m, r.ID)
+	tr.check(t)
+}
+
+// name gives a track what a report says about who it is.
+func (tr *Tracker) name(t *track, key string, r *feed.Report) {
+	t.address, t.system, t.name, t.strikes = key, r.System, r.Name, 0
+	if t.name == "" {
+		t.name = r.Callsign
+	}
+	tr.byAddr[key] = t
+	l := make([]float64, len(classList))
+	for i := range classList {
+		c := &classList[i]
+		l[i] = typeFits(c, r)
+		if r.Length > 0 {
+			x := (r.Length - c.Length) / (0.25*c.Length + 2)
+			l[i] *= math.Exp(-x*x/2) + 0.01
+		}
+	}
+	t.belief.add(l, 1)
+}
+
+// unite joins two tracks and keeps the books.
+func (tr *Tracker) unite(a, b *track) *track {
+	keep, other := join(a, b)
+	tr.revive(keep)
+	tr.drop(other)
+	other.confirmed, other.past = false, nil // nothing left for late files
+	if keep.address != "" {
+		tr.byAddr[keep.address] = keep
+	}
+	return keep
+}
+
+// revive brings a dropped track back.
+func (tr *Tracker) revive(t *track) {
+	if !t.dead {
+		return
+	}
+	t.dead = false
+	tr.gone = slices.DeleteFunc(tr.gone, func(o *track) bool { return o == t })
+	if !slices.Contains(tr.live, t) {
+		tr.live = append(tr.live, t)
+	}
+}
+
+// typeFits compares what an entity says it is with a class.
+func typeFits(c *class.Class, r *feed.Report) float64 {
+	l := 0.05
+	k := wire.ParseKind(r.Domain)
+	if c.Kind == k || c.Also == k {
+		l = 0.3
+	}
+	if s := strings.ToLower(r.Type); s != "" {
+		for _, w := range typeWords[c.ID] {
+			if strings.Contains(s, w) {
+				return 1
+			}
+		}
+	}
+	return l
+}
+
+// typeWords are parts of the types in AIS, ADS-B and fleet reports.
+var typeWords = map[string][]string{
+	"car": {"car", "passenger car"}, "pickup": {"pickup", "van"}, "box_truck": {"box truck", "truck", "delivery"}, "tractor_trailer": {"trailer", "articulated", "truck"}, "bus": {"bus", "coach"},
+	"container_ship": {"container", "cargo"}, "bulk_carrier": {"bulk", "cargo"}, "tanker": {"tanker"}, "ferry": {"passenger", "ferry"}, "fishing_boat": {"fishing"},
+	"patrol_boat": {"patrol", "law enforcement", "search and rescue"}, "frigate": {"military", "naval"}, "fast_boat": {"pleasure", "high speed"},
+	"airliner": {"large", "airliner", "a320", "b738"}, "widebody": {"heavy", "wide"}, "turboprop": {"small", "turboprop"}, "business_jet": {"small", "business"},
+	"light_aircraft": {"light"}, "helicopter": {"rotor", "heli"}, "fighter": {"high performance"}, "transport": {"large", "transport"}, "drone": {"uav", "unmanned", "drone"},
+	"amphibious_vehicle": {"amphib"}, "seaplane": {"seaplane", "small"},
+}
+
+// signal adds what an emitter says about the class. Only signals with a
+// position can be given to a track, and they do not move it: they are good to
+// kilometres, the tracks to far less.
+func (tr *Tracker) signal(s *feed.Signal) {
+	if s.Position == nil {
+		return
+	}
+	m := measurement{t: seconds(s.Collected), sure: 1.0 / 3, lon: s.Position.Lon, lat: s.Position.Lat, cov: s.Position.ENU()}
+	o := m.observation()
+	f := tr.fits(&o, 5*math.Sqrt(m.cov[0]+m.cov[3]), func(*track) bool { return true })
+	if len(f) == 0 || !clearly(f) {
+		return
+	}
+	l := make([]float64, len(classList))
+	for i := range classList {
+		for _, g := range s.Emitters {
+			l[i] += g.Prob * carries(g.Name, &classList[i])
+		}
+		l[i] += 0.05
+	}
+	f[0].t.belief.add(l, 0.5)
+	tr.told(f[0].t, s.ID)
+}
+
+// carries says how likely a class has an emitter of a kind.
+func carries(emitter string, c *class.Class) float64 {
+	return 0.5
+}
+
+// told notes a file that changed the class of a track but not its motion.
+func (tr *Tracker) told(t *track, id string) {
+	if len(t.sources) < 64 {
+		t.sources = append(t.sources, id)
+	}
+	if !t.dead {
+		t.dirty = true
+		tr.due(t)
+	}
+}
+
+func classifierFit(c *feed.Classified) []float64 {
+	l := make([]float64, len(classList))
+	for i := range l {
+		l[i] = 0.02
+	}
+	for _, g := range c.Classes {
+		if i, ok := classIndex[g.Name]; ok {
+			l[i] += g.Prob
+		}
+	}
+	return l
+}
+
+// classified uses one object from an image: it tells the class of a track that
+// was there at the time, or else is a still object.
+func (tr *Tracker) classified(c *feed.Classified) {
+	m := measurement{t: seconds(c.Collected), kind: wire.Unknown, sure: 1.0 / 3, lon: c.Position.Lon, lat: c.Position.Lat, cov: c.Position.ENU()}
+	o := m.observation()
+	f := tr.fits(&o, 200, func(t *track) bool { return t.radarNear(m.t, 1800) || t.address != "" })
+	if len(f) > 0 && clearly(f) && f[0].gain > 3 {
+		l := classifierFit(c)
+		for i := range l { // an image may show something else, or nothing
+			l[i] = c.Confidence*l[i] + (1-c.Confidence)*0.04
+		}
+		f[0].t.belief.add(l, 0.8)
+		tr.told(f[0].t, c.ID)
+		return
+	}
+	tr.still.add(tr, c)
+}
+
+// A still is something that stands where an image showed it: a ship at its
+// berth, a parked aircraft or vehicle. It has no motion model; more images at
+// the same place make it surer.
+type still struct {
+	id        string
+	t         float64
+	lon, lat  float64
+	cov       geo.Cov3
+	kind      wire.Kind
+	belief    belief
+	doubt     float64 // that nothing is there
+	seq, hits int
+	sources   []string
+}
+
+// stills are kept by place, in cells of about a kilometre.
+type stills map[[2]int][]*still
+
+const (
+	stillCell    = 0.01
+	stillForget  = 36 * 3600 // seconds without a new image
+	stillBelieve = 0.2       // doubt at which one is written
+)
+
+func cellOf(lon, lat float64) [2]int {
+	return [2]int{int(math.Floor(lon / stillCell)), int(math.Floor(lat / stillCell))}
+}
+
+func (s stills) count() (n int) {
+	for _, l := range s {
+		for _, o := range l {
+			if o.seq > 0 {
+				n++
+			}
+		}
+	}
+	return
+}
+
+func (s stills) add(tr *Tracker, c *feed.Classified) {
+	at, cov := seconds(c.Collected), c.Position.ENU()
+	kind := wire.ParseKind(c.Domain)
+	cell := cellOf(c.Position.Lon, c.Position.Lat)
+	var best *still
+	closest := 13.8
+	for dx := -1; dx <= 1; dx++ {
+		for dy := -1; dy <= 1; dy++ {
+			for _, o := range s[[2]int{cell[0] + dx, cell[1] + dy}] {
+				e, n := geo.Offset(o.lon, o.lat, c.Position.Lon, c.Position.Lat)
+				// Two images also differ by where on the object they put the point.
+				slack := 9 + c.Length*c.Length/400
+				ee, en, nn := cov[0]+o.cov[0]+slack, cov[1]+o.cov[1], cov[3]+o.cov[3]+slack
+				if d := (e*e*nn - 2*e*n*en + n*n*ee) / (ee*nn - en*en); o.kind == kind && o.t != at && d < closest {
+					best, closest = o, d
+				}
+			}
+		}
+	}
+	if best == nil {
+		best = &still{id: trackID("S", c.ID), lon: c.Position.Lon, lat: c.Position.Lat, cov: cov, kind: kind, belief: newBelief(), doubt: 1}
+		s[cell] = append(s[cell], best)
+	} else {
+		w := best.cov[0] / (best.cov[0] + cov[0])
+		best.lon += w * (c.Position.Lon - best.lon)
+		best.lat += w * (c.Position.Lat - best.lat)
+		for i := range cov {
+			best.cov[i] = (1-w)*(1-w)*best.cov[i] + w*w*cov[i]
+		}
+	}
+	best.t = max(best.t, at)
+	best.hits++
+	best.doubt *= 1 - min(max(c.Confidence, 0), 0.99)
+	best.belief.add(classifierFit(c), 0.8)
+	best.sources = append(best.sources, c.ID)
+	if best.doubt <= stillBelieve {
+		best.write(tr, "confirmed")
+	}
+}
+
+func (o *still) write(tr *Tracker, status string) {
+	g := gauss{lon: o.lon, lat: o.lat}
+	c := o.cov
+	g.p[0][0], g.p[0][1], g.p[1][0], g.p[1][1], g.p[2][2] = c[0]+1, c[1], c[1], c[3]+1, 100
+	for i := 3; i < 6; i++ {
+		g.p[i][i] = 0.01
+	}
+	o.seq++
+	p := feed.TrackPoint{Classes: o.belief.guesses(), Status: status, Hits: o.hits, Sources: o.sources}
+	p.ID, p.Kind, p.State = o.id, o.kind, g.state(o.t)
+	o.sources = nil
+	tr.publish(p, o.seq)
+}
+
+// forget drops what no image has shown for long.
+func (s stills) forget(tr *Tracker) {
+	var old []*still
+	for cell, l := range s {
+		keep := l[:0]
+		for _, o := range l {
+			if tr.now-o.t > stillForget {
+				if o.seq > 0 {
+					old = append(old, o)
+				}
+			} else {
+				keep = append(keep, o)
+			}
+		}
+		if clear(l[len(keep):]); len(keep) == 0 {
+			delete(s, cell)
+		} else {
+			s[cell] = keep
+		}
+	}
+	slices.SortFunc(old, func(a, b *still) int { return strings.Compare(a.id, b.id) })
+	for _, o := range old {
+		o.write(tr, "dropped")
+	}
+}
