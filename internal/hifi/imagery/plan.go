@@ -407,8 +407,8 @@ func (p *planner) replan(now time.Time) (changed []*task) {
 			changed = append(changed, t)
 		} else {
 			old = slices.DeleteFunc(old, func(o *task) bool { return o == t })
-			// Small changes of the predicted orbit are not worth a new version.
-			if t.at.Sub(at).Abs() > 8*time.Second || t.prio != prio {
+			// fit keeps the time if it still can.
+			if !t.at.Equal(at) || t.prio != prio {
 				p.fill(t, best.access, at, prio, t.adHoc || req != nil, now)
 				changed = append(changed, t)
 			}

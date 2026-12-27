@@ -12,6 +12,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
@@ -95,7 +96,18 @@ type System struct {
 	rnd    *rand.Rand // of delays and location errors
 	images int
 	render chan struct{} // holds one entry for every image being drawn
+	ahead  []pending     // images whose drawing has not begun, in no order
 }
+
+// pending is an image that waits for its delivery.
+type pending struct {
+	due  time.Time
+	draw func() ([]byte, error) // works once and keeps the result
+}
+
+// headStart is how long before its delivery an image may be drawn, so that the
+// simulation need not wait for it.
+const headStart = 20 * time.Minute
 
 // New makes the system. shot, if not nil, is called for every image taken, on
 // the goroutine that calls Step and with the same emit.
@@ -123,6 +135,7 @@ func New(env hifi.Env, cfg Config, shot func(hifi.Shot, hifi.Emit)) (*System, er
 			}
 		}
 	}
+	go shared() // takes a moment; ready long before the first image
 	s.plan = newPlanner(env, cfg, s.sats, env.World.Sites())
 	return s, nil
 }
@@ -162,6 +175,20 @@ func (s *System) Step(ctx context.Context, emit hifi.Emit) error {
 	for _, t := range s.plan.due(now) {
 		s.take(t, emit)
 	}
+	// Draw ahead only while there is room. A run that catches up with where it was
+	// passes over most images without needing them.
+	s.ahead = slices.DeleteFunc(s.ahead, func(p pending) bool {
+		if now.Before(p.due.Add(-headStart)) {
+			return false
+		}
+		if now.Before(p.due) && len(s.render) == cap(s.render) {
+			return false
+		}
+		if now.Before(p.due) {
+			go p.draw()
+		}
+		return true
+	})
 	return ctx.Err()
 }
 
@@ -180,12 +207,14 @@ func (s *System) take(t *task, emit hifi.Emit) {
 			seen = append(seen, o.Entity)
 		}
 	}
-	emit(hifi.Item{Header: im.Header, Ext: "tif", Entities: seen, Data: func() ([]byte, error) {
+	draw := sync.OnceValues(func() ([]byte, error) {
 		// Drawing takes seconds and tens of megabytes: few at a time.
 		s.render <- struct{}{}
 		defer func() { <-s.render }()
 		return sc.file(im)
-	}})
+	})
+	s.ahead = append(s.ahead, pending{available, draw})
+	emit(hifi.Item{Header: im.Header, Ext: "tif", Entities: seen, Data: draw})
 	if s.shot != nil {
 		s.shot(hifi.Shot{Image: im, Key: feed.Key(feed.Imagery, available, id, "tif"), Objects: objects, Clutter: clutter,
 			ToGround: sc.toGround, Shift: shift}, emit)
