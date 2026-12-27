@@ -9,10 +9,10 @@ var builders map[string]func(*builder)
 
 // fits has the factor builder.fit of each class.
 var fits = map[string]float64{
-	"car": 11, "pickup": 1.3, "box_truck": 8, "tractor_trailer": 6, "bus": 8, "tracked_vehicle": 1.5, "radar_vehicle": 1.5,
-	"amphibious_vehicle": 6, "container_ship": 8, "bulk_carrier": 5.5, "tanker": 4, "ferry": 4.5, "fishing_boat": 1,
-	"patrol_boat": 1.3, "frigate": 6, "fast_boat": 1, "airliner": 1.7, "widebody": 1.8, "turboprop": 1.2, "business_jet": 1.2,
-	"light_aircraft": 1, "fighter": 1, "transport": 1.2, "drone": 0.7, "seaplane": 1.2, "helicopter": 1,
+	"car": 1.5, "pickup": 1.3, "box_truck": 2.5, "tractor_trailer": 3, "bus": 1.5, "tracked_vehicle": 1.2, "radar_vehicle": 1.2,
+	"amphibious_vehicle": 1.2, "container_ship": 6, "bulk_carrier": 8, "tanker": 11, "ferry": 5, "fishing_boat": 1,
+	"patrol_boat": 1.3, "frigate": 3, "fast_boat": 0.7, "airliner": 1, "widebody": 1, "turboprop": 0.9, "business_jet": 0.7,
+	"light_aircraft": 0.4, "fighter": 0.8, "transport": 0.7, "drone": 0.5, "seaplane": 0.9, "helicopter": 0.7,
 }
 
 func init() {
@@ -53,7 +53,7 @@ func init() {
 var carBody = skin{tile: 1.2, along: 0.05, steep: 0.16, gain: 0.8, top: 0.05, corner: land, floor: 2}
 
 // cargoBody is the flat ribbed wall of a truck body or trailer.
-var cargoBody = skin{tile: 2.5, along: 0.012, steep: 0.012, gain: 0.7, top: 0.02, corner: land, floor: 4}
+var cargoBody = skin{tile: 2.5, along: 0.02, steep: 0.02, gain: 0.7, top: 0.03, corner: land, floor: 4}
 
 // slope is a plate that leans back from ahead or astern: a windscreen or a hood.
 func (b *builder) slope(p vec, lean float64, l, w, bulge, gain float64) {
@@ -95,8 +95,8 @@ func (b *builder) pickup() {
 		wall := box(x, s*(b.W/2-0.04), 0.7, bed, 0.08, 0.45)
 		b.solid(wall)
 		b.walls(wall, skin{tile: 1.2, along: 0.03, steep: 0.1, gain: 0.8})
-		b.corner(vec{x + bed/2 - 0.1, s * (b.W/2 - 0.1), 0.72}, math.Atan2(-s, -1), 0.35)
-		b.corner(vec{x - bed/2 + 0.1, s * (b.W/2 - 0.1), 0.72}, math.Atan2(-s, 1), 0.3)
+		b.corner(vec{x + bed/2 - 0.1, s * (b.W/2 - 0.1), 0.72}, math.Atan2(-s, -1), 0.28)
+		b.corner(vec{x - bed/2 + 0.1, s * (b.W/2 - 0.1), 0.72}, math.Atan2(-s, 1), 0.25)
 		b.add(part{kind: dihedral, p: vec{x, s * (b.W/2 - 0.08), 0.72}, n: right.times(-s), a: ahead, b: up,
 			la: bed, lb: 0.45, lc: 1.5, sa: 0.03, sb: 0.06, cross: 0.01})
 	}

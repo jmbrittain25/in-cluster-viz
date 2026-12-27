@@ -176,7 +176,7 @@ func (t *trip) finish(from, to int, r *rand.Rand) []act {
 		at[i] = t.cs[i].mark
 		t.cs[i].mark = i
 	}
-	d := trace(t.cs, 250)
+	d := trace(t.cs, 125)
 	p := d.path
 	lay(p, func(i int) bool { return at[d.leg[i]] == markBridge })
 	beach(p, func(i int) int { return at[d.leg[i]] })
@@ -191,7 +191,7 @@ func (t *trip) finish(from, to int, r *rand.Rand) []act {
 		v := t.cs[leg].v
 		k.v2 = float32(v * v)
 		if b := math.Abs(float64(k.bend)); b > 1e-6 {
-			k.v2 = min(k.v2, float32(t.d.side/b))
+			k.v2 = min(k.v2, float32(t.d.side/b), float32(0.45*0.45/(b*b))) // and at most 26 degrees a second
 		}
 		// Steep ground slows heavy vehicles down.
 		k.v2 *= float32(max(0.3, 1-3*math.Abs(float64(k.slope))))
@@ -239,8 +239,7 @@ func (t *trip) finish(from, to int, r *rand.Rand) []act {
 	return out
 }
 
-// lay puts a path on the ground: heights of the terrain, smoothed as roads are,
-// and level across bridges.
+// lay puts a path on the ground, and on a gentle arch across bridges.
 func lay(p path, bridge func(int) bool) {
 	s := ground()
 	n := len(p)
@@ -268,19 +267,29 @@ func lay(p path, bridge func(int) bool) {
 			i = j
 		}
 	}
-	for range 2 {
-		last := z[0]
-		for i := 1; i+1 < n; i++ {
-			h, k := p[i].s-p[i-1].s, p[i+1].s-p[i].s
-			m := (last*k + z[i+1]*h) / (h + k)
-			last, z[i] = z[i], (z[i]+m)/2
-		}
+	// Roads cut through humps and fill hollows: no steeper than one in six, half
+	// way between the least that lies above such ground and the most below it.
+	const steep = 0.17
+	first, final := z[0], z[n-1]
+	hi, lo := append([]float64{}, z...), append([]float64{}, z...)
+	for i := 1; i < n; i++ {
+		d := steep * (p[i].s - p[i-1].s)
+		hi[i], lo[i] = max(hi[i], hi[i-1]-d), min(lo[i], lo[i-1]+d)
 	}
+	for i := n - 2; i >= 0; i-- {
+		d := steep * (p[i+1].s - p[i].s)
+		hi[i], lo[i] = max(hi[i], hi[i+1]-d), min(lo[i], lo[i+1]+d)
+	}
+	for i := range z {
+		z[i] = (hi[i] + lo[i]) / 2
+	}
+	z = p.soften(z, 60)
+	// Both ends stand on the ground as it is.
+	total := p.length()
+	a, b := first-z[0], final-z[n-1]
 	for i := range p {
-		a, b := max(0, i-1), min(n-1, i+1)
-		p[i].z = float32(z[i])
-		if p[b].s > p[a].s {
-			p[i].slope = float32((z[b] - z[a]) / (p[b].s - p[a].s))
-		}
+		s := p[i].s
+		p[i].z = float32(z[i] + a*(1-smooth(s/400)) + b*(1-smooth((total-s)/400)))
 	}
+	p.grade()
 }

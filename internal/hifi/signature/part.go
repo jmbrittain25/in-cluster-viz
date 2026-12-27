@@ -226,7 +226,11 @@ func (q *part) echo(s *scene) (sigma, sign float64, at vec) {
 			area = 4 * (x * y * z / big) / sum
 		}
 		k = q.la * q.la * area / s.lambda
-		sigma = 4 * math.Pi * k * k * co
+		// Faces that are out of square by sa lose 3 dB when that makes a sixth
+		// of a wavelength over the side (Knott ch. 6: 1° for a side of 10 λ), so
+		// that the RCS of large welded corners hardly grows with frequency.
+		out := q.la * q.sa / (0.17 * s.lambda)
+		sigma = 4 * math.Pi * k * k * co / (1 + out*out)
 	case cylinder:
 		// 2πrL²/λ, from the line of the surface that faces the radar.
 		t := u.dot(q.a)

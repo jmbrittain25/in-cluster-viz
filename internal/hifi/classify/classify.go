@@ -18,6 +18,7 @@ import (
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi"
+	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/imagery"
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/world"
 )
 
@@ -49,7 +50,7 @@ func New(env hifi.Env, cfg Config) (*Classifier, error) {
 	}
 	c := &Classifier{env: env, cfg: cfg, kinds: map[string]world.SiteKind{}}
 	for _, s := range env.World.Sites() {
-		c.kinds[s.Name] = s.Kind
+		c.kinds[s.Name], c.kinds[imagery.PlaceName(&s)] = s.Kind, s.Kind
 	}
 	return c, nil
 }

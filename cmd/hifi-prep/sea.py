@@ -23,7 +23,10 @@ class Sea:
         wet = water.reshape(3600, 4, 4800, 4).min(axis=(1, 3))
         self.clear = ndimage.distance_transform_edt(np.pad(wet, 1), sampling=(370, 303))[1:-1, 1:-1].astype(np.float32)
         lab, _ = ndimage.label(wet)
-        self.clear[lab != lab[1350, 2550]] = 0  # the sea, not lakes; the canal is too narrow here and comes as a lane
+        # The sea and not lakes. The canal and the Bosporus are too narrow to show on
+        # this grid, so the seas behind them are named on their own.
+        seas = {lab[1350, 2550], lab[int((29.75 - S) * 300), int((32.52 - W) * 300)], lab[int((41.4 - S) * 300), int((29.6 - W) * 300)]} - {0}
+        self.clear[~np.isin(lab, list(seas))] = 0
 
     def at(self, lon, lat):
         r = np.clip(((np.asarray(lat) - S) * 300).astype(int), 0, 3599)
@@ -91,7 +94,11 @@ class Sea:
         out = []
         for n, i in enumerate(keep):
             j = keep[min(n + 1, len(keep) - 1)]
-            out.append((*pts[i], min(k[i:j + 1])))
+            m = max(2, int(math.dist(cells[i], cells[j]) * 2))
+            t = np.linspace(0, 1, m)
+            r = np.round(cells[i][0] + (cells[j][0] - cells[i][0]) * t).astype(int)
+            c = np.round(cells[i][1] + (cells[j][1] - cells[i][1]) * t).astype(int)
+            out.append((*pts[i], float(cl[r, c].min())))
         return out
 
     def grid(self):
@@ -126,7 +133,8 @@ class Sea:
         extra = []
         for name, a, b, box in LANES:
             way = self.thread(box, a, b, 400)
-            na, nb = self.node(a)[0], self.node(b)[0]
+            (na, pa), (nb, pb) = self.node(a), self.node(b)
+            assert metres(a, pa) < 4e3 and metres(b, pb) < 4e3, (name, pa, pb)
             L = sum(metres(p, q) for p, q in zip(way[:-1], way[1:]))
             lanes[na, nb] = way
             extra.append((na, nb, 1.2 * L))

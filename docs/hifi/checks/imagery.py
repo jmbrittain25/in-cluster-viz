@@ -25,7 +25,7 @@ import matplotlib.pyplot as plt
 src, out = sys.argv[1], sys.argv[2]
 load = lambda n: json.load(open(f"{src}/{n}.json"))
 shots, tasks, sats, sites, drawn = (load(n) for n in ("shots", "tasks", "satellites", "sites", "drawn"))
-site = {s["Name"]: s for s in sites}
+site = {s["Name"] + ("" if s["Kind"] == "ground" else " " + s["Kind"]): s for s in sites}
 START = datetime(2027, 1, 4, tzinfo=timezone.utc)
 when = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
 since = lambda s: (when(s) - START).total_seconds()
@@ -44,7 +44,7 @@ def check(what, expected, got, ok):
     print(f"{'ok  ' if ok else 'FAIL'} {what} | {expected} | {got}")
 
 
-def save(fig, name, levels=48):
+def save(fig, name, levels=64):
     """Pictures of noise do not pack; fewer grey levels keep files small."""
     p = f"{out}/{name}.png"
     fig.savefig(p, dpi=150, bbox_inches="tight")
@@ -141,7 +141,7 @@ for n in sats:
 check("Shortest time between two images of a satellite", "> 7 s (settle and dwell)", f"{gap:.1f} s", gap > 7)
 
 names = sorted(sats)
-fig, ax = plt.subplots(figsize=(10, 3.8))
+fig, (ax, bx) = plt.subplots(1, 2, figsize=(11, 3.8), gridspec_kw={"width_ratios": [2.4, 1]})
 clon, clat = 29.5, 35.5
 for i, n in enumerate(names):
     p = np.array(sats[n])
@@ -163,6 +163,17 @@ ax.set_xlim(0, days)
 ax.set_title("Images fall in the short passes over the region")
 h = [plt.Line2D([], [], marker="s", ls="", color="#d9d9d9", ms=8), *(plt.Line2D([], [], marker="|", ls="", color=KIND[k], ms=10, mew=1.6) for k in KIND), plt.Line2D([], [], marker="x", ls="", color=SOFT, ms=5)]
 ax.legend(h, ["pass over the region", "optical image", "SAR image", "cancelled task"], ncol=4, loc="upper center", bbox_to_anchor=(0.5, -0.16))
+# One pass from near.
+runs = {}
+for k, s in enumerate(shots):
+    runs.setdefault((s["Image"]["sensor"], int(since(s["Image"]["collected"]) // 2400)), []).append(k)
+run = max((v for (n, _), v in runs.items() if n.startswith("EO")), key=len)
+el_of = lambda k: 90 - shots[k]["Image"]["grazing_deg"]
+t0 = min(since(shots[k]["Image"]["collected"]) for k in run)
+bx.plot([since(shots[k]["Image"]["collected"]) - t0 for k in run], [el_of(k) for k in run], "o", color=BLUE, ms=6, mec="white")
+bx.set(ylim=(0, 42), xlabel="seconds since the first image", ylabel="angle from the vertical, degrees", title=f"One pass of {shots[run[0]]['Image']['sensor']}")
+bx.grid(True)
+fig.tight_layout()
 save(fig, "timeline")
 
 # ---------------------------------------------------------------- delay
@@ -171,9 +182,10 @@ q = np.percentile(delay, [10, 50, 99])
 check("Delay: 10 %, median, 99 %", "about 3, 8 and 48 h", f"{q[0]:.1f}, {q[1]:.1f}, {q[2]:.1f} h", 2 < q[0] < 4.5 and 6 < q[1] < 10 and 25 < q[2] < 61)
 fig, (a, b) = plt.subplots(1, 2, figsize=(10, 3.2))
 a.hist(delay, bins=np.arange(0, 62, 2), color=BLUE, rwidth=0.9)
-for v, name in zip(q[:2], ("10 %", "median")):
-    a.axvline(v, color=INK, lw=0.9)
-    a.text(v + 0.4, a.get_ylim()[1] * (0.96 if name == "median" else 1.02), f"{name} {v:.1f} h", fontsize=8)
+top = a.get_ylim()[1]
+for v, name in zip(q[:2], ("10 % within", "median")):
+    a.plot([v, v], [0, top * (0.95 if name == "median" else 1.05)], color=INK, lw=0.9)
+    a.annotate(f"{name}: {v:.1f} h", (v, top), (14, top * (0.95 if name == "median" else 1.05)), va="center", fontsize=8, arrowprops={"arrowstyle": "-", "color": SOFT, "lw": 0.6})
 a.set(xlabel="hours from collection to delivery", ylabel="images", title="Delivery takes hours to days")
 prio = np.array([last[s["Image"]["task"]]["priority"] for s in shots])
 ps = [p for p in range(1, 6) if (prio == p).sum() > 2]
@@ -235,34 +247,40 @@ check("Size of a file", "4 to 12 MB", f"{min(size):.1f} to {max(size):.1f} MB", 
 
 
 def local_edges(p, step=0.5):
-    """Points on the outlines of flat ground shapes: their place is known exactly."""
+    """Points on outlines whose place in the image is known: runways and the like
+    at ground level, and the coast on its quay wall, which leans by a known bit."""
     pts = []
+    b, el = p.im["bearing_to_sensor_deg"] * D, p.im["grazing_deg"] * D
+    k = np.tan(el) if p.im["kind"] == "sar" else -1 / np.tan(el)
+    lean = np.array([np.sin(b), np.cos(b)]) * k
     for s in p.site["Shapes"]:
-        if s["Kind"] in ("apron", "runway", "taxiway", "yard", "road", "land", "quay") and s["Height"] < 0.5:
+        if s["Kind"] in ("apron", "runway", "taxiway", "land") and s["Height"] < 3:
             q = np.array(s["Poly"])
-            for a, b in zip(q, np.roll(q, -1, 0)):
-                k = int(np.hypot(*(b - a)) / step) + 1
-                pts.append(a + (b - a) * np.linspace(0, 1, k)[:, None])
-    return np.concatenate(pts) if pts else np.zeros((0, 2))
+            for a, c in zip(q, np.roll(q, -1, 0)):
+                n = int(np.hypot(*(c - a)) / step) + 1
+                pts.append(a + (c - a) * np.linspace(0, 1, n)[:, None] + s["Height"] * lean)
+    e = np.concatenate(pts)
+    x, y = p.pixel(e[:, 0], e[:, 1])
+    k = (x > 40) & (y > 40) & (x < p.im["width"] - 40) & (y < p.im["width"] - 40)
+    return e[k]
 
 
 def shift_of(p):
     """Error of the image's place: the move that puts known outlines onto edges."""
     e = local_edges(p)
-    if len(e) < 200:
+    if len(e) < 1500:
         return None
-    a = p.pix if p.im["kind"] == "optical" else np.log(gaussian_filter(p.pix, 2.5) + 1)
+    e = e[np.random.default_rng(1).permutation(len(e))[:12000]]
+    a = p.pix if p.im["kind"] == "optical" else np.log(gaussian_filter(p.pix, 2) + 1)
     a = gaussian_filter(a, 1.0)
     g = np.hypot(sobel(a, 0), sobel(a, 1))
-    g = np.minimum(g, np.percentile(g, 95))
-    r = np.arange(-10, 10.01, 0.5)
+    g = np.minimum(g, np.percentile(g, 97))
+    r = np.arange(-8, 8.01, 0.5)
     score = np.zeros((len(r), len(r)))
     for i, de in enumerate(r):
         for j, dn in enumerate(r):
             x, y = p.pixel(e[:, 0] + de, e[:, 1] + dn)
-            k = (x > 5) & (y > 5) & (x < p.im["width"] - 5) & (y < p.im["width"] - 5)
-            if k.sum() > 200:
-                score[i, j] = map_coordinates(g, [y[k] - 0.5, x[k] - 0.5], order=1).mean()
+            score[i, j] = map_coordinates(g, [y - 0.5, x - 0.5], order=1).mean()
     i, j = np.unravel_index(score.argmax(), score.shape)
     return np.array([r[i], r[j]]), score
 
@@ -273,6 +291,8 @@ for i, f in found.items():
     if f is not None:
         errs.append(np.hypot(*(f[0] - by_id[i]["Shift"])))
         print(f"     {i} {pics[i].im['kind']:7} cloud {pics[i].im['cloud_fraction']:.2f} shift seen {f[0]} true {np.round(by_id[i]['Shift'], 2)}")
+if not errs:
+    sys.exit('no image with outlines to measure')
 clear = [e for e, (i, f) in zip(errs, [(i, f) for i, f in found.items() if f is not None]) if pics[i].im["cloud_fraction"] < 0.1]
 check("Shift of the image, measured from known outlines", "within 1 m of the true one", f"{np.median(clear):.2f} m typical, {max(clear):.2f} m at worst", np.median(clear) < 1)
 sh = {k: np.array([s["Shift"] for s in shots if s["Image"]["kind"] == k]) for k in KIND}
@@ -287,19 +307,19 @@ for kind in ("port", "airfield", "ground"):
         pair.setdefault(p.im["kind"], p)
     if len(pair) < 2:
         continue
-    fig, axs = plt.subplots(1, 2, figsize=(11, 5.6))
+    fig, axs = plt.subplots(1, 2, figsize=(9.6, 5))
     mid = np.mean([(np.mean(p.im["corners"], 0) - [p.site["Lon"], p.site["Lat"]]) * p.m for p in pair.values()], 0)
     for x, k in zip(axs, ("optical", "sar")):
         p = pair[k]
         x.imshow(grey(p.crop(*mid, 620, 900), k), cmap="gray", extent=[-620, 620, -620, 620], vmin=0, vmax=1)
         x.set_title(f"{'Optical' if k == 'optical' else 'SAR'}, {when(p.im['collected']):%d %b %H:%M} UTC", fontsize=9)
         b = p.im["bearing_to_sensor_deg"] * D
-        x.annotate("", xy=(530 * np.sin(b) * 0.98, 530 * np.cos(b) * 0.98), xytext=(400 * np.sin(b), 400 * np.cos(b)), arrowprops={"arrowstyle": "-|>", "color": "#f2a600", "lw": 2})
+        x.annotate("", xy=(530 * np.sin(b) * 0.98, 530 * np.cos(b) * 0.98), xytext=(400 * np.sin(b), 400 * np.cos(b)), arrowprops={"arrowstyle": "simple,head_width=0.9,head_length=0.9", "fc": "white", "ec": "black", "lw": 1})
         x.set_xlabel("metres east")
     axs[0].set_ylabel("metres north")
     fig.suptitle(f"{pair['sar'].im['target']}: north up; the arrow points to the sensor", x=0.01, ha="left", fontsize=10, weight="bold")
     fig.tight_layout()
-    save(fig, f"pair_{kind}", 32)
+    save(fig, f"pair_{kind}", 20)
 
 # ---------------------------------------------------------------- objects
 want = ["container_ship", "bulk_carrier", "tanker", "ferry", "fishing_boat", "frigate", "airliner", "widebody", "transport", "turboprop", "helicopter", "fighter",
@@ -349,7 +369,7 @@ if i:
     a.plot(x2, y2, ".", ms=1.6, color=AQUA, label="moved by the measured shift")
     a.set(xlim=(cx - r, cx + r), ylim=(cy + r, cy - r), xlabel="pixels", ylabel="pixels", title=f"{p.im['target']}")
     a.legend(loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=2, markerscale=6)
-    b.imshow(score.T, origin="lower", extent=[-10.25, 10.25, -10.25, 10.25], cmap="Blues")
+    b.imshow(score.T, origin="lower", extent=[-8.25, 8.25, -8.25, 8.25], cmap="Blues")
     b.plot(*p.shot["Shift"], "+", color=ORANGE, ms=13, mew=2, label="true shift")
     b.set(xlabel="metres east", ylabel="metres north", title="How well outlines fit edges, by shift")
     b.legend(loc="upper center", bbox_to_anchor=(0.5, -0.13))

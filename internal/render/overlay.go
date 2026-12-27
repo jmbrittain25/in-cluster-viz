@@ -1,6 +1,7 @@
 package render
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"time"
@@ -33,6 +34,7 @@ type Object struct {
 	Lon, Lat float64
 	Alt      float32
 	VE, VN   float32
+	Name     string // if it has one
 }
 
 // Scene is everything one overlay shows. Nil parts are not drawn.
@@ -59,6 +61,12 @@ type Scene struct {
 
 	Icons  bool // draw track and satellite icons
 	Labels bool
+
+	// For runs of the simulator.
+	Items     []store.Item
+	ByArrival bool // items fade with the time since they arrived
+	Pictures  []Picture
+	Sites     []Site // from the truth
 
 	SelKind, SelID string
 	Link           *Link // selected track to its true object
@@ -226,8 +234,11 @@ func (f *frame) area(ring [][2]float64, shade float64, s raster.Stroke) (centre 
 // Overlay draws a scene over a transparent (or already painted) canvas.
 func Overlay(c *raster.Canvas, v store.View, s *Scene) {
 	f := &frame{c: c, v: v, world: float64(v.World()), zoom: float64(v.Level) - 8, near: around(v)}
+	f.pictures(s)
 	f.tasks(s)
 	f.satellites(s)
+	f.sites(s)
+	f.items(s)
 	for _, t := range s.TruthTrails {
 		sel := s.SelKind == "truth" && s.SelID == t.ID
 		f.trail(&t, s, Truth, 1, sel)
@@ -320,6 +331,7 @@ const (
 	bySatellite
 	byActive
 	byUpcoming
+	byItem
 )
 
 func first(selected bool, otherwise int) int {
@@ -568,7 +580,7 @@ func (f *frame) tracks(s *Scene) {
 			}
 			icon(f.c, x, y, z, t.Kind, math.Atan2(float64(t.VE), float64(t.VN)), col)
 			if (labels && x > 0 && x < W && y > 0 && y < H) || sel {
-				f.label(label{text: t.ID, x: x + z + 5, y: y + 4, size: 11, col: Ink, rank: first(sel, byTrack)})
+				f.label(label{text: t.Title(), x: x + z + 5, y: y + 4, size: 11, col: Ink, rank: first(sel, byTrack)})
 			}
 		})
 	}
@@ -715,7 +727,7 @@ func (f *frame) truth(s *Scene) {
 			st := raster.Stroke{Width: 1.4, Color: Truth, Alpha: 1}
 			if sel {
 				st.Color = Selected
-				f.label(label{text: o.ID, x: x + 9, y: y + 4, size: 11, col: Ink, rank: bySelected})
+				f.label(label{text: cmp.Or(o.Name, o.ID), x: x + 9, y: y + 4, size: 11, col: Ink, rank: bySelected})
 			}
 			f.c.Line([]raster.Point{{X: x - r, Y: y - r}, {X: x + r, Y: y + r}}, st)
 			f.c.Line([]raster.Point{{X: x - r, Y: y + r}, {X: x + r, Y: y - r}}, st)

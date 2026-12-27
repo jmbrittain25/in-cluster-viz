@@ -78,7 +78,7 @@ func trace(cs []corner, step float64) draft {
 		}
 		in = append(in, c)
 	}
-	cs = in
+	cs = hairpins(in)
 	n := len(cs)
 	var d draft
 	add := func(leg int, lon, lat, s, course, bend float64) {
@@ -148,6 +148,30 @@ func trace(cs []corner, step float64) draft {
 	return d
 }
 
+// hairpins widens turns of more than 150 degrees to a loop: a short leg across,
+// so that the way back lies beside the way there.
+func hairpins(in []corner) []corner {
+	out := in[:0:0]
+	for i, c := range in {
+		out = append(out, c)
+		if i == 0 || i == len(in)-1 {
+			continue
+		}
+		p := out[len(out)-2]
+		back := dir(c.lon, c.lat, p.lon, p.lat) + math.Pi
+		turn := wrap(dir(c.lon, c.lat, in[i+1].lon, in[i+1].lat) - back)
+		if math.Abs(turn) < 150*geo.Deg {
+			continue
+		}
+		h := back + math.Copysign(math.Pi/2, turn)
+		wide := min(2.3*c.r, 0.5*legLength(p, c), 0.5*legLength(c, in[i+1]))
+		x := c
+		x.lon, x.lat = geo.Step(c.lon, c.lat, wide*math.Sin(h), wide*math.Cos(h))
+		out = append(out, x)
+	}
+	return out
+}
+
 func legLength(a, b corner) float64 {
 	return geo.Distance(a.lon, a.lat, b.lon, b.lat)
 }
@@ -189,7 +213,6 @@ type bendShape struct {
 }
 
 func newBend(turn, r, ramp float64) bendShape {
-	turn = min(turn, 3.0)
 	r, ramp = max(r, 0.5), max(ramp, 0.2)
 	peak, arc := 1/r, 0.0
 	if turn > ramp/r {
@@ -361,4 +384,47 @@ func (p path) put(i int, s float64, st *State) {
 			st.Roll = math.Atan(v * v * bend / gravity)
 		}
 	}
+}
+
+// grade sets the slopes of a path from its heights, without overshoot between
+// knots (the harmonic mean of Fritsch and Carlson).
+func (p path) grade() {
+	n := len(p)
+	sec := func(i int) float64 { return float64(p[i+1].z-p[i].z) / (p[i+1].s - p[i].s) }
+	for i := range p {
+		switch {
+		case n < 2:
+		case i == 0:
+			p[i].slope = float32(sec(0))
+		case i == n-1:
+			p[i].slope = float32(sec(n - 2))
+		default:
+			a, b := sec(i-1), sec(i)
+			p[i].slope = 0
+			if a*b > 0 {
+				p[i].slope = float32(2 * a * b / (a + b))
+			}
+		}
+	}
+}
+
+// soften rounds off a quantity given at the knots over two steps of d metres
+// either side.
+func (p path) soften(z []float64, d float64) []float64 {
+	n := len(p)
+	out := make([]float64, n)
+	at := [4]int{} // the stretches move along with the knots
+	for i := range p {
+		sum := 3 * z[i]
+		for k, w := range [4][2]float64{{-2, 1}, {-1, 2}, {1, 2}, {2, 1}} {
+			s := max(0, min(p[n-1].s, p[i].s+w[0]*d))
+			for at[k]+2 < n && p[at[k]+1].s < s {
+				at[k]++
+			}
+			j := at[k]
+			sum += w[1] * (z[j] + (z[j+1]-z[j])*(s-p[j].s)/(p[j+1].s-p[j].s))
+		}
+		out[i] = sum / 9
+	}
+	return out
 }

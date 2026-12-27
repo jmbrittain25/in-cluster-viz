@@ -42,7 +42,7 @@ noise, and 11-bit numbers. North is up.
 **SAR image** (`sar.go`). Rows run along the flight path, columns away from the radar,
 so the sensor is always beyond the top edge and shadows fall down. Each surface patch
 the beam reaches adds its power at its own distance, which gives layover and shadow
-without special rules. Backscatter by material follows the X-band statistics of Ulaby
+without special rules. Backscatter by material is a round value within the X-band ranges of Ulaby
 and Dobson (1989); water follows wind and incidence. Entities are the scattering
 centres of the `signature` package at their true aspect, so an image, an RCS and an HRR
 profile of one entity agree. Walls and the corners at their feet are bright points.
@@ -114,4 +114,4 @@ Delivery times, and the effect of priority.
 - Speckle looks are independent draws, not parts of one aperture. Azimuth ambiguities are not modelled.
 - A ship's sway does not blur its SAR image.
 - Exposure is set so that the brightest roofs can saturate, as in real products.
-- SAR files are stored without the TIFF predictor: speckle packs about a fifth better so.
+- SAR files are stored without the TIFF predictor: speckle packs 15 to 19 % better so.

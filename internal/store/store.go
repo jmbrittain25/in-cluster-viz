@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -195,7 +196,13 @@ type Dataset struct {
 	Truth        uint64    `json:"truth"`
 	Created      time.Time `json:"created"`
 	Updated      time.Time `json:"updated"`
+	// Run says that a run of the high-fidelity simulator is behind it, which the
+	// watcher follows. Its status may be running or paused, too.
+	Run bool `json:"run"`
 }
+
+// Growing reports whether a run is still being written.
+func (d *Dataset) Growing() bool { return d.Run && d.Status != "ready" }
 
 // Key tells apart what a dataset held at different times, for anything kept in
 // memory. Live data only grows, so there it is the same throughout.
@@ -203,13 +210,17 @@ func (d *Dataset) Key() string {
 	if d.Status == "live" {
 		return d.Name
 	}
+	if d.Growing() { // each time it starts over, it is created anew
+		return fmt.Sprintf("%s@%d", d.Name, d.Created.UnixMilli())
+	}
 	return fmt.Sprintf("%s@%d", d.Name, d.Updated.UnixMilli())
 }
 
 func (s *Store) Datasets(ctx context.Context) ([]Dataset, error) {
 	rows, err := s.Conn.Query(ctx, `SELECT name, prefix,
 		if(status = 'loading' AND name NOT IN (SELECT dataset FROM loads FINAL WHERE `+held+`), 'failed', status) AS st,
-		if(st = 'failed' AND status = 'loading', 'The load was interrupted. Load it again to continue.', message), t_min, t_max, measurements, tracks, truth, created, updated
+		if(st = 'failed' AND status = 'loading', 'The load was interrupted. Load it again to continue.', message), t_min, t_max, measurements, tracks, truth, created, updated,
+		name IN (SELECT dataset FROM runs FINAL) AS run
 		FROM datasets FINAL WHERE NOT deleted ORDER BY created DESC`)
 	if err != nil {
 		return nil, err
@@ -218,7 +229,7 @@ func (s *Store) Datasets(ctx context.Context) ([]Dataset, error) {
 	var out []Dataset
 	for rows.Next() {
 		var d Dataset
-		if err := rows.Scan(&d.Name, &d.Prefix, &d.Status, &d.Message, &d.From, &d.To, &d.Measurements, &d.Tracks, &d.Truth, &d.Created, &d.Updated); err != nil {
+		if err := rows.Scan(&d.Name, &d.Prefix, &d.Status, &d.Message, &d.From, &d.To, &d.Measurements, &d.Tracks, &d.Truth, &d.Created, &d.Updated, &d.Run); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -262,7 +273,7 @@ var dataTables = []string{"measurements", "cells_minute", "cells_hour", "cells_s
 
 // drop removes the days of a dataset that come before a time.
 func (s *Store) drop(ctx context.Context, name string, before time.Time) (dropped int, err error) {
-	for _, t := range dataTables {
+	for _, t := range append(slices.Clone(dataTables), itemTables...) {
 		rows, err := s.Conn.Query(ctx, `SELECT DISTINCT partition_id FROM system.parts
 			WHERE database = currentDatabase() AND table = ? AND active AND startsWith(partition, ?)
 				AND toDate(extract(partition, '\\d{4}-\\d\\d-\\d\\d')) < toDate(?)`, t, "('"+name+"',", before.UTC().Format(time.DateOnly))
@@ -312,7 +323,7 @@ func (s *Store) Clear(ctx context.Context, name string) error {
 	if _, err := s.drop(ctx, name, time.Date(2149, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
 		return err
 	}
-	for _, t := range []string{"orbits", "sensors", "tasks", "loaded_files", "scores", "matches", "faults"} {
+	for _, t := range []string{"orbits", "sensors", "tasks", "loaded_files", "scores", "matches", "faults", "run_docs"} {
 		if err := s.Conn.Exec(ctx, "DELETE FROM "+t+" WHERE dataset = "+quote(name)); err != nil {
 			return err
 		}

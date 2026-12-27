@@ -83,7 +83,7 @@ func (h *helm) sail(cs []corner, v0, v1 float64) path {
 		q := &p[i]
 		v := cs[leg[i]].v
 		if i > 0 {
-			v = min(v, cs[leg[i-1]].v+1e9*float64(b2i(leg[i-1] == leg[i])))
+			v = min(v, cs[leg[i-1]].v)
 		}
 		if b := math.Abs(float64(q.bend)); b > 1e-7 {
 			v = min(v, h.rate/b)
@@ -205,11 +205,9 @@ func (w *World) undock(h *helm, s spot) dock {
 		d.more = append(d.more, b)
 		rest = rest[k:]
 	}
-	if len(rest) > 1 {
-		a, now := h.swing(d.head, dir(rest[0][0], rest[0][1], rest[1][0], rest[1][1]), s.site, manoeuvring)
-		d.more, d.head = append(d.more, a), now
-	}
 	d.way = append(h.fairway(rest), h.offing(p)...)
+	a, now := h.swing(d.head, dir(d.way[0].lon, d.way[0].lat, d.way[1].lon, d.way[1].lat), s.site, manoeuvring)
+	d.more, d.head = append(d.more, a), now
 	return d
 }
 
@@ -345,6 +343,9 @@ func (w *World) lane(h *helm, a, b int) []corner {
 			k.r = max(k.r, 1500) // no need to turn hard in open water
 			k.ramp = k.r / 3
 		}
+		// A turn cuts its corner by r (1/cos - 1): stay well clear of land there.
+		k.r = min(k.r, 0.3*width/max(1e-4, 1/max(0.05, math.Cos(half))-1))
+		k.ramp = min(k.ramp, k.r/2)
 		cs = append(cs, k)
 	}
 	return cs

@@ -56,7 +56,7 @@ func main() {
 	env := hifi.Env{Seed: 1, Start: start, End: end, World: w}
 	site := map[string]string{}
 	for _, s := range w.Sites() {
-		site[s.Name] = string(s.Kind)
+		site[imagery.PlaceName(&s)] = string(s.Kind)
 	}
 	var shots []*shot
 	sys, err := imagery.New(env, imagery.Defaults(), func(s hifi.Shot, _ hifi.Emit) {

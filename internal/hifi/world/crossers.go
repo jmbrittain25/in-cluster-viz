@@ -85,6 +85,9 @@ func (a *amphibian) cross(w *World, m *mover) bool {
 	t.roads(way, r)
 	t.cs[len(t.cs)-1].mark, t.cs[len(t.cs)-1].v = markField, 5
 	// Down the beach, across, and up the other side.
+	mid := [2]float64{(x[2] + x[4]) / 2, (x[3] + x[5]) / 2}
+	x[2], x[3] = shore([2]float64{x[0], x[1]}, mid)
+	x[4], x[5] = shore([2]float64{x[6], x[7]}, mid)
 	h := dir(x[2], x[3], x[4], x[5])
 	sin, cos := math.Sincos(h)
 	at := func(lon, lat, d float64) (float64, float64) { return geo.Step(lon, lat, d*sin, d*cos) }
@@ -109,6 +112,21 @@ func (a *amphibian) cross(w *World, m *mover) bool {
 	m.queue = append(m.queue, t.finish(site, s.site, r)...)
 	a.side, a.at = 1-a.side, k
 	return true
+}
+
+// shore is where a straight way from land last leaves it, just beyond the edge.
+func shore(a, b [2]float64) (lon, lat float64) {
+	n := int(geo.Distance(a[0], a[1], b[0], b[1]) / 4)
+	at := func(i int) (float64, float64) {
+		u := float64(i) / float64(n)
+		return a[0] + (b[0]-a[0])*u, a[1] + (b[1]-a[1])*u
+	}
+	for i := n; i > 0; i-- {
+		if lon, lat := at(i - 1); !IsWater(lon, lat) {
+			return at(i)
+		}
+	}
+	return b[0], b[1]
 }
 
 // beach levels the way at the water: a ramp of 55 m from the shore down to it.
@@ -141,15 +159,7 @@ func beach(p path, mark func(i int) int) {
 		}
 		i = b
 	}
-	for i := 1; i+1 < n; i++ {
-		if p[i-1].z == p[i].z || p[i].z == p[i+1].z {
-			p[i].slope = 0
-			if p[i-1].z == p[i+1].z || mark(i) == markWater || mark(i-1) == markWater {
-				continue
-			}
-		}
-		p[i].slope = (p[i+1].z - p[i-1].z) / float32(p[i+1].s-p[i-1].s)
-	}
+	p.grade()
 }
 
 func (w *World) settleAmphibian(num int) error {
@@ -231,9 +241,7 @@ func (f *flyingBoat) slip(p *place, slot int, down bool) path {
 			k.dom = wire.Maritime
 		}
 	}
-	for i := 1; i+1 < len(q); i++ {
-		q[i].slope = (q[i+1].z - q[i-1].z) / float32(q[i+1].s-q[i-1].s)
-	}
+	q.grade()
 	return q
 }
 

@@ -16,6 +16,15 @@ import (
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
 
+// PlaceName names a site in tasks and images. A town's port and airfield have
+// the same name in the world, so the kind goes with it.
+func PlaceName(s *world.Site) string {
+	if s.Kind == world.Ground {
+		return s.Name
+	}
+	return s.Name + " " + string(s.Kind)
+}
+
 // need is how much images of one place are wanted.
 type need struct {
 	site    *world.Site
@@ -481,7 +490,7 @@ func (p *planner) fill(t *task, a access, at time.Time, prio int, adHoc bool, no
 	pos, vel := t.sat.At(t.at)
 	f := t.frame(lookAt(geo.ToECEF(st.Lon, st.Lat, st.Alt), pos, vel))
 	c := f.corners([2]float64{})
-	name := st.Name + ", " + map[string]string{optical: "optical", sar: "SAR"}[t.sat.kind]
+	name := PlaceName(st) + ", " + map[string]string{optical: "optical", sar: "SAR"}[t.sat.kind]
 	if adHoc {
 		name += ", ad hoc"
 	}

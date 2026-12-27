@@ -27,7 +27,7 @@ func TestMatch(t *testing.T) {
 		at("wrong type", wire.Air, 20, 10),
 		at("too far", wire.Air, 50, 50.5),
 	}
-	got := match(tracks, truth)
+	got := match(tracks, truth, gate, nil)
 	if len(got) != 1 || tracks[got[0].track].ID != "close" || truth[got[0].truth].Object != "near" {
 		t.Fatalf("%+v", got)
 	}

@@ -97,12 +97,7 @@ func (h *rotor) fly(w *World, m *mover, st *State) bool {
 	for i := n - 2; i >= 0; i-- {
 		z[i] = max(z[i], z[i+1]-grade*(path[i+1].s-path[i].s))
 	}
-	for range 4 {
-		last := z[0]
-		for i := 1; i+1 < n; i++ {
-			last, z[i] = z[i], (last+2*z[i]+z[i+1])/4
-		}
-	}
+	z = path.soften(z, 400)
 	for i := range path {
 		s := path[i].s
 		z[i] = min(z[i], z0+0.13*max(0, s-60), z1+0.11*max(0, total-s-60))
@@ -115,11 +110,7 @@ func (h *rotor) fly(w *World, m *mover, st *State) bool {
 	}
 	for i := range path {
 		k := &path[i]
-		a, b := max(0, i-1), min(n-1, i+1)
 		k.z = float32(z[i])
-		if i > 0 && i < n-1 {
-			k.slope = float32((z[b] - z[a]) / (path[b].s - path[a].s))
-		}
 		c := marks[d.leg[i]]
 		v := c.v
 		if i == n-1 {
@@ -139,6 +130,8 @@ func (h *rotor) fly(w *World, m *mover, st *State) bool {
 			k.phase = patrol
 		}
 	}
+	path.grade()
+	path[0].slope, path[n-1].slope = 0, 0
 	path.pace(0, 0, 1.6, 1.2)
 	for i := range path {
 		// The nose goes down with speed.

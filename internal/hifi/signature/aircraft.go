@@ -100,8 +100,14 @@ func (b *builder) wings(p plane) {
 }
 
 func (b *builder) tailplanes(p plane) {
-	foot := vec{-b.L/2 + 1.35*p.finChord, 0, 0.7 * p.r}
 	ft := math.Tan(p.finSweep * math.Pi / 180)
+	swept := 0.55 * p.tailSpan / 2 * math.Tan(p.sweep*math.Pi/180+0.09)
+	// Far enough forward that a swept fin, or a tail plane on it, ends with the body.
+	reach := ft*p.fin + 0.55*p.finChord
+	if p.tailUp {
+		reach = ft*p.fin + swept + 0.38*p.finChord
+	}
+	foot := vec{-b.L/2 + max(1.35*p.finChord, reach), 0, 0.7 * p.r}
 	top := foot.add(vec{-ft * p.fin, 0, p.fin})
 	tc := 0.55 * p.finChord
 	b.tube(foot, top, 0.7*p.edgeR, 2, 0.004, p.metal, ahead)
@@ -122,7 +128,7 @@ func (b *builder) tailplanes(p plane) {
 	}
 	c := 0.62 * p.finChord
 	for _, s := range [2]float64{-1, 1} {
-		tip := vec{x - 0.55*p.tailSpan/2*math.Tan(p.sweep*math.Pi/180+0.09), s * p.tailSpan / 2, z + 0.1}
+		tip := vec{x - swept, s * p.tailSpan / 2, z + 0.1}
 		root := vec{x, 0, z}
 		d := tip.plus(-1, root).unit()
 		n := vec{math.Abs(d[1]), -d[0] * s, 0}
