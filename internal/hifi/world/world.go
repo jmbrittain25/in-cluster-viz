@@ -9,7 +9,6 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/jmbrittain25/in-cluster-viz/internal/basemap"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/class"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
@@ -89,12 +88,5 @@ func (w *World) Weather(lon, lat float64, t time.Time) Weather {
 	return Weather{Cloud: 0.2, SeaState: 2}
 }
 
-// Height of the ground above sea level in metres; 0 on water.
-func Height(lon, lat float64) float64 { return 0 }
-
-// IsWater reports whether a place is sea or lake.
-func IsWater(lon, lat float64) bool { return !basemap.Get().IsLand(lon, lat) }
-
-// Visible reports whether terrain leaves a clear line between a place near the
-// ground and a sensor high above.
-func Visible(target, sensor geo.Vec3) bool { return true }
+// IsWater reports whether a place is sea or a large lake.
+func IsWater(lon, lat float64) bool { return ground().isWater(lon, lat) }
