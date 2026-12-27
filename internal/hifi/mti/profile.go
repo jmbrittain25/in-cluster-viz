@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	leastBins = 64
+	leastBins = 128
 	mostBins  = 512
 
 	// Of profiles as signature.Model makes them, and of its Taylor window with
@@ -77,7 +77,7 @@ func (m *measured) profile(r *rand.Rand) profiled {
 	// A chip that holds it all, a little off centre as a detector would place it.
 	size := leastBins
 	for size < hi-lo && size < mostBins {
-		size += leastBins
+		size += 64
 	}
 	shift := (size-(hi-lo))/2 - lo
 	if m.members != nil && size > hi-lo {
@@ -120,7 +120,7 @@ func (m *measured) profile(r *rand.Rand) profiled {
 			sum += v
 		}
 		looks := float64(m.sys.looks[m.d.Mode])
-		k := noise * float64(n) * (m.power + looks) / looks / sum
+		k := noise * float64(n) * (m.excess + looks) / looks / sum
 		for i := from; i < from+n; i++ {
 			power[i] *= k
 		}

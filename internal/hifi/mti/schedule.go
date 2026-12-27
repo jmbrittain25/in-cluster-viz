@@ -125,7 +125,7 @@ func (s *System) views(f *frame, out []view) []view {
 			continue
 		}
 		_, u, w := f.look(c.pos)
-		if math.Abs(u) > uMax {
+		if math.Abs(u) > uMax*math.Sqrt(1-sg*sg) { // u is the sine of the squint times the cosine of grazing
 			continue
 		}
 		v := view{cell: i, dist: dist, u: u, w: w, grazing: math.Asin(sg) / geo.Deg}

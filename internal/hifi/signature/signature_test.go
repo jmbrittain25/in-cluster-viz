@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/class"
@@ -288,6 +289,26 @@ func TestBandsAndPolarisations(t *testing.T) {
 			t.Errorf("%s: HV is %.1f dB from HH", c.ID, d)
 		}
 	}
+}
+
+// Any direction and band must do, from many goroutines at once.
+func TestOddLooks(t *testing.T) {
+	var all sync.WaitGroup
+	for _, c := range class.All {
+		all.Go(func() {
+			r := rand.New(rand.NewPCG(4, 4))
+			for v := range uint64(40) { // fine bins leave no room for a part outside the box
+				For(c.ID, v).RCS(Look{360 * r.Float64(), 180*r.Float64() - 90, 9.6e9, 2e9, "HH"})
+			}
+			for _, l := range []Look{{0, 90, 9.6e9, 600e6, "HH"}, {-540, -80, 5e9, 1e6, "VV"}, {90, 0, 17e9, 1.2e9, "HV"}, {180, -20, 9.6e9, 20e6, "HH"}} {
+				rcs, p := For(c.ID, 8).Measure(l, "hamming")
+				if !(rcs > 0) || math.IsInf(rcs, 0) || len(p.Sigma) == 0 || !(slices.Max(p.Sigma) > 0) || p.Ref < 0 || int(p.Ref) >= len(p.Sigma) {
+					t.Errorf("%s %+v: RCS %v, %d bins", c.ID, l, rcs, len(p.Sigma))
+				}
+			}
+		})
+	}
+	all.Wait()
 }
 
 // With many parts of like strength the RCS over small steps of aspect has the
