@@ -110,7 +110,7 @@ func (s *scene) expose(img []float32) []uint16 {
 	}
 	// The optics, detector and motion together leave about 0.12 of the contrast
 	// at the finest pattern that pixels can hold; averaging cells did part of it.
-	blur(img, n, 0.58)
+	blur(img, n, 0.65)
 	out := make([]uint16, n*n)
 	q := quick(s.seed ^ 6)
 	z := normals()
