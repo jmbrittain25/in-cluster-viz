@@ -76,6 +76,7 @@ services:
     extends: {file: compose.yaml, service: clickhouse}
   s3:
     extends: {file: compose.yaml, service: s3}
+    mem_limit: 1500m # it would take all there is to remember where files are, and does not need it
 
 volumes:
   clickhouse:

@@ -62,7 +62,32 @@ That goes only to the classifier of the simulator, never into the feed.
 
 `docs/hifi/checks/imagery.py` works everything out anew and reads the files with GDAL.
 
-CHECKS
+The world of seed 1 over 72 h, planned in full, with 7 images drawn and read back.
+
+| Check | Expected | Got |
+|---|---|---|
+| Images | 150 to 300 in 3 days | 230 (79 optical, 151 SAR) in 3 days |
+| Angle and bearing to the sensor, from positions | < 0.05° | 0.001°, 0.030° |
+| Satellite position against its track | < 5 m | 0.02 m |
+| Sun, against NOAA's formulas | < 0.05° | 0.027° |
+| Incidence of SAR | 20° to 45° | 20.3° to 44.4° |
+| Incidence of optical | up to 38° | 0.3° to 37.5° |
+| Sun in optical images | above 12° | 22.4° to 34.5° |
+| Images within the window of their task | all | 230 of 230 |
+| Cancelled tasks that have an image | 0 | 0 |
+| Versions count up from 1 | all | all |
+| Shortest time between two images of a satellite | > 7 s (settle and dwell) | 9.0 s |
+| Delay: 10 %, median, 99 % | about 3, 8 and 48 h | 3.1, 8.2, 58.6 h |
+| Corners by GDAL against the description | < 0.01 m, EPSG:4326 | 7.9e-10 m |
+| Size of a file | 4 to 12 MB | 6.9 to 10.3 MB |
+| Shift of the image, measured from known outlines | within 1 m of the true one | 0.36 m typical, 6.58 m at worst |
+| CE90 of all images | optical 3 to 5 m, SAR 1 to 2 m | 4.2 m, 1.8 m |
+| Looks in even areas of SAR images (mean²/variance of power) | 3 (three looks) | 2.81, 2.99, 2.95 |
+
+The shift is measured by matching outlines with edges in the 7 images. In 4 of them it agrees within 0.5 m. In the
+other 3 it is off by 5 to 7 m. The likely reason is the match: where most edges run one way, as beside a runway, a shift
+along them fits as well (see the plot). This was not settled for each image. The audit finds classified objects 3.2 m
+from the truth in the median, which is what the location error allows.
 
 Tests in Go (`go test ./internal/hifi/imagery/...`):
 
