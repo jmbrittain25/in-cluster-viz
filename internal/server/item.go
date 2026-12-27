@@ -31,7 +31,13 @@ func words(id string) string {
 	if s != id || id == "" {
 		return s
 	}
-	s = strings.ReplaceAll(id, "_", " ")
+	s = id
+	for _, b := range []string{"x", "s", "c", "l"} {
+		if t, ok := strings.CutSuffix(id, "_"+b); ok {
+			s = t + "_(" + strings.ToUpper(b) + " band)"
+		}
+	}
+	s = strings.ReplaceAll(s, "_", " ")
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
@@ -91,6 +97,21 @@ func speed(v float64, kind string) string {
 		return fmt.Sprintf("%.1f m/s (%.0f km/h)", v, v*3.6)
 	}
 	return fmt.Sprintf("%.1f m/s (%.0f kn)", v, v*3600/1852)
+}
+
+// article puts the right article before a name.
+func article(name string) string {
+	if strings.ContainsRune("aeiouAEIOU", rune((name + " ")[0])) {
+		return "an " + name
+	}
+	return "a " + name
+}
+
+func micro(us float64) string {
+	if us >= 10_000 {
+		return fmt.Sprintf("%.1f ms", us/1000)
+	}
+	return fmt.Sprintf("%.1f µs", us)
 }
 
 func compass(deg float64) string {
@@ -351,7 +372,7 @@ func (a *answer) describe(v any) {
 		a.guesses(v.Emitters)
 		who := "an emitter"
 		if len(v.Emitters) > 0 {
-			who = fmt.Sprintf("an emitter that is most likely a %s", lower(words(v.Emitters[0].Name)))
+			who = fmt.Sprintf("an emitter that is most likely %s", article(lower(words(v.Emitters[0].Name))))
 		}
 		by := strings.Join(v.Collectors, ", ")
 		switch v.Level {
@@ -384,7 +405,7 @@ func (a *answer) describe(v any) {
 		a.fact("Frequency", fmt.Sprintf("%.3f MHz ± %.3f", p.Frequency, p.FrequencySigma))
 		a.fact("Bandwidth", fmt.Sprintf("%.2f MHz", p.Bandwidth))
 		if p.PRI > 0 {
-			a.fact("Pulse interval", fmt.Sprintf("%.1f µs (%.0f a second), %s", p.PRI, 1e6/p.PRI, p.PRIType))
+			a.fact("Pulse interval", fmt.Sprintf("%s (%.0f a second), %s", micro(p.PRI), 1e6/p.PRI, p.PRIType))
 			a.fact("Pulse width", fmt.Sprintf("%.2f µs", p.PulseWidth))
 			a.fact("Pulses heard", strconv.Itoa(p.Pulses))
 		}
@@ -399,7 +420,7 @@ func (a *answer) describe(v any) {
 		a.guesses(v.Classes)
 		a.Summary = "The classifier found an object in an image"
 		if len(v.Classes) > 0 {
-			a.Summary = fmt.Sprintf("The classifier found an object in an image and takes it for a %s, with a probability of %.0f%%", lower(words(v.Classes[0].Name)), 100*v.Classes[0].Prob)
+			a.Summary = fmt.Sprintf("The classifier found an object in an image and takes it for %s, with a probability of %.0f%%", article(lower(words(v.Classes[0].Name))), 100*v.Classes[0].Prob)
 		}
 		a.Summary += fmt.Sprintf(". It measures %.0f × %.0f m.", v.Length, v.Width)
 		a.place(&v.Position)
@@ -526,7 +547,7 @@ func (s *Server) aboutPoint(ctx context.Context, set *store.Dataset, a *answer, 
 	v := geo.Vec3{float64(p.Vel[0]), float64(p.Vel[1]), float64(p.Vel[2])}.Mul(&r)
 	over := math.Hypot(v[0], v[1])
 	course := math.Mod(math.Atan2(v[0], v[1])/geo.Deg+360, 360)
-	a.Summary = fmt.Sprintf("What the tracker believed at this time: a %s, moving %s at %s.", what, compass(course), speed(over, a.Kind))
+	a.Summary = fmt.Sprintf("What the tracker believed at this time: %s, moving %s at %s.", article(what), compass(course), speed(over, a.Kind))
 	switch p.Status {
 	case "dropped":
 		a.Summary = "The tracker gave this track up: nothing fitted it any more."
@@ -588,7 +609,10 @@ func (s *Server) reality(ctx context.Context, set *store.Dataset, m *store.Item,
 		return out, nil
 	}
 	if note != "" {
-		out.Note = "Note: " + strings.ReplaceAll(note, "_", " ") + "."
+		out.Note = words(note) + "."
+		if m.Feed == feed.Signals {
+			out.Note = "What was heard: " + lower(words(note)) + "."
+		}
 	}
 	at, err := s.st.StatesAt(ctx, set.Name, m.Collected, ids...)
 	if err != nil {

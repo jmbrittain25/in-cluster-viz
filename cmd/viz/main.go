@@ -66,12 +66,16 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if err := obj.EnsureBucket(ctx); err != nil {
 			slog.Warn("the S3 bucket cannot be reached; live data still works", "err", err)
 		}
+		watched := make(chan struct{})
 		if *watch {
 			go func() {
+				defer close(watched)
 				if err := runs.Watch(ctx, st, obj, runsRoot(), runStale()); err != nil && ctx.Err() == nil {
 					slog.Error("no longer watching for runs", "err", err)
 				}
 			}()
+		} else {
+			close(watched)
 		}
 		s := server.New(ctx, st, obj, stale())
 		s.RunStale = runStale()
@@ -87,6 +91,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
+		<-watched // it leaves its work to the next copy when it ends
 		return nil
 	case "ingest":
 		fs.Parse(args)

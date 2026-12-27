@@ -111,6 +111,12 @@ func (f *frame) items(s *Scene) {
 	case f.zoom >= 6:
 		size = 1.7
 	}
+	named := map[string]*store.Item{} // the newest self report of each name has it written beside it
+	for i := range s.Items {
+		if m := &s.Items[i]; m.Feed == feed.SelfReports && named[m.Name] == nil {
+			named[m.Name] = m
+		}
+	}
 	ticks := f.zoom >= 9 && n[feed.MTI] <= 1500
 	for i := len(s.Items) - 1; i >= 0; i-- {
 		m := &s.Items[i]
@@ -136,7 +142,7 @@ func (f *frame) items(s *Scene) {
 				f.c.Disc(x, y, size, col, fade)
 			case feed.SelfReports:
 				f.arrowhead(x, y, m, col, fade)
-				if n[m.Feed] <= 80 && f.zoom >= 8 {
+				if n[m.Feed] <= 400 && f.zoom >= 8 && named[m.Name] == m {
 					text = m.Name
 				}
 			case feed.Classification:

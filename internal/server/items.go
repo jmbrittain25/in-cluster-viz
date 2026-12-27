@@ -377,7 +377,18 @@ func (s *Server) clock(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return reply(w, map[string]any{"clock": c, "stored": runs[set.Name].Stored, "status": set.Status, "message": set.Message, "wall": time.Now().UTC(), "updated": set.Updated})
+	a, err := s.about(r.Context(), set)
+	if err != nil {
+		return err
+	}
+	var box []float64 // of the sites: where to look
+	for _, p := range a.list {
+		if box == nil {
+			box = []float64{p.Lon, p.Lat, p.Lon, p.Lat}
+		}
+		box = []float64{min(box[0], p.Lon), min(box[1], p.Lat), max(box[2], p.Lon), max(box[3], p.Lat)}
+	}
+	return reply(w, map[string]any{"box": box, "clock": c, "stored": runs[set.Name].Stored, "status": set.Status, "message": set.Message, "wall": time.Now().UTC(), "updated": set.Updated})
 }
 
 // control asks a running simulation for another speed, or to pause.

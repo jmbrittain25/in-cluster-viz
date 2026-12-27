@@ -578,6 +578,10 @@ func (s *Server) listDatasets(w http.ResponseWriter, r *http.Request) error {
 // recordings lists the folders in the bucket that look like recordings.
 func (s *Server) recordings(w http.ResponseWriter, r *http.Request) error {
 	out := []string{}
+	runs, err := s.st.Runs(r.Context())
+	if err != nil {
+		return err
+	}
 	var mu sync.Mutex
 	g, ctx := errgroup.WithContext(r.Context())
 	slots := make(gate, 8)
@@ -592,7 +596,24 @@ func (s *Server) recordings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if slices.ContainsFunc(subs, func(f string) bool { return path.Base(f) == feed.In }) {
-			return nil // a run of the simulator, which the watcher brings in by itself
+			// A run of the simulator, which the watcher brings in by itself. Only
+			// one that a person removed is offered here, to bring it back.
+			run := strings.TrimSuffix(prefix, "/")
+			for name, r := range runs {
+				if r.Prefix != run {
+					continue
+				}
+				gone, err := s.st.Removed(ctx, name)
+				if err != nil {
+					return err
+				}
+				if gone {
+					mu.Lock()
+					out = append(out, run)
+					mu.Unlock()
+				}
+			}
+			return nil
 		}
 		for _, f := range subs {
 			switch path.Base(f) {
@@ -630,6 +651,16 @@ func (s *Server) loadDataset(w http.ResponseWriter, r *http.Request) error {
 	in.Prefix = strings.Trim(in.Prefix, "/")
 	if in.Prefix == "" || strings.Contains(in.Prefix, "..") {
 		return badRequest("choose a prefix")
+	}
+	if _, err := feed.ReadClock(r.Context(), s.obj, in.Prefix); err == nil {
+		// A run of the simulator: the watcher starts over with one it does not know.
+		in.Name = path.Base(in.Prefix)
+		if err := s.st.ForgetRun(r.Context(), in.Name); err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		return reply(w, in)
 	}
 	if in.Name == "" {
 		in.Name = store.NameFor(in.Prefix)
