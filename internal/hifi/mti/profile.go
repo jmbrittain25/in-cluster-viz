@@ -156,7 +156,7 @@ var gaps = [3]float64{4, 60, 15}
 func offSigma(rcs, long float64) float64 {
 	likely := min(300, 2.2*math.Sqrt(rcs))
 	x := max(long, likely)
-	return 0.5 + 0.17*min(x, 40) + 0.07*max(0, x-40)
+	return 0.5 + 0.17*min(x, 40) + 0.04*max(0, x-40)
 }
 
 // extent finds the bins that hold the target: those well above noise and above

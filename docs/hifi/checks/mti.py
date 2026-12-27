@@ -47,6 +47,10 @@ def note(what, expected, got):
 def save(fig, name):
     fig.savefig(os.path.join(OUT, name + ".png"), bbox_inches="tight", facecolor="white")
     plt.close(fig)
+    if name == "dwells":  # thousands of see-through edges: 128 colours keep the file small
+        from PIL import Image
+        path = os.path.join(OUT, name + ".png")
+        Image.open(path).convert("RGB").quantize(128).save(path, optimize=True)
 
 
 def ecef(lon, lat, alt):
@@ -175,7 +179,7 @@ for j, m in enumerate(MODE):
     x = np.linspace(0.02, 18, 300)
     ax[0, j].hist(np.clip(n, 0, 17.9), bins=np.arange(0, 18.5, 0.5), density=True, color=MODE[m], alpha=0.55, rwidth=0.92)
     ax[0, j].plot(x, stats.chi2.pdf(x, 3), color=INK)
-    ax[0, j].set_title(f"{m}: mean {n.mean():.2f}, median {np.median(n):.2f} (n = {len(n)})")
+    ax[0, j].set_title(f"{m}: median {np.median(n):.2f} of {len(n)}")
     ax[0, j].set_xlabel("squared position error over covariance (NEES)")
     z = np.array(err[m]["rate"])
     x = np.linspace(-5, 5, 300)
@@ -183,8 +187,10 @@ for j, m in enumerate(MODE):
     ax[1, j].plot(x, stats.norm.pdf(x), color=INK)
     ax[1, j].set_title(f"range rate: sd {z.std():.2f}; raw rms {np.sqrt(np.mean(np.square(err[m]['rate_raw']))):.2f} m/s")
     ax[1, j].set_xlabel("range rate error over its sigma")
-    lo, hi = stats.chi2.ppf([0.025, 0.975], 3 * len(n)) / len(n)
-    note(f"NEES, {m}", f"3 ({lo:.2f} to {hi:.2f})", f"{n.mean():.2f}, median {np.median(n):.2f} (2.37)")
+    near = n[n < stats.chi2.ppf(.999, 3)]
+    note(f"NEES, {m}, median of {len(n)}", "2.37", f"{np.median(n):.2f}")
+    note(f"  mean within the 99.9% ellipsoid, {m}", "2.98", f"{near.mean():.2f}")
+    note(f"  share beyond the 99.9% ellipsoid, {m}", "0.001", f"{1 - len(near) / len(n):.4f}")
     note(f"  within 95% ellipsoid, {m}", "0.95", f"{np.mean(n < stats.chi2.ppf(.95, 3)):.3f}")
     note(f"  range error / sigma, {m}", "rms 1", f"{np.sqrt(np.mean(np.square(err[m]['range']))):.2f}")
     note(f"  range rate error / sigma, {m}", "rms 1", f"{np.sqrt(np.mean(np.square(z))):.2f}")
@@ -217,7 +223,7 @@ b = np.arange(0, hours + 1 / 6, 1 / 6)
 for m in MODE:
     c, _ = np.histogram((np.array([d["t"] for d in det if d["mode"] == m]) - start) / 3.6e6, b)
     ax[0].plot(b[:-1] + 1 / 12, c / 600, color=MODE[m], label=m)
-ax[0].set(xlabel="hours since the start", ylabel="detections a second, 10 min means", title="Rate by mode", ylim=(0, None)); ax[0].legend(fontsize=8)
+ax[0].set(xlabel="hours since the start", ylabel="detections a second, 10 min means", title="Rate by mode", ylim=(0, None)); ax[0].set_ylim(0, ax[0].get_ylim()[1] * 1.3); ax[0].legend(fontsize=8, ncol=3, loc="upper center")
 sec, per = np.unique(t // 1000, return_counts=True)
 note("detections a second", "about 5", f"mean {len(det) / hours / 3600:.2f}, busiest second {per.max()}")
 note("files in 72 h at this rate", "1.0 to 1.5 million", f"{len(det) / hours * 72 / 1e6:.2f} million")
@@ -320,7 +326,7 @@ for a, (c, title) in zip(ax, [("tractor_trailer", "Tractor-trailer"), ("fishing_
     a.plot(mid, f, color=BLUE, marker="o", ms=4, label="files, median")
     a.plot(mid, g, color=INK, ls="--", label="signature model, when detected")
     a.set(xlabel="aspect from the nose, degrees", title=title, xticks=[0, 45, 90, 135, 180])
-ax[0].set_ylabel("RCS, dBsm"); ax[0].legend(fontsize=8)
+ax[0].set_ylabel("RCS, dBsm"); ax[0].set_ylim(None, 45); ax[0].legend(fontsize=8, loc="upper center")
 fig.tight_layout(); save(fig, "rcs_aspect")
 
 # --- profiles ----------------------------------------------------------------
@@ -335,8 +341,27 @@ for d, e, z, el, i, r in joined:
     true = (abs(np.cos(zz)) * e["length_m"] + abs(np.sin(zz)) * e["width_m"]) * np.cos(ee) + e["height_m"] * np.sin(ee)
     if d["snr_db"] > 30 and len(above):
         ratio[d["mode"]].append((true, (above[-1] - above[0] + 1) * h["bin_m"]))
+# The dump has the exact truth at the moment of each look, which one state a
+# minute cannot give for a vehicle that brakes.
+exact = []
+for line in open(DUMP + "/files.jsonl"):
+    if line.strip():
+        o = json.loads(line)
+        if len(o["truth"]) == 1 and not o["note"]:
+            q, d = o["truth"][0], o["file"]
+            e = {"class": q["class"], "pos": q["pos"], "kind": q["domain"], "length_m": q["length"], "width_m": q["width"], "height_m": q["height"]}
+            exact.append((d, e, q["az"], q["el"], 0, np.linalg.norm(np.array(q["pos"]) - np.array(d["platform"]["pos_ecef"]))))
+for m in MODE:  # the same check for all vehicles, not only for those that move evenly
+    n = []
+    for d, e, z, el, i, r in exact:
+        if d["mode"] == m and (e["kind"] == "air") == (m == "air"):
+            q, c = d["position"], d["position"]["cov_ecef"]
+            x = ecef(np.float64(q["lon"]), np.float64(q["lat"]), np.float64(q["alt"])) - np.array(e["pos"])
+            n.append(x @ np.linalg.solve(np.array([[c[0], c[1], c[2]], [c[1], c[3], c[4]], [c[2], c[4], c[5]]]), x))
+    n = np.array(n)
+    note(f"NEES from the dump, {m}: median of {len(n)}", "2.37", f"{np.median(n):.2f}, {np.mean(n < stats.chi2.ppf(.95, 3)):.3f} within 95%, {np.mean(n > stats.chi2.ppf(.999, 3)):.4f} beyond 99.9%")
 for a, c in zip(ax.flat, want):
-    best = [x for x in joined if x[1]["class"] == c and x[0]["mode"] == {"ground": "ground", "maritime": "maritime", "air": "air"}[x[1]["kind"]]]
+    best = [x for x in exact if x[1]["class"] == c and x[0]["mode"] == x[1]["kind"]]
     a.set_title(e_title := c.replace("_", " "))
     if not best:
         continue
@@ -360,7 +385,6 @@ fig.tight_layout(); save(fig, "profiles")
 for m, v in ratio.items():
     v = np.array(v)
     note(f"extent seen / true extent at SNR over 30 dB, {m}", "up to 1", f"median {np.median(v[:, 1] / v[:, 0]):.2f}, 90% {np.percentile(v[:, 1] / v[:, 0], 90):.2f} (n = {len(v)})")
-bias = collections.defaultdict(list)
 
 # --- coverage, from the published orbits only ---------------------------------
 sets_ = sorted(x.path for x in s3.get_file_info(fs.FileSelector(f"{ROOT}/in/orbits")))
@@ -426,7 +450,7 @@ for a, m in zip(ax, MODE):
     a.scatter(cl[cl[:, 2] >= .5, 0], cl[cl[:, 2] >= .5, 1], s=5, marker="s", color="#e6e6e6", lw=0)
     k = [d for d in dw if d["mode"] == m and t0 <= float(d["t"]) < t0 + 60]
     for d in k:
-        c = [tuple(map(float, x.split())) for x in d["corners"].split()] if False else np.array(d["corners"].split(), float).reshape(-1, 2)
+        c = np.array(d["corners"].split(), float).reshape(-1, 2)
         a.fill(c[:, 0], c[:, 1], fc=MODE[m] + "33", ec=MODE[m], lw=0.7)
     a.set(xlim=(W, E), ylim=(S, N), title=f"{m}: {len(k)} dwells by {len(set(d['sat'] for d in k))} satellites", xlabel="longitude, °E")
     a.set_aspect(1 / np.cos(np.radians(35.5))); a.grid(False)
