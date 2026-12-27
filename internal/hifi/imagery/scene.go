@@ -78,7 +78,7 @@ func newScene(env hifi.Env, t *task, shift [2]float64, seed uint64) *scene {
 func (s *scene) toGround(px, py float64) (lon, lat float64) { return s.lonlat(s.ground(px, py)) }
 
 func (s *scene) describe(h feed.Header, t *task) feed.Image {
-	im := feed.Image{Header: h, Kind: s.kind, Task: t.wire.ID, Target: s.site.Name, Width: s.n, Height: s.n, Corners: s.corners(s.shift),
+	im := feed.Image{Header: h, Kind: s.kind, Task: t.wire.ID, Target: PlaceName(s.site), Width: s.n, Height: s.n, Corners: s.corners(s.shift),
 		GSD: s.gsd, Resolution: s.sat.Resolution, Platform: feed.Platform{Pos: s.look.pos, Vel: s.look.vel},
 		OffNadir: round(s.look.offNadir, 3), Grazing: round(s.look.elevation/geo.Deg, 3), LookBearing: round(math.Mod(s.look.bearing/geo.Deg+360, 360), 3),
 		SunElevation: round(s.sunEl/geo.Deg, 3), SunAzimuth: round(s.sunAz/geo.Deg, 3), Cloud: round(s.cloudy, 3), Bits: 11, GeoSigma: s.sat.GeoSigma}
