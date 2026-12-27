@@ -116,7 +116,7 @@ func Run(ctx context.Context, cfg Config, store *objstore.Store, run string, fre
 		sats = append(sats, s.Satellites()...)
 	}
 	if err := errors.Join(putJSON(ctx, store, run+"/in/sensors/sensors.json", sensors(sats)),
-		putJSON(ctx, store, run+"/truth/entities.json", catalogue(w)), putJSON(ctx, store, run+"/truth/sites.json", w.Sites())); err != nil {
+		putJSON(ctx, store, run+"/truth/entities.json", catalogue(cfg.Seed, w)), putJSON(ctx, store, run+"/truth/sites.json", w.Sites())); err != nil {
 		return err
 	}
 
