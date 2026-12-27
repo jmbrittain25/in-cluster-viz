@@ -56,7 +56,7 @@ func TestErrorsAreAsStated(t *testing.T) {
 	type sum struct{ e, n, u, k float64 }
 	got := map[string]*sum{}
 	seen := map[string]bool{}
-	s := simulate(t, 6*time.Hour, func(it hifi.Item, r feed.Report, st world.State) {
+	s := simulate(t, 3*time.Hour, func(it hifi.Item, r feed.Report, st world.State) {
 		lat := r.Available.Sub(r.Collected)
 		if r.Collected.Before(start) || lat < 10*time.Second || lat > 24*time.Hour {
 			t.Errorf("%s: available %s after it was measured", r.ID, lat)

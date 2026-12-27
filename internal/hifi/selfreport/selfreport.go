@@ -128,7 +128,7 @@ func (s *System) Step(ctx context.Context, emit hifi.Emit) error {
 			continue
 		}
 		st := &states[r.e.Num]
-		if !r.active(st, sec, s.zones) {
+		if st.Phase == "away" || !r.active(st, sec, s.zones) {
 			r.next = 0
 			continue
 		}
@@ -203,7 +203,7 @@ func (s *System) deliver(r *reporter, st *world.State, t, sec float64, channel i
 }
 
 func (s *System) pause(r *reporter, st *world.State) float64 {
-	still := st.Speed() < 1
+	still := st.Speed() < 1 && st.Phase != "stopped" // at a crossing
 	switch {
 	case r.Policy.System == FLEET && still:
 		return s.cfg.VehicleStillEvery.Seconds()
@@ -294,7 +294,7 @@ func (r *reporter) active(st *world.State, sec float64, zones []zone) bool {
 	if r.Policy.System == ADSB && st.Domain != wire.Air {
 		// Transponders go on when an aircraft leaves its stand.
 		switch st.Phase {
-		case "taxi", "takeoff", "landing":
+		case "pushback", "taxi", "takeoff", "landing":
 		default:
 			if st.Speed() < 1 {
 				return false
@@ -397,7 +397,7 @@ func navStatus(st *world.State) string {
 		return "at anchor"
 	case p == "fishing":
 		return "engaged in fishing"
-	case st.Speed() < 0.3:
+	case st.Speed() < 0.3 && p != "drifting":
 		return "moored"
 	}
 	return "under way using engine"
