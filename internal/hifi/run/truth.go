@@ -108,6 +108,9 @@ func (t *truth) states(w *world.World) {
 	}
 	es, sites := w.Entities(), w.Sites()
 	for i, s := range w.States() {
+		if s.Away() {
+			continue // outside the region, where it is not simulated
+		}
 		site := ""
 		if s.Site >= 0 {
 			site = sites[s.Site].ID

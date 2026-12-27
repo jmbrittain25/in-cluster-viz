@@ -393,11 +393,13 @@ func (t *trader) next(w *World, m *mover, st *State) {
 	if st.Phase == "away" {
 		t.at = -1
 	}
+	// Go by the place, too: a phase such as adrift can follow anchoring.
+	lying := st.Phase == "anchored" || t.at >= 0 && m.have != nowhere && w.slot(m.have).Kind == "anchorage"
 	to, gate := -1, -1
 	switch {
 	case t.ends != nil:
 		to = t.ends[b2i(t.at == t.ends[0])]
-	case st.Phase == "anchored" && m.r.Float64() < 0.75 && t.waits < 6:
+	case lying && m.r.Float64() < 0.75 && t.waits < 6:
 		to = t.at // it waited for a berth here
 	case t.at >= 0 && m.r.Float64() < 0.45, t.at < 0 && m.r.Float64() < 0.4:
 		gate = pickGate(m)
@@ -405,7 +407,7 @@ func (t *trader) next(w *World, m *mover, st *State) {
 		c := w.ports(t.use)
 		to = c[m.r.IntN(len(c))]
 	}
-	if to == t.at && st.Phase != "anchored" {
+	if to == t.at && !lying {
 		return
 	}
 	// A berth if there is one, or a place to wait.
@@ -436,7 +438,7 @@ func (t *trader) next(w *World, m *mover, st *State) {
 			return
 		}
 		v0 = t.speed
-	case st.Phase == "anchored":
+	case lying:
 		start = w.geo.Sites[t.at].open
 		cs = append(cs, t.corner(st.Lon, st.Lat, min(5, t.speed), t.ph))
 	default:
@@ -457,13 +459,13 @@ func (t *trader) next(w *World, m *mover, st *State) {
 			return
 		}
 		if n := len(cs); n > 0 {
-			if st.Phase != "anchored" {
+			if !lying {
 				cs[n-1].v = l[0].v
 				l = l[1:]
 			}
 		}
 		cs = append(cs, l...)
-	} else if st.Phase == "anchored" {
+	} else if lying {
 		p := w.geo.Sites[to].Approach
 		q := p[len(p)-1]
 		cs = append(cs, t.corner(q[0], q[1], min(5, t.speed), t.ph))
@@ -481,7 +483,7 @@ func (t *trader) next(w *World, m *mover, st *State) {
 		way, after = w.moor(&t.helm, s)
 		cs = append(cs[:len(cs)-1], way...)
 	}
-	if st.Phase == "anchored" {
+	if lying {
 		a, _ := t.swing(st.Heading, dir(cs[0].lon, cs[0].lat, cs[1].lon, cs[1].lat), t.at, anchored)
 		before = append(before, a)
 	}
