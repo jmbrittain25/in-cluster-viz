@@ -36,6 +36,10 @@ const stopped = 0.5
 // address to need no search for a better one.
 const solid = 600
 
+// silent is how long, in seconds, a track may be without a report of its address
+// until the reports of another may show that it follows that one by now.
+const silent = 1800
+
 // report uses a self report. An address belongs to one track. The first reports
 // of an address look for a radar track that was there; without one, the address
 // has a track of its own, until a radar track turns out to be the same.
@@ -45,9 +49,14 @@ func (tr *Tracker) report(r *feed.Report) {
 	key := r.System + "/" + r.Address
 	t := tr.byAddr[key]
 	if t == nil || !t.radarNear(m.t, solid) {
-		f := tr.fits(&o, 200, func(c *track) bool { return c.address == "" && c.radar > 0 && !(m.still && c.radarAfter(m.t)) })
-		if len(f) > 0 && clearly(f) && f[0].gain > 3 && (t == nil || f[0].t.agrees(t)) {
+		f := tr.fits(&o, 200, func(c *track) bool {
+			return c.radar > 0 && !(m.still && c.radarAfter(m.t)) && (c.address == "" || c != t && t != nil && m.t > c.vouched+silent)
+		})
+		if len(f) > 0 && clearly(f) && f[0].gain > 3 && f[0].t.takes(t) {
 			found := f[0].t
+			if found.address != "" {
+				tr.unname(found) // it left the one it is named after, unnoticed
+			}
 			if t != nil {
 				if t.match(&o).d2 > 2*o.gate() {
 					// The address was on the wrong track.
@@ -81,6 +90,7 @@ func (tr *Tracker) report(r *feed.Report) {
 		tr.name(t, key, r)
 	}
 	tr.revive(t)
+	t.vouched = max(t.vouched, m.t)
 	tr.hit(t, m, r.ID)
 	tr.check(t)
 }
@@ -115,9 +125,15 @@ func (tr *Tracker) name(t *track, key string, r *feed.Report) {
 	t.belief.add(l, 1)
 }
 
-// agrees says whether what is known of another track also fits this one, for the
-// time in which this one was seen: one report may match by chance, not all.
-func (t *track) agrees(o *track) bool {
+// takes says whether the track of an address, or nil for a new address, may be
+// joined to this one: what is known of it also fits this one for the time in
+// which this one was seen. One report may match by chance, not all. To take the
+// place of another name takes two besides the one at hand.
+func (t *track) takes(o *track) bool {
+	if o == nil {
+		return t.address == ""
+	}
+	n := 0
 	for i := range o.past {
 		m := &o.past[i].m
 		if m.t < t.past[0].m.t || m.t > t.last {
@@ -126,8 +142,11 @@ func (t *track) agrees(o *track) bool {
 		if ob := m.observation(); t.match(&ob).d2 > 1.5*ob.gate() {
 			return false
 		}
+		if m.t > t.vouched {
+			n++
+		}
 	}
-	return true
+	return t.address == "" || n >= 2
 }
 
 // unite joins two tracks and keeps the books.

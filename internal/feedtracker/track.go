@@ -116,7 +116,8 @@ type track struct {
 	classes       []float64
 
 	address, system, name string
-	strikes               int // reports of the address that did not fit
+	strikes               int     // reports of the address that did not fit
+	vouched               float64 // time of the newest report of the address that did
 
 	written float64 // when the last point was
 	dirty   bool
@@ -363,6 +364,7 @@ func join(a, b *track) (keep, gone *track) {
 	if a.address == "" {
 		a.address, a.system, a.name, a.strikes = b.address, b.system, b.name, 0
 	}
+	a.vouched = max(a.vouched, b.vouched)
 	a.sources, b.sources = append(a.sources, b.sources...), nil
 	return a, b
 }
