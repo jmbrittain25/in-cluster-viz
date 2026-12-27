@@ -36,12 +36,29 @@ func newShape(c *class.Class, layout int) *shape {
 	}
 	b.fit = fits[c.ID]
 	builders[c.ID](b)
+	b.surface()
 	s := &shape{parts: b.parts, blocks: b.blocks}
 	half := vec{c.Length / 2, c.Width / 2, 0}
 	s.lo, s.hi = half.times(-1), half
 	s.hi[2] = c.Height
 	if b.airborne {
 		s.lo[2], s.hi[2] = -c.Height/2, c.Height/2
+	}
+	// Fins stand higher over the body than half the height, and some fittings
+	// stick out: the box must hold every part, as profiles are laid out by it.
+	for _, q := range s.parts {
+		r := 0.0
+		switch q.kind {
+		case cavity:
+			q.p = q.p.plus(-q.lc, q.n)
+		case cylinder:
+			r = q.lb
+		case ellipsoid:
+			r = max(q.lb, q.lc) // the long way lies within the length
+		}
+		for i, x := range q.p {
+			s.lo[i], s.hi[i] = min(s.lo[i], x-r), max(s.hi[i], x+r)
+		}
 	}
 	s.castShadows()
 	return s
