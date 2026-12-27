@@ -76,11 +76,14 @@ which shares no code with it, gives:
 
 | Seed 5, 12 h | Counted as before, old tracker | Counted anew, old tracker | Counted anew, new tracker |
 |---|---|---|---|
-| Objects without a track | 21 % | 27 % | 27 % |
-| of ground, sea, air | 32, 3, 35 % | 41, 3, 47 % | 41, 2, 47 % |
-| Tracks without an object | 32 % | 1.6 % | 1.8 % |
-| Position error, median over all | 102 m | 104 m | 98 m |
-| Velocity inside 95 %, ground, sea, air | | 79, 96, 88 % | 81, 96, 88 % |
+| Objects without a track | 24 % | 27 % | 27 % |
+| of ground, sea, air | 36, 3, 36 % | 41, 3, 47 % | 41, 2, 47 % |
+| Tracks without an object | 31 % | 1.6 % | 1.8 % |
+| Position error, median over all | 94 m | 104 m | 98 m |
+| Velocity inside 95 %, ground, sea, air | not comparable | 79, 96, 88 % | 81, 96, 88 % |
+
+The third rule matters most for false tracks: with the first two alone, 32 % became 18 % (hours 0-12 of the 72 h run),
+and the third takes that to 1.6 %. Those tracks are lost, not right: on average 75 on the ground and 74 in the air at a time.
 
 **More objects are untracked than the old score said**, as dropped tracks no longer stand in for them. Of the 27 %, 8 are
 objects measured fewer than three times in half an hour, which cannot confirm a track. The page's typical error is a
@@ -95,8 +98,8 @@ minutes ago. A match is the nearest object, not surely the right one: 66 % are o
 | S3 run against a replay in memory (50,668 points) | identical | identical |
 | Stopped and started again on S3 (synthetic files) | identical | identical |
 | `sources` of the S3 run | no id twice | 57,325 ids, all unique |
-| Throughput with S3 on 2 cores, first hours, machine shared (load 12) | 1,500 files/s | 1,780 files/s (before: 1,740) |
-| the same over hours 6-12 | 1,500 files/s | **about 1,100 files/s** |
+| Throughput with S3 on 2 cores, first 4 h, machine shared (load 10) | 1,500 files/s | about 1,750 files/s |
+| the same over all 12 h | 1,500 files/s | **1,370 files/s**, before the changes the same; S3 is the brake |
 | Throughput with S3 on 2 cores, `-feeds mti` | | 2,500 files/s |
 | Throughput of the tracker alone, one core, 12 h | | 2,800 files/s (before: 2,000 to 2,600) |
 | Memory of the tracker's own state, 12 h | bounded | 180 MB, the same at hour 60 |
