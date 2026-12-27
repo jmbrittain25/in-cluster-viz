@@ -1,5 +1,12 @@
 # Independent audit of a full run
 
+**Later runs.** This page describes the first run. A second run (commit bd1289d and before) failed 3 of 63 checks:
+aircraft ellipses again (p95 15.3), and two new ones. With the longer profiles of finding 3, ships in the ground mode were
+seen in pieces, and the middle of one piece was reported as the ship: range errors of 3.1 stated deviations. And
+one tanker that began outside the region was written to the truth as parked at 30 W on the equator. Both are fixed, with tests that
+failed before. A third run of the delivered code (e0be35e, seed 1, 72 h) passes 62 of 63. What remains is finding 4:
+p95 13.4 for emitters aloft, where 6.0 is right. The plots are of the third run.
+
 Subject: `runs/full`, 72 h, seed 1, 1.55 million links from files to entities, made by commit 0c10474.
 Method: `docs/hifi/checks/audit.py` (with `auditlib.py`) reads the files as a tracker would and compares them with
 `truth/`. WGS84, SGP4 (`sgp4` package), sun position and statistics are its own; no simulator code is used. 37 s from
