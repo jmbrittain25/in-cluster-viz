@@ -333,7 +333,7 @@ func join(a, b *track) (keep, gone *track) {
 	if a.address == "" {
 		a.address, a.system, a.name, a.strikes = b.address, b.system, b.name, 0
 	}
-	a.sources = append(a.sources, b.sources...)
+	a.sources, b.sources = append(a.sources, b.sources...), nil
 	return a, b
 }
 

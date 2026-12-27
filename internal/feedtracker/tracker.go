@@ -210,6 +210,10 @@ func whereabouts(mode string, lon, lat, east, north float64) (wire.Kind, [4]floa
 	return k, [4]float64{wire.Ground: 0.05 + 0.9*(1-water), wire.Maritime: 0.05 + 0.9*water, wire.Air: 0.03}
 }
 
+// fromReportOnly is how much better, as a logarithm, a detection must fit a
+// track that ends in a self report. Taking the wrong one gives it a wrong name.
+const fromReportOnly = 5
+
 func hash(s string) uint64 {
 	h := fnv.New64a()
 	h.Write([]byte(s))
@@ -276,6 +280,11 @@ func (tr *Tracker) assign(dets []*feed.Detection) {
 			gain := m.logL - tr.background(o)
 			if !t.confirmed {
 				gain--
+			}
+			if !t.past[len(t.past)-1].m.radar {
+				// Known only from a report that came late: wait for reports of
+				// the time when radar saw it, which tell far better who it is.
+				gain -= fromReportOnly
 			}
 			if gain > -4 {
 				gain += tr.resembles(t, &looks[i], o.kind, &m)
@@ -347,14 +356,19 @@ func (t *track) lookPower() float64 { return 0.5 / (1 + float64(t.radar)/3) }
 // is taken for, against those of anything in the same search mode.
 func (tr *Tracker) resembles(t *track, l *radarLook, k wire.Kind, m *match) float64 {
 	fit := l.fit(m.course, m.wide)
-	var a, b, sb float64
+	var a, b, sa, sb float64
 	for i, p := range t.belief.probabilities() {
 		w := kindIs(&classList[i], k)
 		b += w * fit[i]
 		sb += w
-		a += p * fit[i]
+		a += p * w * fit[i]
+		sa += p * w
 	}
-	return min(max(math.Log((a+1e-9)/(b/sb+1e-9)), -3), 2)
+	gain := min(max(math.Log((a/sa+1e-9)/(b/sb+1e-9)), -3), 2)
+	if t.address != "" { // it said what it is, and sa is how far that is at home there
+		gain += min(math.Log(2*sa), 0)
+	}
+	return gain
 }
 
 func trackID(letter, id string) string {
@@ -382,9 +396,7 @@ func (tr *Tracker) hit(t *track, m measurement, id string) {
 	t.arrived = tr.now
 	t.coasting = false
 	t.dirty = true
-	if len(t.sources) < 64 {
-		t.sources = append(t.sources, id)
-	}
+	t.sources = append(t.sources, id)
 }
 
 // check confirms a track that has earned it, and writes a point if due.

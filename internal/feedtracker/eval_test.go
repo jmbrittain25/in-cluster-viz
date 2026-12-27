@@ -23,7 +23,8 @@ import (
 //	EVAL_DIR=/tmp/x EVAL_RUN=runs/demo go test ./internal/feedtracker -run Dump -count 1
 //	EVAL_DIR=/tmp/x go test ./internal/feedtracker -run Replay -count 1 -v
 //
-// Dump copies a run from S3: in.jsonl, points.jsonl and truth/. Replay tracks
+// Dump copies a run from S3: in.jsonl, points.jsonl and truth/. EVAL_OUT is the
+// output prefix of the tracker if that is not the run's own. Replay tracks
 // in.jsonl again in memory and replaces points.jsonl.
 func evalDir(t *testing.T) string {
 	d := os.Getenv("EVAL_DIR")
@@ -105,7 +106,11 @@ func TestDump(t *testing.T) {
 		in = append(in, "in/"+f+"/")
 	}
 	lines("in.jsonl", in...)
-	lines("points.jsonl", "out/tracks/")
+	tracks := "out/tracks/"
+	if o := os.Getenv("EVAL_OUT"); o != "" { // tracks that lie elsewhere
+		run, tracks = o, "tracks/"
+	}
+	lines("points.jsonl", tracks)
 }
 
 func TestReplay(t *testing.T) {
