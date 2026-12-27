@@ -217,8 +217,11 @@ func (c *Classifier) report(l *look, o *hifi.Object, tr traits, score float64, n
 
 	// The place: the middle of the object is found to a fraction of a detail,
 	// and worse for large things of which a part may be dark or hidden.
-	centre := math.Hypot(0.3*l.res, 0.02*o.Length+0.15*o.Length*(1-o.Visible))
-	sizeSigma := math.Hypot(0.3*l.res, 0.02*m.length) // what it can know of that
+	centre := math.Hypot(0.3*l.res, 0.02*o.Length+0.08*o.Length*(1-o.Visible))
+	sizeSigma := math.Hypot(0.3*l.res, 0.025*m.length) // what it can know of that
+	if box := l.box(o.X, o.Y, m); box[0] <= 0 || box[1] <= 0 || box[2] >= float64(im.Width) || box[3] >= float64(im.Height) {
+		sizeSigma = math.Hypot(sizeSigma, 0.05*m.length) // cut off by the edge
+	}
 	gsd := max(im.GSD, 1e-3)
 	x, y := o.X+centre/gsd*r.NormFloat64(), o.Y+centre/gsd*r.NormFloat64()
 	lon, lat := l.ToGround(x, y)
@@ -238,6 +241,21 @@ func (c *Classifier) report(l *look, o *hifi.Object, tr traits, score float64, n
 	v := im.GeoSigma*im.GeoSigma + sizeSigma*sizeSigma
 	q := lean * lean * (terrain*terrain + spread*spread)
 	cov := geo.Cov3{v + q*sb*sb, q * sb * cb, 0, v + q*cb*cb, 0, terrain * terrain}
+	if l.sar && domain == "maritime" {
+		// A radar places what moves towards it at speed u wrong by u R/V along its
+		// track (Cumming and Wong, Digital Processing of SAR Data, 2005): some ten
+		// metres for a boat that only rocks at its berth. Things under way are off
+		// by far more, and no classifier tells.
+		const rocking = 0.12 // m/s
+		at := geo.ToECEF(lon, lat, 0)
+		e := geo.ENU(lon, lat)
+		track := im.Platform.Vel.Mul(&e)
+		if level := math.Hypot(track[0], track[1]); level > 0 {
+			d := rocking * im.Platform.Pos.Sub(at).Norm() / im.Platform.Vel.Norm() / level
+			te, tn := d*track[0], d*track[1]
+			cov[0], cov[1], cov[3] = cov[0]+te*te, cov[1]+te*tn, cov[3]+tn*tn
+		}
+	}
 	alt := world.Height(lon, lat) + terrain*r.NormFloat64()
 
 	c.count++
@@ -263,8 +281,8 @@ func tidy(x float64, n int) float64 {
 // was fitted to what the simulator produces, as one calibrates a real detector
 // on labelled images (Platt scaling). docs/hifi/checks/reports.py checks it.
 func confidence(score float64) float64 {
-	const a, b = 0.6, 2.0
-	return 1 / (1 + math.Exp(-(a + b*min(score, 2.5))))
+	const a, b = -0.3, 2.3
+	return 1 / (1 + math.Exp(-(a + b*min(score, 2))))
 }
 
 // box is the upright rectangle around the measured outline, inside the image.

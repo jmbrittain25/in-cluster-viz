@@ -153,13 +153,15 @@ func round(g []feed.Guess) {
 	g[top].Prob = tidy(g[top].Prob+1-sum, 5)
 }
 
-// prior is how common a class is in images of a kind of place.
+// prior is how common a class is in images of a kind of place, as a classifier
+// learns it from such images: by the number of its members times the part of
+// them that are there. Boats show up near airfields, for many lie by the sea.
 func prior(k world.SiteKind, c *class.Class) float64 {
 	n := float64(c.Count)
 	at := map[world.SiteKind][3]float64{ // ground, maritime and air classes
-		world.Port:     {1, 1, 0.02},
-		world.Airfield: {0.3, 0.02, 1},
-		world.Ground:   {1, 0.005, 0.02},
+		world.Port:     {0.2, 0.7, 0.01},
+		world.Airfield: {0.25, 0.4, 1.6},
+		world.Ground:   {0.25, 0.005, 0.02},
 	}
 	f, ok := at[k]
 	if !ok {
