@@ -11,6 +11,7 @@ package live
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +63,7 @@ type Progress struct {
 	Version  int       `json:"version"`
 	Input    string    `json:"input"`
 	Tracks   string    `json:"tracks"`
+	Model    string    `json:"model"` // sum of the learned numbers and settings
 	First    string    `json:"first"`
 	Until    time.Time `json:"until"`
 	Files    int       `json:"files"`
@@ -74,13 +76,22 @@ type Progress struct {
 
 var errOver = errors.New("the run was started over")
 
+// ErrOther says that the output prefix holds the results of something else. They
+// are what was believed at the time, so the fusion never removes them.
+var ErrOther = errors.New("earlier results are kept, so give another output prefix")
+
 // Run works until ctx ends.
 func Run(ctx context.Context, s *objstore.Store, o Options) error {
 	if o.Out == o.In || o.Out == o.Tracks {
 		return fmt.Errorf("the fusion needs an output prefix of its own, not %s", o.Out)
 	}
+	b, err := json.Marshal([]any{o.Model, o.Feeds, o.Config.Every, o.Config.Cut, o.Config.Draws, o.Config.Uses, o.Config.Seed})
+	if err != nil {
+		return err
+	}
+	model := fmt.Sprintf("%x", sha256.Sum256(b))[:12]
 	for {
-		r := &runner{Options: o, store: s}
+		r := &runner{Options: o, store: s, model: model}
 		err := r.run(ctx)
 		if !errors.Is(err, errOver) {
 			return err
@@ -129,6 +140,7 @@ func (s *source) poll(ctx context.Context) (more bool) {
 
 type runner struct {
 	Options
+	model   string
 	store   *objstore.Store
 	was     Progress
 	now     Progress
@@ -151,12 +163,17 @@ func (r *runner) run(ctx context.Context) error {
 	if err != nil && !objstore.IsMissing(err) {
 		return err
 	}
-	if err != nil || json.Unmarshal(b, &r.was) != nil || r.was.Version != version || r.was.Input != r.In || r.was.Tracks != r.Tracks {
-		if err := r.clear(ctx); err != nil {
-			return err
+	if err == nil {
+		if err := json.Unmarshal(b, &r.was); err != nil {
+			return fmt.Errorf("%s: %w", r.key(), err)
 		}
+		if w := r.was; w.Version != version || w.Input != r.In || w.Tracks != r.Tracks || w.Model != r.model {
+			return fmt.Errorf("%s has results of another version, input or model: %w", r.Out, ErrOther)
+		}
+	} else if err := r.empty(ctx); err != nil {
+		return err
 	}
-	r.now = Progress{Version: version, Input: r.In, Tracks: r.Tracks, Until: r.was.Until}
+	r.now = Progress{Version: version, Input: r.In, Tracks: r.Tracks, Model: r.model, Until: r.was.Until}
 	r.pub = feed.NewPublisher(r.store, r.Out)
 	r.memory = new(errgroup.Group)
 	r.memory.SetLimit(16)
@@ -225,14 +242,18 @@ func (r *runner) log(msg string) {
 		"entities", r.now.Entities, "records", r.now.Records, "flagged", r.now.Flagged)
 }
 
-// clear removes results that this run can't go on with.
-func (r *runner) clear(ctx context.Context) error {
-	r.was = Progress{}
-	var errs []error
-	for _, f := range []string{feed.Tracks, Entities, Flags, Memory} {
-		errs = append(errs, r.store.RemoveAll(ctx, r.Out+"/"+f+"/"))
+// empty makes sure that there are no results of which nothing says whose they are.
+func (r *runner) empty(ctx context.Context) error {
+	for _, f := range []string{feed.Tracks, Entities, Flags} {
+		days, err := r.store.Folders(ctx, r.Out+"/"+f+"/")
+		if err != nil {
+			return err
+		}
+		if len(days) > 0 {
+			return fmt.Errorf("%s has results but no fusion.json: %w", r.Out, ErrOther)
+		}
 	}
-	return errors.Join(append(errs, r.store.Remove(ctx, r.key()))...)
+	return nil
 }
 
 func (r *runner) save(ctx context.Context) error {
@@ -296,10 +317,11 @@ func (r *runner) take(ctx context.Context, in, tracks *source, until time.Time) 
 	if r.now.First == "" {
 		r.now.First = files[0].Key
 		if r.was.First != "" && r.was.First != r.now.First {
-			if err := r.clear(ctx); err != nil {
-				return 0, err
-			}
-			return 0, fmt.Errorf("%w: its first file is another one", errOver)
+			return 0, fmt.Errorf("%s has results of a run that began with another file: %w", r.Out, ErrOther)
+		}
+		// Say whose results these are before there are any.
+		if err := r.save(ctx); err != nil {
+			return 0, err
 		}
 	}
 	for part := range slices.Chunk(files, chunk) {

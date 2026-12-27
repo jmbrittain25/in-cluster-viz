@@ -25,7 +25,9 @@ of that only `track`, `issued`, `status` and `sources`: the IDs of the detection
 the point. It takes positions from the detections themselves.
 
 The fusion starts from the first file after a restart, comes to the same results, and does
-not write again what is stored. It never waits more than 20 s of real time for the tracker.
+not write again what is stored. **It never removes earlier results.** If the output folder holds
+those of other input, other learned numbers or another version of the program, it stops and
+says so: give it another `-out`. It never waits more than 20 s of real time for the tracker.
 
 ## What it writes
 
@@ -51,6 +53,10 @@ An entity record (`fusion.Record`) holds:
 - `path`: its history, smoothed with everything that is known by now.
 - `version`, `status`, `into`: nothing is overwritten in `entities/`. If two entities turn
   out to be one, the one that ends gets a last version with status `merged`.
+
+**To see what was believed at a moment**, take for each entity the newest version in `entities/`
+that was issued by then, and leave out those with status `merged`. Each version holds the whole
+path as it was seen at that time, so two versions show how the estimate changed.
 
 ## Scores for a tracker that can take them
 

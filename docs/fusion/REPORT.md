@@ -27,7 +27,7 @@ flowchart LR
   T -- tracks, with the IDs<br>of their detections --> F[Fusion<br>rounds of 5 minutes]
   L[Self reports, signals,<br>images: minutes to days] --> F
   F <--> M[(Entity memory<br>versions, can be undone)]
-  F -. "feature scores<br>(optional)" .-> T
+  F -. "feature scores<br>(later)" .-> T
   M --> U[Map, analysts,<br>other programs]
   T --> U
 ```
@@ -56,6 +56,11 @@ A late file goes in at the time when it was *collected*. Its entity then gets a 
 to "what belongs together" around that time, and its whole path is smoothed again, forward
 and backward. Nothing is patched up afterwards: the path is always computed from all
 detections, reports and images that the entity has now.
+
+**Old opinions stay.** Each change makes a new version of the entity, with its whole path as
+seen at that moment and the time it was issued. Earlier versions are never changed or removed,
+so you can ask what was believed at any time and watch an estimate evolve. The tracker's own
+files are not touched either. [README](README.md) says how to read them.
 
 This is where fusion pays. For the present it can add little, because the late data is not
 there yet. For the past it adds much:
@@ -107,14 +112,37 @@ limits below.
 The tracker can use the same numbers: `Engine.Score` turns them into one log likelihood
 ratio to add to its own score for a pair of track and detection. It knows more than the
 tracker can, because reports, images and earlier passes are in it. With these scores the stand-in tracker gives slightly better tracks, and
-the fused result goes from 0.77 to 0.78. It is optional and off by default, and I would add
-it last.
+the fused result goes from 0.77 to 0.78. It is off by default, and the next
+section says how a tracker could take it.
+
+### What to ask of the tracker's developers
+
+You said that they can add scores, estimate features and put them out, and that they are
+working on tracing each track back to its detections. In the order of what it brings:
+
+1. **The IDs of all detections behind each track point.** The fusion can't run beside your
+   tracker without them. The covariances that it puts out already are not needed for joining,
+   because the fusion smooths again from the detections.
+2. **An extra score for each pair of detection and track**, added to the kinematic log
+   likelihood ratio, with a limit (here -5 to +3) so that one odd look can't break a track.
+3. **Features in the track's state.** I suggest the 189 numbers: start them from the prior, add
+   those of each detection that the track takes, and the score for the next detection
+   follows from them. They stay apart from position and velocity, so the kinematic
+   filter does not change. For each hypothesis this is one addition of a short list.
+4. **Those numbers in the output**, or at least class probabilities and length with its
+   deviation.
+
+One thing to watch: **evidence must count once.** If the tracker uses RCS and HRR for its
+matches, a track that looks alike all along no longer proves by itself that it was matched
+rightly. The fusion goes back to the detections, so it does not add the looks twice, but its
+weights have to be learned again on the output of such a tracker. For the same reason, the
+tracker should use scores from the fusion only for matching and not store them in its state.
 
 ### The entity memory
 
 One record for each entity, in versions: class and size with probabilities, the parts of
 tracks that belong to it and how sure each is, name, address, emitters, images, the sides
-that radar has seen, and the smoothed path. When two entities turn out to be one, one ends
+that radar has seen, and the smoothed path. Earlier versions are kept. When two entities turn out to be one, one ends
 with a pointer to the other. [README](README.md) lists the fields.
 
 ### Better with more data, and how to start
@@ -244,22 +272,31 @@ gap, set it to 0.
 
 ## Next steps
 
-1. **Run it beside your tracker** on recorded data, in the shadow, and look at what it joins.
-   This needs track files that list their detections, and nothing else.
+You want to stay with simulated data until the whole solution works with all feeds, so real
+data comes last.
+
+1. **Run it beside your tracker on simulated data**, in the shadow, and compare with the numbers
+   here. This waits for the tracing of detections, and for nothing else.
 2. **Feed the flags** to the tracker's false alarm density, for each detection.
-3. **Teach the library** from real self reports. Do this before anyone trusts a class.
-4. **Learn motion and weights from self reports** too, with some of them hidden from the
-   fusion to keep score. That is the only honest score that real data allows.
-5. **Turn on the score** in the tracker, once shadow results are good.
+3. **Add the score, then the features** to the tracker, as above. Measure each alone, and learn
+   the fusion's weights again after each.
+4. **Rehearse real data in the simulator**: learn the library, motion and weights from self
+   reports only, with some of them hidden to keep score, and compare with the truth.
+5. **Then real data**, first to teach the library from real self reports. Do this before anyone
+   trusts a class.
 6. **Roads.** Most errors left are on the ground, in gaps on busy roads. A road network would
    tell which way something can have gone.
 7. **Learned models**, starting with HRR, each against what is there.
 
 ## Questions for you
 
-1. Do your tracker's outputs list the detections behind each track point? The fusion needs that.
-2. Can your tracker take one extra number in its score, and in which process does it run?
-3. Does it put out alternatives (its other hypotheses)? The fusion could start from those.
-4. What is worse for you: one entity in two parts, or two entities mixed into one? I would
+Answered on 27 December: the tracker puts out covariances and will list its detections, its
+developers can add scores and features, old estimates are kept, and data stays simulated for
+now. Still open:
+
+1. In which process does the tracker run, and in which language? That decides whether the score is
+   a library or a small service.
+2. Does it put out alternatives (its other hypotheses)? The fusion could start from those.
+3. What is worse for you: one entity in two parts, or two entities mixed into one? I would
    use `join` 0 if you act on single identities, and 2 if you look for patterns.
-5. How long must an entity be remembered? Now a silent one is matched over gaps up to 12 hours.
+4. How long must an entity be remembered? Now a silent one is matched over gaps up to 12 hours.

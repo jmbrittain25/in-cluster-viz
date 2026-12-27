@@ -118,6 +118,22 @@ func TestRunOnS3(t *testing.T) {
 	if records < 100 || flags < 10 {
 		t.Errorf("only %d records and %d files of flags", records, flags)
 	}
+	// Other settings must not remove or mix what was believed before.
+	other := fusion.Trained()
+	other.Join = 0
+	o := Options{In: root + "/in", Tracks: root + "/out", Out: root + "/a", Feeds: feedtracker.Feeds, Config: fusion.DefaultConfig(), Model: other, Libs: fusion.Physics()}
+	if err := Run(ctx, store, o); !errors.Is(err, ErrOther) {
+		t.Error("with another model it ended with", err)
+	}
+	if err := store.Remove(ctx, root+"/a/fusion.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(ctx, store, o); !errors.Is(err, ErrOther) {
+		t.Error("without fusion.json it ended with", err)
+	}
+	if n := len(read("/a")); n != len(a)-1 {
+		t.Errorf("of %d earlier results %d are left", len(a)-1, n)
+	}
 	if n := len(read("/in")) + len(read("/out")); n != before {
 		t.Errorf("the folders of others went from %d to %d files", before, n)
 	}
