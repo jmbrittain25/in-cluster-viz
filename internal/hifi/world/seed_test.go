@@ -30,3 +30,25 @@ func TestSeeds(t *testing.T) {
 		})
 	}
 }
+
+// What a self report says must not tell the entity's number.
+func TestIdentities(t *testing.T) {
+	seen := map[string]bool{}
+	up, n, last := 0, 0, map[string]string{}
+	for _, e := range world(t).Entities() {
+		if seen[e.Address] {
+			t.Errorf("%s: address %s is taken", e.ID, e.Address)
+		}
+		seen[e.Address] = true
+		if l := last[e.Class.ID]; l != "" && len(l) == len(e.Address) {
+			n++
+			if e.Address > l {
+				up++
+			}
+		}
+		last[e.Class.ID] = e.Address
+	}
+	if share := float64(up) / float64(n); share < 0.4 || share > 0.6 {
+		t.Errorf("addresses rise with the entity number in %.2f of %d pairs", share, n)
+	}
+}
