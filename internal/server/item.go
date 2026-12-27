@@ -639,7 +639,7 @@ func (s *Server) reality(ctx context.Context, set *store.Dataset, m *store.Item,
 			o.Right = &right
 		}
 		add("Size", fmt.Sprintf("%.1f × %.1f × %.1f m", e.Length, e.Width, e.Height))
-		add("Kind", cmp.Or(e.Persona, "unknown")+", "+e.Kind)
+		add("Role", cmp.Or(e.Persona, "unknown")+", "+e.Kind)
 		if ok {
 			add("Speed", speed(st.Speed, st.Kind.String()))
 			add("Course", bearing(math.Mod(math.Atan2(st.VE, st.VN)/geo.Deg+360, 360)))

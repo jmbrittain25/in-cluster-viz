@@ -662,6 +662,13 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 			all, err := s.d.truthAt(ctx, q.set, q.at, q.filter.Kinds)
 			for _, o := range all {
 				if q.layers["truth"] || o.ID == q.selID {
+					if q.set.Run && o.ID == q.selID {
+						a, err := s.about(ctx, q.set)
+						if err != nil {
+							return err
+						}
+						o.Name = a.entities[o.ID].Name
+					}
 					sc.Truth = append(sc.Truth, o)
 				}
 			}

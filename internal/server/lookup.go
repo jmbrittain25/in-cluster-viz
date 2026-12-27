@@ -318,7 +318,7 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 		}
 		if what != nil {
 			out.Title, out.Note = what.Name, "Truth: "+lower(what.Title)+" "+what.ID
-			out.Facts = append(out.Facts, fact{"Size", fmt.Sprintf("%.1f × %.1f × %.1f m", what.Length, what.Width, what.Height)}, fact{"Run by", what.Persona},
+			out.Facts = append(out.Facts, fact{"Size", fmt.Sprintf("%.1f × %.1f × %.1f m", what.Length, what.Width, what.Height)}, fact{"Role", what.Persona},
 				fact{"Callsign", what.Callsign}, fact{"Address", what.Address})
 		}
 		m, err := s.st.MatchFor(r.Context(), q.set.Name, "", q.selID, q.at)
@@ -327,7 +327,7 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 		}
 		if m != nil {
 			out.Facts = append(out.Facts, fact{"Followed by track", m.Track}, fact{"Error at last score", metres(float64(m.Err))})
-		} else {
+		} else if !q.set.Run { // the score of a run may have yet to get here
 			out.Facts = append(out.Facts, fact{"Followed by track", "none"})
 		}
 	case "satellite":

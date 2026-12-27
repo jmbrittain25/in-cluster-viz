@@ -137,7 +137,7 @@ export class Items {
     try {
       const h = await (await this.on.api(`api/history/${this.on.ds()}?${this.on.query()}`)).json();
       if (!h.items.length) return void box.append(el('p', { className: 'note', textContent: kind === 'truth' ? 'No sensor has measured it in the last 24 hours, as far as is known by now.' : 'It has no measurements that are known here.' }));
-      const now = Date.parse(h.points?.[0]?.t || 0) || +this.on.query().get('t');
+      const now = +this.on.query().get('t');
       const part = el('div', { className: 'history' }, el('h3', { textContent: kind === 'truth' ? 'When it was measured' : 'Its measurements' }), chart.timeline(h.items, now, FEED, i => this.open(i)));
       const list = el('div', { className: 'links' });
       if (h.points?.length) { const p = h.points[0], b = el('button', { className: 'hit' }, 'Newest track point', el('small', { textContent: `${clock(p.t)}, ${p.status}, ${p.hits} measurements so far` })); b.onclick = () => this.open(p.id); list.append(b); }

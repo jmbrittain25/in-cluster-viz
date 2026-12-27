@@ -16,6 +16,7 @@ import (
 func (f *follower) keepScore(ctx context.Context) error {
 	var s *score.Scorer
 	tracks := "" // the mark that the tracks had at the last look
+	var moved, scored time.Time
 	for {
 		if err := pause(ctx, 10*time.Second); err != nil {
 			return err
@@ -25,6 +26,12 @@ func (f *follower) keepScore(ctx context.Context) error {
 		f.mu.Unlock()
 		if mark < tracks { // they were removed, and with them the scores
 			s = nil
+		}
+		if mark > tracks {
+			moved = time.Now()
+			if tracks != "" && scored.After(since(mark)) {
+				s = nil // a tracker that seemed to be done goes on
+			}
 		}
 		tracks = mark
 		until := time.UnixMilli(f.truth.Load())
@@ -36,7 +43,8 @@ func (f *follower) keepScore(ctx context.Context) error {
 			}
 		}
 		// A tracker may be behind the measurements: leave out what it has yet to do.
-		if t := since(mark); t.Before(until) && c.State != "done" {
+		// After the end of the run, it is done once it has written nothing for a while.
+		if t := since(mark); t.Before(until) && (c.State != "done" || time.Since(moved) < 90*time.Second) {
 			until = t
 		}
 		if stored.Before(until) {
@@ -54,6 +62,7 @@ func (f *follower) keepScore(ctx context.Context) error {
 			slog.Warn("scoring a run", "run", f.prefix, "err", err)
 			s = nil
 		} else if n > 0 {
+			scored = until
 			slog.Info("tracker scored", "run", f.prefix, "moments", n, "until", until.Format(time.RFC3339))
 		}
 	}

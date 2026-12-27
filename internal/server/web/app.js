@@ -640,7 +640,7 @@ $('scores-open').onclick = async () => {
       S.layers.add('truth'); S.layers.add('tracks'); showLayers();
       if (S.playing) togglePlay(false);
       setTime(t, true); select(kind, id, 9);
-    }, others, async name => { try { show(name && { name, rows: await get('scores', name) }); } catch (e) { trouble(e); } }, than);
+    }, others, async name => { try { show(name && { name, rows: await get('scores', name) }); } catch (e) { trouble(e); } }, than, !!S.set.run);
     show();
   } catch (e) { $('scores-body').textContent = e.message; }
 };

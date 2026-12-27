@@ -1,6 +1,7 @@
 package render
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"time"
@@ -33,6 +34,7 @@ type Object struct {
 	Lon, Lat float64
 	Alt      float32
 	VE, VN   float32
+	Name     string // if it has one
 }
 
 // Scene is everything one overlay shows. Nil parts are not drawn.
@@ -725,7 +727,7 @@ func (f *frame) truth(s *Scene) {
 			st := raster.Stroke{Width: 1.4, Color: Truth, Alpha: 1}
 			if sel {
 				st.Color = Selected
-				f.label(label{text: o.ID, x: x + 9, y: y + 4, size: 11, col: Ink, rank: bySelected})
+				f.label(label{text: cmp.Or(o.Name, o.ID), x: x + 9, y: y + 4, size: 11, col: Ink, rank: bySelected})
 			}
 			f.c.Line([]raster.Point{{X: x - r, Y: y - r}, {X: x + r, Y: y + r}}, st)
 			f.c.Line([]raster.Point{{X: x - r, Y: y + r}, {X: x + r, Y: y - r}}, st)
