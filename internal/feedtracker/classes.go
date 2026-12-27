@@ -27,13 +27,13 @@ const beliefFloor = -9
 // comes from runs of the simulator with the truth at hand (docs/hifi/checks/
 // tracker.py prints it), rounded. Only the spread below decides how much it says.
 var rcsMedian = map[string]float64{
-	"car": 12, "pickup": 13, "box_truck": 15, "tractor_trailer": 18, "bus": 16, "tracked_vehicle": 15, "radar_vehicle": 17,
-	"container_ship": 37, "bulk_carrier": 39, "tanker": 43, "ferry": 36, "fishing_boat": 20, "patrol_boat": 25, "frigate": 31, "fast_boat": 13,
-	"airliner": 17, "widebody": 22, "turboprop": 16, "business_jet": 10, "light_aircraft": 9, "helicopter": 14, "fighter": 12, "transport": 17, "drone": 7,
+	"car": 8, "pickup": 10, "box_truck": 14, "tractor_trailer": 17, "bus": 13, "tracked_vehicle": 14, "radar_vehicle": 17,
+	"container_ship": 45, "bulk_carrier": 44, "tanker": 48, "ferry": 39, "fishing_boat": 18, "patrol_boat": 23, "frigate": 33, "fast_boat": 11,
+	"airliner": 17, "widebody": 20, "turboprop": 14, "business_jet": 9, "light_aircraft": 4, "helicopter": 11, "fighter": 7, "transport": 17, "drone": 3,
 	"amphibious_vehicle": 13, "seaplane": 15,
 }
 
-const rcsSpread = 6 // dB: how far single looks at any aspect lie from it
+const rcsSpread = 5 // dB: how far single looks at any aspect lie from it
 
 var classList = class.All
 
@@ -45,7 +45,7 @@ var classIndex = func() map[string]int {
 	return o
 }()
 
-// newBelief starts from what the sensor searched for, all its classes alike.
+// newBelief takes all classes for equally likely.
 func newBelief() belief { return make(belief, len(classList)) }
 
 func (b belief) settle() {

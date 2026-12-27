@@ -16,7 +16,7 @@ import (
 type measurement struct {
 	t             float64
 	kind          wire.Kind
-	sure          float64 // that the thing is of this kind
+	is            [4]float64 // likelihood of each domain
 	lon, lat, alt float64
 	cov           geo.Cov3 // local axes
 	vel           [3]velocity
@@ -28,7 +28,7 @@ type measurement struct {
 type velocity struct{ e, n, u, z, sigma float64 }
 
 func (m *measurement) observation() observation {
-	o := observation{t: m.t, kind: m.kind, sure: m.sure, lon: m.lon, lat: m.lat, alt: m.alt}
+	o := observation{t: m.t, kind: m.kind, is: m.is, lon: m.lon, lat: m.lat, alt: m.alt}
 	o.place(m.cov)
 	for _, v := range m.vel {
 		if v.sigma > 0 {
@@ -218,15 +218,23 @@ func (t *track) match(o *observation) (m match) {
 	m.logL = math.Inf(1)
 	for j := max(i, 0); j <= i+1 && j < len(t.past); j++ {
 		e := t.past[j].after.estimate()
+		was := e.kind()
 		p := 1.0
 		if o.kind != wire.Unknown {
-			p = e.domain[o.kind]*o.sure + (1-e.domain[o.kind])*(1-o.sure)/2
-			if p < 0.5 {
-				p = max(p, t.crosses(&e, o.kind)) // some things change domain
+			p = 0
+			for _, k := range kinds {
+				p += e.domain[k] * o.is[k]
 			}
 		}
-		e.predict(dynamicsFor(e.kind(), o.kind), o.t)
+		before := e
+		e.predict(dynamicsFor(was, o.kind), o.t)
+		if e.far(o) {
+			return match{d2: math.Inf(1), logL: math.Inf(-1)}
+		}
 		d2, l := e.correct(o)
+		if p < 0.5 && d2 <= o.gate() {
+			p = max(p, t.crosses(&before, o.kind)) // some things change domain
+		}
 		if l += math.Log(p + 1e-4); l < m.logL {
 			g := e.merged()
 			m.d2, m.logL = d2, l

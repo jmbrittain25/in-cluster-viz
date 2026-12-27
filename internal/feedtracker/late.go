@@ -17,7 +17,7 @@ import (
 
 func fromReport(r *feed.Report) measurement {
 	k := wire.ParseKind(r.Domain)
-	m := measurement{t: seconds(r.Collected), kind: k, sure: 0.97, lon: r.Position.Lon, lat: r.Position.Lat, alt: r.Position.Alt, cov: r.Position.ENU()}
+	m := measurement{t: seconds(r.Collected), kind: k, is: domainIs(k, 0.97), lon: r.Position.Lon, lat: r.Position.Lat, alt: r.Position.Alt, cov: r.Position.ENU()}
 	s, c := math.Sincos(r.Course * geo.Deg)
 	// Speed and course are as good as the receiver's: about half a metre a second.
 	m.vel[0] = velocity{1, 0, 0, r.Speed * s, 0.7}
@@ -168,7 +168,7 @@ func (tr *Tracker) signal(s *feed.Signal) {
 	if s.Position == nil {
 		return
 	}
-	m := measurement{t: seconds(s.Collected), sure: 1.0 / 3, lon: s.Position.Lon, lat: s.Position.Lat, cov: s.Position.ENU()}
+	m := measurement{t: seconds(s.Collected), is: domainIs(wire.Unknown, 1), lon: s.Position.Lon, lat: s.Position.Lat, cov: s.Position.ENU()}
 	o := m.observation()
 	f := tr.fits(&o, 5*math.Sqrt(m.cov[0]+m.cov[3]), func(*track) bool { return true })
 	if len(f) == 0 || !clearly(f) {
@@ -246,7 +246,7 @@ func classifierFit(c *feed.Classified) []float64 {
 // classified uses one object from an image: it tells the class of a track that
 // was there at the time, or else is a still object.
 func (tr *Tracker) classified(c *feed.Classified) {
-	m := measurement{t: seconds(c.Collected), kind: wire.Unknown, sure: 1.0 / 3, lon: c.Position.Lon, lat: c.Position.Lat, cov: c.Position.ENU()}
+	m := measurement{t: seconds(c.Collected), kind: wire.Unknown, is: domainIs(wire.Unknown, 1), lon: c.Position.Lon, lat: c.Position.Lat, cov: c.Position.ENU()}
 	o := m.observation()
 	f := tr.fits(&o, 200, func(t *track) bool { return t.radarNear(m.t, 1800) || t.address != "" })
 	if len(f) > 0 && clearly(f) && f[0].gain > 3 {

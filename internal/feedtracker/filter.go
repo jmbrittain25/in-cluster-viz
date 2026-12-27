@@ -215,12 +215,13 @@ type row struct {
 // observation is what the filter needs of one file, kept for filtering again.
 type observation struct {
 	t        float64
-	kind     wire.Kind // what the sensor took it for
-	sure     float64   // how far to trust that
+	kind     wire.Kind  // what it most likely is
+	is       [4]float64 // likelihood of each domain; all alike if unknown
 	lon, lat float64
 	alt      float64
 	rows     [6]row
 	n        int
+	ee, nn   float64 // variances of the place
 	norm     float64 // log of the density lost by scaling the rows
 }
 
@@ -235,6 +236,7 @@ func (o *observation) place(c geo.Cov3) {
 		}
 	}
 	// Cholesky: the rows of L⁻¹ make the errors independent with unit variance.
+	o.ee, o.nn = ee, nn
 	l0 := math.Sqrt(ee)
 	l1 := en / l0
 	l2 := math.Sqrt(math.Max(nn-l1*l1, 0.25))
@@ -321,15 +323,12 @@ func (e *estimate) correct(o *observation) (d2, logL float64) {
 	logL = top + math.Log(a+b)
 	e.mu[0] = min(max(a/(a+b), 1e-3), 1-1e-3)
 	e.mu[1] = 1 - e.mu[0]
-	// What the sensor took it for, and speeds that only aircraft reach.
+	// What the sensor says of the domain, and speeds that only aircraft reach.
 	g := e.merged()
 	speed := math.Hypot(g.v[0], g.v[1]) - 2*math.Sqrt(g.p[3][3]+g.p[4][4])
 	sum := 0.0
 	for _, k := range kinds {
-		w := (1 - o.sure) / 2
-		if k == o.kind {
-			w = o.sure
-		}
+		w := o.is[k]
 		if speed > domains[k].vmax {
 			w *= 1e-3
 		}
@@ -340,6 +339,18 @@ func (e *estimate) correct(o *observation) (d2, logL float64) {
 		e.domain[k] /= sum
 	}
 	return math.Min(d0, d1), logL
+}
+
+// far spares the full comparison for what is out of reach on one axis alone.
+func (e *estimate) far(o *observation) bool {
+	for i := range e.m {
+		g := &e.m[i]
+		x, y := geo.Offset(o.lon, o.lat, g.lon, g.lat)
+		if x*x < 40*(g.p[0][0]+o.ee) && y*y < 40*(g.p[1][1]+o.nn) {
+			return false
+		}
+	}
+	return true
 }
 
 // begin makes a belief from one observation.
