@@ -79,9 +79,9 @@ func car(b *body, r *rand.Rand, l, w, h float64, bed bool) {
 	b.box(-l*0.24, l*0.08, -w*0.38, w*0.38, h, c)
 }
 
-// hull gives the outline of a ship: a pointed bow and a stern that is square or
+// waterline gives the outline of a ship: a pointed bow and a stern that is square or
 // round. fine is where the bow starts to narrow, as a share of the length.
-func hull(l, w, fine, stern float64) [][2]float64 {
+func waterline(l, w, fine, stern float64) [][2]float64 {
 	var o [][2]float64
 	half := func(x float64) float64 {
 		if t := (x - (l/2 - fine*l)) / (fine * l); t > 0 {
@@ -108,7 +108,7 @@ func ship(b *body, r *rand.Rand, class string, l, w, h float64) {
 	switch class {
 	case "container_ship":
 		deck := h * 0.30
-		b.slab(deck, 0.22, hull(l, w, 0.2, 0.8)...)
+		b.slab(deck, 0.22, waterline(l, w, 0.2, 0.8)...)
 		b.box(l*0.36, l*0.45, -w*0.18, w*0.18, deck+2, 0.4)
 		bridge := -l * 0.24
 		// Bays of containers, 12.2 m long and 2.44 m wide, stacked to different heights.
@@ -142,7 +142,7 @@ func ship(b *body, r *rand.Rand, class string, l, w, h float64) {
 	case "bulk_carrier":
 		deck := h * 0.34
 		c := pick(r, 0.2, 0.16, 0.26)
-		b.slab(deck, c, hull(l, w, 0.13, 0.75)...)
+		b.slab(deck, c, waterline(l, w, 0.13, 0.75)...)
 		n := 5 + 2*r.IntN(2)
 		from, to := -l*0.30, l*0.41
 		step := (to - from) / float64(n)
@@ -163,7 +163,7 @@ func ship(b *body, r *rand.Rand, class string, l, w, h float64) {
 	case "tanker":
 		deck := h * 0.32
 		c := pick(r, 0.14, 0.2, 0.26)
-		b.slab(deck, c, hull(l, w, 0.12, 0.75)...)
+		b.slab(deck, c, waterline(l, w, 0.12, 0.75)...)
 		b.box(-l*0.32, l*0.42, -1.6, 1.6, deck+2, 0.45)
 		b.box(-l*0.32, l*0.42, 2.4, 3, deck+1.5, 0.4)
 		for i := -2; i <= 2; i++ { // the pipes across the middle, for loading
@@ -181,7 +181,7 @@ func ship(b *body, r *rand.Rand, class string, l, w, h float64) {
 		b.box(-l*0.455, -l*0.43, -w*0.13, w*0.13, h*0.88, 0.25)
 		b.box(-l*0.375, -l*0.37, -0.8, 0.8, h, 0.6)
 	case "ferry":
-		b.slab(h*0.42, 0.7, hull(l, w, 0.22, 0.95)...)
+		b.slab(h*0.42, 0.7, waterline(l, w, 0.22, 0.95)...)
 		b.box(-l*0.40, l*0.29, -w*0.47, w*0.47, h*0.66, 0.75)
 		b.box(-l*0.26, l*0.26, -w*0.38, w*0.38, h*0.76, 0.8)
 		b.box(-l*0.46, -l*0.40, -w*0.4, w*0.4, h*0.45, 0.3)
@@ -195,15 +195,15 @@ func ship(b *body, r *rand.Rand, class string, l, w, h float64) {
 		b.box(l*0.19, l*0.195, -0.6, 0.6, h, 0.6)
 	case "fishing_boat":
 		c := pick(r, 0.7, 0.35, 0.55)
-		b.slab(h*0.22, c, hull(l, w, 0.4, 0.8)...)
-		b.slab(h*0.18, 0.3, scale(hull(l, w, 0.4, 0.8), 0.86)...).solid = true
+		b.slab(h*0.22, c, waterline(l, w, 0.4, 0.8)...)
+		b.slab(h*0.18, 0.3, scale(waterline(l, w, 0.4, 0.8), 0.86)...).solid = true
 		b.box(l*0.06, l*0.26, -w*0.28, w*0.28, h*0.5, 0.75)
 		b.box(l*0.12, l*0.22, -w*0.22, w*0.22, h*0.6, 0.7)
 		b.line(-l*0.36, -w*0.36, -l*0.36, w*0.36, 0.5, h*0.6, 0.5)
 		b.disc(-l*0.22, 0, w*0.16, h*0.3, 0.25)
 		b.line(l*0.03, 0, l*0.05, 0, 0.4, h, 0.6)
 	case "patrol_boat":
-		b.slab(h*0.25, 0.32, hull(l, w, 0.42, 0.9)...)
+		b.slab(h*0.25, 0.32, waterline(l, w, 0.42, 0.9)...)
 		b.box(-l*0.2, l*0.2, -w*0.36, w*0.36, h*0.45, 0.4)
 		b.box(0, l*0.15, -w*0.33, w*0.33, h*0.62, 0.42)
 		b.box(-l*0.02, l*0.02, -w*0.1, w*0.1, h, 0.35)
@@ -211,7 +211,7 @@ func ship(b *body, r *rand.Rand, class string, l, w, h float64) {
 		b.line(l*0.29, 0, l*0.36, 0, 0.3, h*0.33, 0.35)
 		b.slab(h*0.33, 0.12, [2]float64{-l * 0.42, -w * 0.16}, [2]float64{-l * 0.28, -w * 0.16}, [2]float64{-l * 0.25, 0}, [2]float64{-l * 0.28, w * 0.16}, [2]float64{-l * 0.42, w * 0.16})
 	case "frigate":
-		b.slab(h*0.2, 0.26, hull(l, w, 0.42, 0.8)...)
+		b.slab(h*0.2, 0.26, waterline(l, w, 0.42, 0.8)...)
 		b.box(-l*0.27, l*0.2, -w*0.44, w*0.44, h*0.36, 0.3)
 		b.box(l*0.08, l*0.18, -w*0.38, w*0.38, h*0.55, 0.32)
 		b.box(-l*0.26, -l*0.15, -w*0.34, w*0.34, h*0.46, 0.33) // hangar
@@ -225,8 +225,8 @@ func ship(b *body, r *rand.Rand, class string, l, w, h float64) {
 		b.paint(-l*0.375, -l*0.37, -w*0.3, w*0.3, 0.6)
 		b.paint(-l*0.44, -l*0.3, -0.3, 0.3, 0.6)
 	case "fast_boat":
-		b.slab(h*0.4, pick(r, 0.75, 0.4, 0.2), hull(l, w, 0.5, 0.9)...)
-		b.slab(h*0.35, 0.3, scale(hull(l*0.8, w, 0.5, 0.9), 0.75)...).solid = true
+		b.slab(h*0.4, pick(r, 0.75, 0.4, 0.2), waterline(l, w, 0.5, 0.9)...)
+		b.slab(h*0.35, 0.3, scale(waterline(l*0.8, w, 0.5, 0.9), 0.75)...).solid = true
 		b.box(-l*0.1, l*0.05, -w*0.2, w*0.2, h, 0.5)
 		b.both(h*0.6, 0.08, [2]float64{-l * 0.5, w * 0.08}, [2]float64{-l * 0.42, w * 0.08}, [2]float64{-l * 0.42, w * 0.25}, [2]float64{-l * 0.5, w * 0.25})
 	}
@@ -266,7 +266,7 @@ func aircraft(b *body, r *rand.Rand, class string, l, w, h, speed float64) {
 	}
 	prop := func(x, y, rad, z float64) {
 		for _, k := range []float64{-1, 1} {
-			b.line(x, k*y-rad, x, k*y+rad, 0.35, z, 0.2)
+			b.line(x, k*y-rad, x, k*y+rad, 0.3, z, 0.15).aloft = true
 			if y == 0 {
 				return
 			}
@@ -276,8 +276,8 @@ func aircraft(b *body, r *rand.Rand, class string, l, w, h, speed float64) {
 	case "airliner", "widebody":
 		rad := l * 0.051
 		z := l * 0.05
-		b.wings(l*0.105, light*0.62, wing{l * 0.17, -l * 0.09, -l*0.13 + l*0.02, -l * 0.175, s})
-		b.wings(l*0.105, light*0.6, wing{l * 0.02, -l * 0.10, -l * 0.07, -l * 0.105, s * 0.36}) // the straight back edge near the root
+		b.wings(l*0.105, light*0.62, wing{l * 0.16, -l * 0.02, -l * 0.115, -l * 0.155, s})
+		b.wings(l*0.105, light*0.6, wing{l * 0.05, -l * 0.075, -l * 0.01, -l * 0.075, s * 0.36}) // the straight back edge near the root
 		b.wings(l*0.16, light*0.65, wing{-l * 0.375, -l * 0.465, -l * 0.445, -l * 0.485, s * 0.37})
 		engine(l*0.02, l*0.135, s*0.33, l*0.030, l*0.03, light*0.8)
 		b.fuselage(l, rad, z, rad*2, light, 0.13, 0.33)
@@ -356,7 +356,7 @@ func aircraft(b *body, r *rand.Rand, class string, l, w, h, speed float64) {
 			a := r.Float64() * math.Pi / 2
 			for i := range 4 {
 				sn, cs := math.Sincos(a + float64(i)*math.Pi/2)
-				b.line(l*0.05, 0, l*0.05+s*cs, s*sn, 0.45, h*0.95, 0.15)
+				b.line(l*0.05, 0, l*0.05+s*cs, s*sn, 0.4, h*0.95, 0.14).aloft = true
 			}
 		}
 	}

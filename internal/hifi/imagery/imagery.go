@@ -123,7 +123,7 @@ func New(env hifi.Env, cfg Config, shot func(hifi.Shot, hifi.Emit)) (*System, er
 			}
 		}
 	}
-	s.plan = newPlanner(env, cfg, s.sats)
+	s.plan = newPlanner(env, cfg, s.sats, env.World.Sites())
 	return s, nil
 }
 

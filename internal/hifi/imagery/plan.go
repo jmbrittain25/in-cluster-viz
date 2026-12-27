@@ -69,11 +69,10 @@ type planner struct {
 // are on their way to the satellite then.
 const freeze = 40 * time.Minute
 
-func newPlanner(env hifi.Env, cfg Config, sats []*sat) *planner {
+func newPlanner(env hifi.Env, cfg Config, sats []*sat, sites []world.Site) *planner {
 	p := &planner{env: env, cfg: cfg, sats: sats, nextPlan: env.Start}
 	r := env.Rand("imagery needs")
 	hours := env.End.Sub(env.Start).Hours()
-	sites := env.World.Sites()
 	for i := range sites {
 		st := &sites[i]
 		n := &need{site: st, aims: aims(st, sats)}
@@ -256,10 +255,11 @@ func (p *planner) window(s *sat, n *need, ecef geo.Vec3, best, now time.Time) (a
 	if s.kind == sar {
 		most = 5 * time.Second // the beam looks to the side, with little squint
 	}
-	for d := time.Second; d <= most && incidence(best.Add(d)) < s.MaxAngle; d += time.Second {
+	const every = 5 * time.Second
+	for d := every; d <= most && incidence(best.Add(d)) < s.MaxAngle; d += every {
 		a.to = best.Add(d)
 	}
-	for d := time.Second; d <= most && incidence(best.Add(-d)) < s.MaxAngle; d += time.Second {
+	for d := every; d <= most && incidence(best.Add(-d)) < s.MaxAngle; d += every {
 		a.from = best.Add(-d)
 	}
 	if s.kind == sar {
@@ -365,7 +365,7 @@ func (p *planner) replan(now time.Time) (changed []*task) {
 	value := func(o *option) {
 		o.value, _, _ = p.worth(&o.access, chosen, now)
 		if o.was != nil {
-			o.value *= 1.35 // changing a plan has a cost too
+			o.value *= 1.6 // changing a plan has a cost too
 		}
 		o.stale = false
 	}

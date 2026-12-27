@@ -19,15 +19,15 @@ const (
 type surface struct{ large, middle, grain float32 }
 
 var looks = [materials]surface{
-	water: {0, 0, 0}, foam: {0.1, 0.35, 0.3}, grass: {0.14, 0.12, 0.08}, soil: {0.12, 0.09, 0.06}, crop: {0.10, 0.07, 0.08},
-	scrub: {0.2, 0.2, 0.12}, tree: {0.1, 0.1, 0.25}, asphalt: {0.09, 0.05, 0.04}, concrete: {0.08, 0.06, 0.03}, gravel: {0.14, 0.1, 0.07},
+	water: {0, 0, 0}, foam: {0.1, 0.35, 0.3}, grass: {0.14, 0.12, 0.08}, soil: {0.06, 0.09, 0.06}, crop: {0.05, 0.08, 0.08},
+	scrub: {0.10, 0.2, 0.14}, tree: {0.1, 0.1, 0.25}, asphalt: {0.09, 0.05, 0.04}, concrete: {0.08, 0.06, 0.03}, gravel: {0.08, 0.1, 0.07},
 	rock: {0.1, 0.15, 0.4}, roof: {0.07, 0.06, 0.04}, metal: {0.03, 0.04, 0.03}, target: {0.02, 0.02, 0.02},
 }
 
 // wallAlb is the reflectance of upright faces; under vehicles and wings it is dark.
 var wallAlb = [materials]float32{rock: 0.2, roof: 0.38, metal: 0.25, target: 0.1, tree: 0.05, concrete: 0.25}
 
-// dist says how the seen world is made of light: directions in cells of the image.
+// light says where the light of an image comes from.
 type light struct {
 	sx, sy, sz float32 // unit vector to the sun, x and y along the image
 	cotSun     float64
@@ -98,7 +98,7 @@ func (s *scene) populate(l *layout) (flying []part) {
 		if a.speed > 1 && l.wet(a.e, a.n) {
 			l.parts = append(l.parts, wake(a)...)
 		}
-		l.parts = append(l.parts, b.parts...)
+		l.add(b)
 	}
 	return flying
 }
@@ -137,9 +137,9 @@ func wake(a *actor) []part {
 	k := math.Tan(19.5 * geo.Deg)
 	for i := range pieces {
 		t0, t1 := float64(i)/pieces, float64(i+1)/pieces
-		x0, x1 := long*t0*0.8, long*t1*0.8
-		wide := 0.8 + 0.05*w
-		b.both(0, 0.035+0.4*white*math.Pow(1-t0, 1.5), [2]float64{l*0.45 - x0, w*0.2 + x0*k}, [2]float64{l*0.45 - x1, w*0.2 + x1*k},
+		x0, x1 := long*t0*0.5, long*t1*0.5
+		wide := 1.5 + 0.12*w + 3*t0
+		b.both(0, 0.034+0.13*white*math.Pow(1-t0, 2), [2]float64{l*0.45 - x0, w*0.2 + x0*k}, [2]float64{l*0.45 - x1, w*0.2 + x1*k},
 			[2]float64{l*0.45 - x1, w*0.2 + x1*k + wide}, [2]float64{l*0.45 - x0, w*0.2 + x0*k + wide})
 	}
 	for i := range b.parts {
@@ -212,16 +212,21 @@ func (s *scene) piece(img []float32, c *canvas, b *buffers, l *layout, flying []
 			most = max(most, p.top())
 		}
 	}
-	rim := 0
-	if most > 0 {
-		rim = int(math.Ceil(most*max(li.cotSun, li.cotView)/cell)) + 2
+	// A rim on the sides from which shadows and leaning things come in.
+	rim := func(sun, cam float64) int {
+		if most == 0 {
+			return 0
+		}
+		return int(math.Ceil(most*max(0, sun*li.cotSun, cam*li.cotView)/cell)) + 2
 	}
+	left, right := rim(-li.sunX, -li.camX), rim(li.sunX, li.camX)
+	top, bottom := rim(-li.sunY, -li.camY), rim(li.sunY, li.camY)
 	for i := range l.parts {
-		if p := &l.parts[i]; touches(p, float64(rim)*cell) {
+		if p := &l.parts[i]; touches(p, float64(max(left, right, top, bottom))*cell) {
 			todo = append(todo, p)
 		}
 	}
-	c.reset(&s.frame, x0*fine-rim, y0*fine-rim, w*fine+2*rim, h*fine+2*rim, fine)
+	c.reset(&s.frame, x0*fine-left, y0*fine-top, w*fine+left+right, h*fine+top+bottom, fine)
 	s.base(c, l)
 	for _, p := range todo {
 		c.draw(p)
@@ -276,7 +281,7 @@ func (s *scene) piece(img []float32, c *canvas, b *buffers, l *layout, flying []
 
 	for y := range h {
 		o := img[(y0+y)*s.n+x0:][:w]
-		r0, r1 := seen[(y*fine+rim)*c.w+rim:][:w*fine], seen[(y*fine+1+rim)*c.w+rim:][:w*fine]
+		r0, r1 := seen[(y*fine+top)*c.w+left:][:w*fine], seen[(y*fine+1+top)*c.w+left:][:w*fine]
 		for x := range o {
 			o[x] = (r0[2*x] + r0[2*x+1] + r1[2*x] + r1[2*x+1]) * 0.25
 		}
