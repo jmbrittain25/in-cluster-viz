@@ -38,6 +38,15 @@ type Track struct {
 	VEE, VEN, VNN float32
 	GEE, GEN, GNN float32 // how position and velocity errors go together, see Grown
 	Projected     []Projection
+	Note          TrackNote // only for runs
+}
+
+// Title is what to call a track on the map: the name it reported, if any.
+func (t *Track) Title() string {
+	if t.Note.Name != "" {
+		return t.Note.Name
+	}
+	return t.ID
 }
 
 // Toward gives the state at a moment between two states of one track.

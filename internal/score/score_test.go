@@ -1,6 +1,7 @@
 package score
 
 import (
+	"context"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -27,7 +28,7 @@ func TestMatch(t *testing.T) {
 		at("wrong type", wire.Air, 20, 10),
 		at("too far", wire.Air, 50, 50.5),
 	}
-	got := match(tracks, truth)
+	got := match(tracks, truth, gate, nil)
 	if len(got) != 1 || tracks[got[0].track].ID != "close" || truth[got[0].truth].Object != "near" {
 		t.Fatalf("%+v", got)
 	}
@@ -92,6 +93,33 @@ func TestMoments(t *testing.T) {
 			if len(got) >= every && len(ages) != every {
 				t.Errorf("%v: reports every %d minutes are only seen at the ages %v", x.long, every, ages)
 			}
+		}
+	}
+}
+
+// Tracks of a run report at any second, and its truth comes on the minute. All
+// projections for one minute share a look, and it finds the state just before.
+func TestLookAt(t *testing.T) {
+	at := time.Date(2027, 1, 4, 3, 10, 0, 0, time.UTC)
+	run := &Scorer{Seen: func(context.Context, time.Time) (map[string]time.Time, error) { return nil, nil }}
+	for _, s := range []time.Duration{0, 1, 30, 58} {
+		if got := run.lookAt(at.Add(s * time.Second)); !got.Equal(at) {
+			t.Errorf("%d s past the minute it looks at %v", s, got)
+		}
+	}
+	if got := new(Scorer).lookAt(at.Add(30 * time.Second)); !got.Equal(at.Add(31 * time.Second)) {
+		t.Errorf("a recording may have truth at any time, but it looks at %v", got)
+	}
+}
+
+// A track whose ellipse reaches beyond the distance of a match claims no place.
+func TestVague(t *testing.T) {
+	for _, x := range []struct {
+		c    geo.Cov3
+		want bool
+	}{{geo.Cov3{4e6, 0, 0, 4e6}, false}, {geo.Cov3{4.5e6, 0, 0, 1}, true}, {geo.Cov3{2.5e6, 2.4e6, 0, 2.5e6}, true}, {geo.Cov3{2.5e6, 0, 0, 2.5e6}, false}} {
+		if got := vague(x.c); got != x.want {
+			t.Errorf("%v: %v", x.c, got)
 		}
 	}
 }

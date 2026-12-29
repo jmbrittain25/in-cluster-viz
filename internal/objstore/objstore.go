@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -54,8 +55,13 @@ func Open(cfg Config) (*Store, error) {
 	if cfg.AccessKey == "" {
 		creds = credentials.NewIAM("")
 	}
+	tr, err := minio.DefaultTransport(cfg.TLS)
+	if err != nil {
+		return nil, err
+	}
+	tr.MaxIdleConnsPerHost = 128 // a run is many small files, which are read side by side
 	c, err := minio.New(cfg.Endpoint, &minio.Options{Creds: creds, Secure: cfg.TLS, Region: cfg.Region,
-		BucketLookup: minio.BucketLookupPath})
+		BucketLookup: minio.BucketLookupPath, Transport: tr})
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +74,12 @@ func (s *Store) EnsureBucket(ctx context.Context) error {
 	if err != nil || ok {
 		return err
 	}
-	return s.c.MakeBucket(ctx, s.Bucket, minio.MakeBucketOptions{Region: s.Region})
+	err = s.c.MakeBucket(ctx, s.Bucket, minio.MakeBucketOptions{Region: s.Region})
+	switch minio.ToErrorResponse(err).Code {
+	case "BucketAlreadyOwnedByYou", "BucketAlreadyExists": // another program was quicker
+		return nil
+	}
+	return err
 }
 
 func (s *Store) Put(ctx context.Context, key string, data []byte) error {
@@ -80,6 +91,20 @@ func (s *Store) Remove(ctx context.Context, key string) error {
 	return s.c.RemoveObject(ctx, s.Bucket, key, minio.RemoveObjectOptions{})
 }
 
+// RemoveAll removes every object under a prefix, which must end in a slash.
+func (s *Store) RemoveAll(ctx context.Context, prefix string) error {
+	if len(prefix) < 2 || !strings.HasSuffix(prefix, "/") {
+		return fmt.Errorf("will not remove everything under %q", prefix)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	found := s.c.ListObjects(ctx, s.Bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true})
+	for e := range s.c.RemoveObjects(ctx, s.Bucket, found, minio.RemoveObjectsOptions{}) {
+		return e.Err
+	}
+	return nil
+}
+
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 	o, err := s.c.GetObject(ctx, s.Bucket, key, minio.GetObjectOptions{})
 	if err != nil {
@@ -87,6 +112,41 @@ func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 	}
 	defer o.Close()
 	return io.ReadAll(o)
+}
+
+// GetRange reads up to n bytes of an object from an offset, or its last n bytes
+// if the offset is negative. It also returns the size of the whole object. With
+// n zero it reads everything. It makes one request, without the goroutine that
+// Get costs.
+func (s *Store) GetRange(ctx context.Context, key string, from, n int64) ([]byte, int64, error) {
+	var opts minio.GetObjectOptions
+	if n > 0 {
+		end := from + n - 1
+		if from < 0 {
+			from, end = 0, -n
+		}
+		if err := opts.SetRange(from, end); err != nil {
+			return nil, 0, err
+		}
+	}
+	body, info, head, err := (minio.Core{Client: s.c}).GetObject(ctx, s.Bucket, key, opts)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer body.Close()
+	size := info.Size
+	if r := head.Get("Content-Range"); r != "" { // bytes 0-99/1234
+		fmt.Sscan(r[strings.LastIndexByte(r, '/')+1:], &size)
+	}
+	b := bytes.NewBuffer(make([]byte, 0, info.Size+512))
+	_, err = b.ReadFrom(body)
+	return b.Bytes(), size, err
+}
+
+// Modified tells when an object was last written.
+func (s *Store) Modified(ctx context.Context, key string) (time.Time, error) {
+	o, err := s.c.StatObject(ctx, s.Bucket, key, minio.StatObjectOptions{})
+	return o.LastModified, err
 }
 
 func IsMissing(err error) bool {

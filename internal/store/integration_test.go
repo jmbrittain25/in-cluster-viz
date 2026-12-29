@@ -262,6 +262,43 @@ func TestNewest(t *testing.T) {
 	}
 }
 
+// The point that ends a track has the time of its last measurement, before that
+// of the point that said it was coasting. It is over all the same, and what is
+// issued later does not count yet.
+func TestTrackNotes(t *testing.T) {
+	ctx, st, _ := services(t)
+	const name = "integration-notes"
+	clear := func() {
+		st.Conn.Exec(context.WithoutCancel(ctx), "DELETE FROM track_files WHERE dataset = ?", name)
+		st.Conn.Exec(context.WithoutCancel(ctx), "DELETE FROM tracks WHERE dataset = ?", name)
+	}
+	clear()
+	t.Cleanup(clear)
+	from := time.Date(2026, 3, 1, 5, 0, 0, 0, time.UTC)
+	for _, p := range []struct {
+		t, issued int // minutes
+		status    string
+	}{{10, 10, "confirmed"}, {15, 15, "coasting"}, {10, 40, "dropped"}} {
+		at, issued := from.Add(time.Duration(p.t)*time.Minute), from.Add(time.Duration(p.issued)*time.Minute)
+		if err := st.Conn.Exec(ctx, "INSERT INTO track_files (dataset, track, t, issued, id, status) VALUES (?, 'T1', ?, ?, ?, ?)", name, at, issued, p.status, p.status); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Conn.Exec(ctx, "INSERT INTO tracks (dataset, track, t, issued, kind) VALUES (?, ?, ?, ?, 'ground')", name, p.status, at, issued); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for minute, want := range map[int]string{12: "confirmed", 30: "coasting", 41: "dropped", 74: "dropped"} {
+		to := from.Add(time.Duration(minute) * time.Minute)
+		got, err := st.TrackNotes(ctx, name, Window{From: to.Add(-time.Hour), To: to})
+		if err != nil || got["T1"].Status != want {
+			t.Errorf("after %d min: %q, want %s (%v)", minute, got["T1"].Status, want, err)
+		}
+	}
+	if ts, err := st.TrackStates(ctx, name, from.Add(30*time.Minute), time.Hour); err != nil || len(ts) != 2 {
+		t.Errorf("%d tracks were known, want 2 (%v)", len(ts), err)
+	}
+}
+
 // Many small files are loaded together, also when they do not all hold the same
 // columns, and one that cannot be read is named.
 func TestManySmallFiles(t *testing.T) {

@@ -1,5 +1,8 @@
 import { Slider, TaskTimeline } from './slider.js';
 import { showScores } from './scores.js';
+import { Items } from './item.js';
+import { FEED } from './kit.js';
+import { Activity } from './activity.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -16,27 +19,33 @@ const S = {
   ds: '', set: null, sets: [], t: 0, back: 600, ahead: 1800, mode: 'type', conf: '0.95', sel: '', selTitle: '', sensor: '',
   layers: new Set(['measurements', 'tracks', 'trails', 'projections', 'satellites', 'tasks']),
   kinds: new Set(['ground', 'maritime', 'air']), live: false, playing: false, speed: 60,
+  by: 'arrival', known: true, // for runs: which time counts, and whether what was still on its way is left out
 };
+const FEEDS = ['mti', 'signals', 'imagery', 'pixels', 'classification', 'self_reports'];
+const growing = (set = S.set) => !!set?.run && (set.status === 'running' || set.status === 'paused');
 
 /* ---- address bar: a link reopens the same view ---- */
 
 const start = new URLSearchParams(location.hash.slice(1));
-for (const k of ['ds', 'mode', 'conf', 'sel', 'sensor']) if (start.get(k)) S[k] = start.get(k);
+for (const k of ['ds', 'mode', 'conf', 'sel', 'sensor', 'by']) if (start.get(k)) S[k] = start.get(k);
 for (const k of ['back', 'ahead', 'speed']) if (start.get(k)) S[k] = +start.get(k) || 0;
 for (const k of ['layers', 'kinds']) if (start.has(k)) S[k] = new Set(start.get(k).split(',').filter(Boolean));
+if (start.get('known') === '0') S.known = false;
 const saveState = () => {
   const c = map.getCenter();
   const h = new URLSearchParams({ ds: S.ds, t: S.live ? 'live' : S.t, back: S.back, ahead: S.ahead, mode: S.mode, conf: S.conf,
     layers: [...S.layers].join(), kinds: [...S.kinds].join(), at: [map.getZoom(), c.lat.toFixed(4), c.lng.toFixed(4)].join() });
   if (S.sel) h.set('sel', S.sel);
   if (S.sensor) h.set('sensor', S.sensor);
+  if (S.by !== 'arrival') h.set('by', S.by);
+  if (!S.known) h.set('known', 0);
   history.replaceState(null, '', '#' + h.toString().replaceAll('%2C', ',').replaceAll('%3A', ':'));
 };
 
 /* ---- map: every layer is a finished picture from the server ---- */
 
 const at = (start.get('at') || '3,25,10').split(',').map(Number);
-const map = L.map('map', { zoomControl: false, fadeAnimation: false, worldCopyJump: true, minZoom: 2, maxZoom: 14,
+const map = L.map('map', { zoomControl: false, fadeAnimation: false, worldCopyJump: true, minZoom: 2, maxZoom: 18, // or 14, once the dataset is known
   maxBounds: [[-86, -1e6], [86, 1e6]], maxBoundsViscosity: 1, center: [at[1] || 0, at[2] || 0], zoom: at[0] || 3 });
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', imperial: false }).addTo(map);
@@ -45,8 +54,8 @@ for (const [name, z] of [['meas', 420], ['over', 440], ['frame', 460]]) {
   const p = map.createPane(name); p.style.zIndex = z; p.style.pointerEvents = 'none';
 }
 const sharp = () => devicePixelRatio >= 1.5 ? 2 : 1; // pixels the server draws for each of ours
-const tileOpts = { tileSize: 512, zoomOffset: -1, minZoom: 2, maxZoom: 14 };
-L.tileLayer('tiles/base/{z}/{x}/{y}.png?sharp=' + sharp(), { ...tileOpts, keepBuffer: 4 })
+const tileOpts = { tileSize: 512, zoomOffset: -1, minZoom: 2, maxZoom: 18 };
+L.tileLayer('tiles/base/{z}/{x}/{y}.png?sharp=' + sharp(), { ...tileOpts, maxNativeZoom: 14, keepBuffer: 4 })
   .on('tileerror', e => setTimeout(() => { if (e.tile.isConnected) e.tile.src = e.tile.src; }, 3000)).addTo(map);
 
 const query = (extra = {}) => {
@@ -55,8 +64,9 @@ const query = (extra = {}) => {
   if (S.kinds.size < 3) q.set('kinds', [...S.kinds].join() || 'none');
   if (S.sel) q.set('sel', S.sel);
   if (S.sensor) q.set('sensor', S.sensor);
+  if (S.set?.run) { if (S.by === 'arrival') q.set('by', S.by); if (!S.known) q.set('known', 0); }
   // Pictures that the browser kept are out of date once a recording is loaded again.
-  if (S.set && S.set.status !== 'live') q.set('v', Date.parse(S.set.updated));
+  if (S.set && S.set.status !== 'live' && !growing()) q.set('v', Date.parse(S.set.updated));
   return q;
 };
 // area is the part of the map in view, in pixels, with a margin. It stays inside
@@ -69,9 +79,12 @@ const area = pad => {
   return { z, x, y, w, h: Math.min(8192, Math.floor(4096 * 4096 / w), end - y) };
 };
 
+// plain tells whether measurements show that come as tiles, unlike those of runs.
+const plain = () => S.layers.has('measurements') && !S.set?.run;
+
 async function api(path, opts) {
   const r = await fetch(path, opts);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer (' + r.status + ')');
+  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || 'The server did not answer (' + r.status + ')'), { status: r.status });
   return r;
 }
 
@@ -162,7 +175,7 @@ const MeasTiles = L.TileLayer.extend({
 // Measurements at full detail: a new layer loads unseen, then takes over.
 function refreshTiles() {
   pendingTiles?.remove(); pendingTiles = null;
-  if (!S.layers.has('measurements') || !S.kinds.size) { tiles?.remove(); tiles = null; return Promise.resolve(); }
+  if (!plain() || !S.kinds.size) { tiles?.remove(); tiles = null; return Promise.resolve(); }
   const q = new URLSearchParams({ t: S.t, back: S.back, mode: S.mode });
   if (S.kinds.size < 3) q.set('kinds', [...S.kinds].join());
   if (S.sensor) q.set('sensor', S.sensor);
@@ -190,6 +203,19 @@ async function refreshOverlay() {
   } catch (e) { trouble(e); }
 }
 
+// newest stands in place of the number of a feed that shows nothing, and leads
+// to its newest file: images come hours apart, and are easily missed.
+function newest(t) {
+  const at = new Date(t).toISOString().slice(11, 16), arrival = S.by === 'arrival';
+  return el('button', { className: 'last', textContent: at, title: arrival ? `Nothing arrived within the look back. Go to the last one, at ${at}` : `Nothing was measured within the look back. Look back to the last one, at ${at}`,
+    onclick: e => {
+      e.preventDefault(); // or it would switch the layer
+      if (arrival) { goLive(false); if (S.playing) togglePlay(false); return setTime(slider.clamp(t + 1000)); }
+      const i = BACK.findIndex(s => s * 1000 >= S.t - t);
+      $('back').value = i < 0 ? BACK.length - 1 : i; $('back').dispatchEvent(new Event('input'));
+    } });
+}
+
 let sumAbort;
 async function refreshSummary() {
   sumAbort?.abort();
@@ -202,20 +228,24 @@ async function refreshSummary() {
     const add = (n, text, less) => { const e = el('span', { className: less ? 'less' : '' }, el('b', { textContent: num(n) }), ' ' + text); c.append(e); };
     add(s.measurements, one(s.measurements, 'measurement') + ' in view'); add(s.tracks, one(s.tracks, 'track')); add(s.satellites, one(s.satellites, 'satellite'), true);
     add(s.tasks, one(s.tasks, 'active task'), true); if (S.ahead) add(s.upcoming, one(s.upcoming, 'upcoming task'), true);
-    const many = s.measurements > s.maxEllipses, note = $('ellipse-note');
+    for (const o of document.querySelectorAll('[data-count]')) {
+      const last = s.last?.[o.dataset.count];
+      o.replaceChildren(!s.feeds ? '' : last ? newest(last) : num(s.feeds[o.dataset.count] || 0));
+    }
+    const many = !S.set.run && s.measurements > s.maxEllipses, note = $('ellipse-note');
     note.hidden = !(S.layers.has('ellipses') && S.layers.has('measurements') && many);
     note.textContent = `Measurement ellipses show when ${num(s.maxEllipses)} or fewer are in view. Zoom in or look back less.`;
   } catch (e) { if (e.name !== 'AbortError') console.error(e); }
 }
 
 // settle brings everything to full detail, then drops the rough picture.
-let settling = 0, settled = 0;
+let settling = 0, settled = 0, counted = 0;
 async function settle() {
-  if (!S.set) return;
+  if (!S.set || S.set.status === 'gone') return;
   const id = ++settling;
   saveState(); refreshDetails(); refreshTasks();
   await Promise.all([refreshTiles(), refreshOverlay()]);
-  if (id === settling) refreshSummary(); // the picture comes first, then the numbers
+  if (id === settling) refreshSummary().then(() => counted = id); activity.refresh(); // the picture comes first, then the numbers
   settled = id;
   if (id === settling && !busy()) { frame?.remove(); frame = null; setRough(false); }
 }
@@ -228,7 +258,7 @@ let moving = false, idle, frames = 0;
 let roughAt = 0, asked = 0, shownAsk = 0, waiting = 0, behind = false, roughAbort = new AbortController();
 async function rough() {
   const n = ++asked, q = query(), zoom = map.getZoom();
-  if (S.layers.has('measurements') && S.kinds.size) q.set('layers', q.get('layers') + ',meas');
+  if (plain() && S.kinds.size) q.set('layers', q.get('layers') + ',meas');
   // Leaps through time leave out where tracks came from, which takes longest.
   if (Math.abs(S.t - roughAt) > 600e3) q.set('layers', q.get('layers').split(',').filter(l => l !== 'trails').join());
   roughAt = S.t; waiting++;
@@ -267,7 +297,7 @@ async function play() {
   const push = () => {
     ask = Math.min(slider.hi, ask + S.speed * interval);
     const t = Math.round(ask), began = performance.now(), q = query({ t });
-    if (S.layers.has('measurements') && S.kinds.size) q.set('layers', q.get('layers') + ',meas');
+    if (plain() && S.kinds.size) q.set('layers', q.get('layers') + ',meas');
     if (S.speed >= 60) q.set('fast', 1);
     queue.push({ t, zoom: map.getZoom(), p: picture('frame', area(0), q).then(l => (cost = cost * .7 + (performance.now() - began) * .3, l)).catch(e => e) });
   };
@@ -305,11 +335,28 @@ function togglePlay(on = !S.playing) {
 /* ---- time ---- */
 
 function setTime(t, quiet) {
-  S.t = Math.round(t); slider.t = S.t; slider.draw(); tasksView.draw();
-  const d = new Date(S.t), later = S.t > slider.end + 1000;
+  S.t = Math.round(t); cancelAnimationFrame(gliding); showTime(S.t); tasksView.draw();
+  if (!quiet) scrub();
+}
+function showTime(t) {
+  slider.t = t; slider.draw();
+  const d = new Date(t), later = t > slider.end + 1000;
   $('clock-time').textContent = d.toISOString().slice(11, 19);
   $('clock-date').textContent = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }) + ' UTC' + (later ? ', predicted' : '');
-  if (!quiet) scrub();
+}
+// glide moves the clock on evenly to the time of the newest picture.
+let gliding = 0;
+function glide(t, over) {
+  const from = slider.t, began = performance.now();
+  cancelAnimationFrame(gliding);
+  S.t = t;
+  if (t < from || t - from > 3 * 3600e3) return showTime(t);
+  const step = () => {
+    const k = Math.min(1, (performance.now() - began) / over);
+    showTime(from + (t - from) * k);
+    if (k < 1 && S.live) gliding = requestAnimationFrame(step);
+  };
+  step();
 }
 // readTime understands 13:42, 13:42:10 and 2026-12-24 13:42, always in UTC. A
 // time alone means the day that is nearest to the selected moment and has data.
@@ -365,12 +412,13 @@ for (const [id, steps] of [['back', BACK], ['ahead', AHEAD]]) {
 
 let liveTimer;
 function goLive(on) {
-  if (on && S.set?.status !== 'live') return;
+  if (on && S.set?.status !== 'live' && !growing()) return;
   const was = S.live;
   S.live = on; $('live').classList.toggle('on', on);
   clearTimeout(liveTimer);
   if (!on) return;
   if (S.playing) togglePlay(false);
+  if (S.set.run) { followRun(); if (!was) slider.fit(); return; }
   const tick = async () => {
     clearTimeout(liveTimer);
     if (document.hidden) return;
@@ -387,13 +435,108 @@ function goLive(on) {
   tick();
   if (!was) slider.fit();
 }
+// followRun keeps to the newest moment of a running simulation that is stored,
+// at the pace of the simulation.
+let round = 0;
+async function followRun() {
+  const mine = ++round;
+  while (S.live && growing() && mine === round && !document.hidden) {
+    const began = performance.now();
+    const edge = await refreshRun();
+    if (!S.live || mine !== round) return;
+    if (edge && Math.floor(edge / 1000) * 1000 !== S.t) {
+      const at = Math.floor(edge / 1000) * 1000;
+      S.t = at; bounds();
+      const shown = refreshOverlay();
+      glide(at, 1000);
+      await shown;
+      saveState(); refreshSummary(); refreshDetails(); refreshTasks(); activity.refresh();
+      settled = settling;
+    }
+    await new Promise(r => setTimeout(r, Math.max(200, 1000 - performance.now() + began)));
+  }
+  if (S.live && mine === round && S.set.run && !growing()) { goLive(false); bounds(); setTime(slider.clamp(runEdge), true); settle(); } // it ended
+}
+
+let runEdge = 0, runTimer, runBusy = false;
+let placed = start.get('at') ? S.ds : ''; // the run whose area was brought into view
+// refreshRun reads the clock of a run, and gives the newest time to show.
+async function refreshRun() {
+  if (!S.set?.run) return 0;
+  const ds = S.ds;
+  try {
+    const r = await (await api(`api/runs/${ds}`)).json(), c = r.clock;
+    if (ds !== S.ds) return 0;
+    if (S.set.status === 'gone') { // it started over
+      await datasets();
+      if (ds === S.ds) await useDataset(ds);
+      return runEdge;
+    }
+    const stored = Date.parse(r.stored), now = Date.parse(c.now), was = S.set.status;
+    runEdge = Math.max(Date.parse(S.set.from), Math.min(now, stored > 0 ? stored : now));
+    if (r.box && !placed) { placed = ds; const wide = innerWidth > 760; // a little of the rim may lie under the edges, for a zoom step more
+      map.fitBounds(L.latLngBounds([r.box[1], r.box[0]], [r.box[3], r.box[2]]).pad(wide ? -.07 : 0), { animate: false, maxZoom: 7, paddingTopLeft: wide ? [230, 50] : [0, 60] }); }
+    if (was !== r.status) {
+      S.set.status = r.status;
+      // One that was done and starts over has yet to reach the time shown.
+      if (was === 'ready' && growing() && S.t > runEdge + 1000) { await datasets(); if (ds === S.ds) await useDataset(ds); return runEdge; }
+      pollSets();
+    }
+    // A clock that stands still although it should run tells of a program that ended.
+    const quiet = c.state !== 'done' && Date.now() + skew - Date.parse(c.wall) > 20e3;
+    const at = new Date(now).toISOString(), late = now - stored, live = growing();
+    // Without tracks at the newest time it helps to know how far the tracker is.
+    const tracked = Date.parse(r.tracked), behind = Math.min(now, stored > 0 ? stored : now) - tracked > Math.max(10 * 60e3, 20e3 * c.achieved);
+    const upTo = new Date(behind ? tracked : now);
+    const tracks = behind ? `racks so far up to ${upTo.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} ${upTo.toISOString().slice(11, 16)}` : '';
+    $('run').hidden = !live && !tracks;
+    document.querySelector('#run .dot').className = 'dot ' + (quiet ? 'failed' : c.state === 'paused' ? 'paused' : 'running');
+    $('run-text').textContent = quiet ? 'The simulator has stopped answering'
+      : c.state === 'paused' ? 'Simulation paused' : `Simulating at ${c.achieved >= 10 ? Math.round(c.achieved) : c.achieved.toFixed(1)}×` + (late > Math.max(20e3, 5e3 * c.achieved) ? `, map ${Math.round(late / 60e3)} min behind` : '') + (tracks && ', t' + tracks);
+    if (!live && tracks) { $('run-text').textContent = 'T' + tracks; document.querySelector('#run .dot').className = 'dot paused'; }
+    $('run-text').title = `The simulation is at ${at.slice(0, 19).replace('T', ' ')} UTC`;
+    if (!runBusy) { $('run-pause').textContent = c.state === 'paused' ? 'Resume' : 'Pause'; const o = [...$('run-speed').options].find(o => +o.value === c.speed); if (document.activeElement !== $('run-speed') && o) $('run-speed').value = o.value; }
+    $('run-pause').disabled = $('run-speed').disabled = quiet;
+    $('run-pause').hidden = $('run-speed').hidden = !live;
+    document.querySelector('#dataset .dot').className = 'dot ' + S.set.status;
+    $('live').hidden = !live;
+    return runEdge;
+  } catch (e) {
+    if (e.status === 404 && ds === S.ds) runGone(); else if (S.live) toast(e.message);
+    return 0;
+  }
+}
+// runGone says that the files of the run on the map were removed. Its picture
+// goes, since nothing in it could be opened. If the run starts over, the page
+// follows it again.
+function runGone() {
+  if (S.set.status === 'gone') return;
+  goLive(false); if (S.playing) togglePlay(false);
+  S.set.status = 'gone';
+  clearTimeout(again); items.closeAll(); select('');
+  over?.remove(); over = null; $('counts').replaceChildren(); $('live').hidden = true;
+  document.querySelector('#run .dot').className = document.querySelector('#dataset .dot').className = 'dot failed';
+  $('run').hidden = false; $('run-pause').hidden = $('run-speed').hidden = true;
+  $('run-text').textContent = 'This run was removed. If it starts over, it shows here.'; $('run-text').title = '';
+}
+async function control(paused, pace) {
+  runBusy = true;
+  try {
+    await api(`api/runs/${S.ds}/control`, { method: 'POST', body: JSON.stringify({ speed: +$('run-speed').value, paused }) });
+    toast(paused && pace ? 'It will run at this pace once you resume it.' : paused ? 'The simulation pauses within a second or two.' : 'The simulation changes its pace within a second or two.');
+  } catch (e) { trouble(e); }
+  setTimeout(() => runBusy = false, 2500);
+}
+$('run-pause').onclick = () => { const pause = $('run-pause').textContent === 'Pause'; control(pause); $('run-pause').textContent = pause ? 'Resume' : 'Pause'; };
+$('run-speed').onchange = () => control($('run-pause').textContent === 'Resume', true); // one that stands still stays so
+
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.live) goLive(true); });
 addEventListener('hashchange', () => location.reload()); // a link to another view, pasted into this page
 
 function bounds() {
-  const lo = Date.parse(S.set.from), end = S.live || S.set.status === 'live' ? now() : Date.parse(S.set.to);
+  const lo = Date.parse(S.set.from), end = S.set.run ? Math.max(Date.parse(S.set.to), growing() ? runEdge : 0) : S.live || S.set.status === 'live' ? now() : Date.parse(S.set.to);
   // Leave room for the look-ahead, and for a little of the plan.
-  slider.live = S.set.status === 'live';
+  slider.live = S.set.status === 'live' || growing();
   slider.range(lo, end + Math.max(S.ahead * 1000, Math.min((end - lo) * .1, 6 * 3600e3)), end);
 }
 
@@ -402,13 +545,15 @@ function bounds() {
 let histTimer;
 async function histogram() {
   try {
-    const h = await (await api(`api/histogram/${S.ds}`)).json();
+    const h = await (await api(`api/histogram/${S.ds}?by=${S.by}`)).json();
     slider.step = h.step * 1000; slider.bins = (h.bins || []).map(b => ({ t: Date.parse(b.t), n: b.n })); slider.draw();
   } catch (e) { console.error(e); }
 }
 // minutely shows what arrived late, for those who look at the past of live data.
 function minutely() {
+  if (S.set.status === 'gone') return;
   histogram();
+  if (growing()) return pollSets();
   if (S.set.status !== 'live' || S.live || busy() || document.hidden) return;
   if (tiles) tiles.holes = true;
   settle();
@@ -424,15 +569,27 @@ async function useDataset(name, keepTime) {
   if (!set) return false;
   if (S.playing) togglePlay(false);
   const changed = S.ds !== name;
-  S.ds = name; S.set = set;
+  S.ds = name; S.set = set; map.setMaxZoom(set.run ? 18 : 14);
+  if (changed) { items.closeAll(); $('counts').replaceChildren(); runEdge = 0; if (set.run && placed !== name) placed = ''; }
   $('dataset-name').textContent = name === 'live' ? 'Live data' : name;
   document.querySelector('#dataset .dot').className = 'dot ' + set.status;
-  $('live').hidden = set.status !== 'live'; $('truth-section').hidden = $('scores-open').hidden = !(set.truth > 0);
+  $('live').hidden = set.status !== 'live' && !growing(); $('run').hidden = true;
+  $('feeds-section').hidden = $('feeds-open').hidden = !set.run; $('meas-section').hidden = !!set.run;
+  $('search').placeholder = set.run ? 'Find a track, name or satellite' : 'Find a track, satellite or task';
+  // A link may ask for a run without any of its feeds. Otherwise they all show.
+  if (set.run && !FEEDS.some(f => S.layers.has(f)) && !(start.has('layers') && start.get('ds') === name)) { for (const f of FEEDS) S.layers.add(f); showLayers(); }
+  if (!set.run) {
+    for (const f of FEEDS) S.layers.delete(f);
+    if (placed && changed) { placed = ''; map.setView([25, 10], 3, { animate: false }); } // the run's area says nothing here
+  }
+  activity.show(activity.open && !!set.run);
+  clearInterval(runTimer); if (set.run) { await refreshRun(); runTimer = setInterval(() => S.live || document.hidden || refreshRun().then(() => growing() && bounds()), 2000); }
+  $('truth-section').hidden = $('scores-open').hidden = !(set.truth > 0);
   if (!(set.truth > 0)) S.layers.delete('truth');
   if (changed && !keepTime) { S.sel = S.sensor = ''; S.live = false; slider.lo = 0; showLayers(); }
-  bounds(); histogram(); clearInterval(histTimer); histTimer = setInterval(minutely, 60e3);
+  bounds(); histogram(); clearInterval(histTimer); histTimer = setInterval(minutely, growing() ? 6e3 : 60e3);
   if (!keepTime || !S.t) {
-    if (set.status === 'live') return goLive(true), true;
+    if (set.status === 'live' || growing() && runEdge) return goLive(true), true;
     goLive(false);
     // Start where the past and the predictions both have something to show.
     setTime(Math.round((Date.parse(set.from) + (Date.parse(set.to) - Date.parse(set.from)) * .6) / 60e3) * 60e3, true);
@@ -446,17 +603,17 @@ function listSets() {
   const box = $('sets');
   box.replaceChildren(...S.sets.map(d => {
     const row = el('div', { className: 'set' + (d.name === S.ds ? ' current' : '') });
-    const text = { live: 'Live', loading: d.message || 'Loading', failed: 'Failed: ' + d.message, ready: d.message }[d.status];
+    const text = { live: 'Live', running: 'Simulation running', paused: 'Simulation paused', loading: d.message || 'Loading', failed: 'Failed: ' + d.message, ready: d.message }[d.status];
     const facts = [text, d.measurements ? num(d.measurements) + ' measurements' : '', d.truth ? 'with truth' : '',
       d.measurements ? (d.status === 'live' ? `since ${when(d.from)} UTC` : `${when(d.from)} to ${when(d.to)} UTC`) : ''].filter(Boolean).join(' · ');
     const does = el('div', { className: 'do' });
-    if (d.measurements || d.tracks || d.status === 'live') {
+    if (d.measurements || d.tracks || d.run || d.status === 'live') {
       const open = () => { $('data-dialog').close(); useDataset(d.name); };
       does.append(el('button', { className: 'field', textContent: 'Open', onclick: open }));
       row.classList.add('opens');
       row.onclick = e => { if (!does.contains(e.target)) open(); };
     }
-    if (d.prefix && d.status !== 'loading') does.append(el('button', { className: 'field', textContent: 'Load new files', title: 'Load files added to the folder since last time', onclick: () => load(d.prefix, d.name) }));
+    if (d.prefix && !d.run && d.status !== 'loading') does.append(el('button', { className: 'field', textContent: 'Load new files', title: 'Load files added to the folder since last time', onclick: () => load(d.prefix, d.name) }));
     if (d.status !== 'live' && d.status !== 'loading') does.append(el('button', { className: 'field', textContent: 'Remove', onclick: e => remove(d, e.target) }));
     row.append(el('span', { className: 'dot ' + d.status }), el('strong', { textContent: d.name === 'live' ? 'Live data' : d.name }), does, el('p', { textContent: facts }));
     return row;
@@ -514,8 +671,10 @@ async function pollSets() {
   for (const s of S.sets) if (loads.has(s.name) && s.status !== 'loading' && loads.delete(s.name)) toast(s.status === 'ready' ? `${s.name} is ready.` : `${s.name} did not load. ${s.message}`);
   if ($('data-dialog').open) listSets();
   const mine = S.sets.find(s => s.name === S.ds);
+  if (growing(mine) && growing()) { S.set = mine; bounds(); $('truth-section').hidden = $('scores-open').hidden = !(mine.truth > 0); return again(); }
   if (mine && S.set && mine.status !== 'live' && (mine.updated !== S.set.updated || mine.status !== S.set.status)) useDataset(S.ds, true);
-  if ($('data-dialog').open || loads.size) setsTimer = setTimeout(pollSets, loads.size ? 1000 : 2500);
+  again();
+  function again() { if ($('data-dialog').open || loads.size) setsTimer = setTimeout(pollSets, loads.size ? 1000 : 2500); }
 }
 $('dataset').onclick = async () => {
   $('data-dialog').showModal(); listSets(); pollSets();
@@ -538,7 +697,7 @@ $('scores-open').onclick = async () => {
       S.layers.add('truth'); S.layers.add('tracks'); showLayers();
       if (S.playing) togglePlay(false);
       setTime(t, true); select(kind, id, 9);
-    }, others, async name => { try { show(name && { name, rows: await get('scores', name) }); } catch (e) { trouble(e); } }, than);
+    }, others, async name => { try { show(name && { name, rows: await get('scores', name) }); } catch (e) { trouble(e); } }, than, !!S.set.run);
     show();
   } catch (e) { $('scores-body').textContent = e.message; }
 };
@@ -549,6 +708,8 @@ for (const d of document.querySelectorAll('dialog')) d.addEventListener('click',
 function showLayers() {
   for (const b of document.querySelectorAll('[data-layer]')) b.checked = S.layers.has(b.dataset.layer);
   for (const b of document.querySelectorAll('[data-kind]')) b.checked = S.kinds.has(b.dataset.kind);
+  $('by').value = S.by; $('known').checked = S.known; $('known').disabled = S.by === 'arrival';
+  $('only-run').hidden = !S.sensor; $('only-run').textContent = `Only from ${S.sensor}  ×`;
   $('mode').value = S.mode; $('conf').value = S.conf;
   $('only').hidden = !S.sensor; $('only').textContent = `Only from ${S.sensor}  ×`;
   $('scale').hidden = S.mode === 'type';
@@ -558,7 +719,9 @@ $('layers').addEventListener('change', e => {
   const b = e.target, put = (set, v) => b.checked ? set.add(v) : set.delete(v);
   if (b.dataset.layer) put(S.layers, b.dataset.layer);
   else if (b.dataset.kind) put(S.kinds, b.dataset.kind);
+  else if (b.id === 'known') S.known = b.checked;
   else S[b.id] = b.value;
+  if (b.id === 'by') histogram();
   showLayers(); S.playing || settle();
 });
 $('layers-toggle').onclick = e => { const open = $('layers-body').hidden; $('layers-body').hidden = !open; e.target.ariaExpanded = open; };
@@ -568,6 +731,8 @@ if (innerWidth < 760) $('layers-toggle').click(); // a phone needs the room for 
 
 const box = $('details-body');
 function select(kind, id, fly) {
+  if (kind === 'item') return items.open(id);
+  beneath = '';
   S.sel = kind ? `${kind}:${id}` : ''; tasksView.sel = kind === 'task' ? id : null; tasksView.draw();
   if (!kind) $('details').hidden = true;
   flying = fly || 0;
@@ -581,7 +746,7 @@ const closeUp = kind => kind === 'task' || kind === 'satellite' ? 4 : 6;
 const facts = list => { const d = el('dl'); for (const f of list || []) d.append(el('dt', { textContent: f.name }), el('dd', { textContent: f.value })); return d; };
 let detailsFor = 0;
 async function refreshDetails() {
-  if (!S.sel) return;
+  if (!S.sel || S.sel.startsWith('item:')) return;
   const id = ++detailsFor;
   try {
     const e = await (await api(`api/entity/${S.ds}?${query()}`)).json();
@@ -591,12 +756,14 @@ async function refreshDetails() {
     box.replaceChildren(el('h2', { textContent: e.title }), el('p', { textContent: e.note }), facts(e.facts));
     const does = el('div', { className: 'actions' });
     if (spot) does.append(el('button', { className: 'field', textContent: 'Go to it', onclick: () => flyTo(closeUp(S.sel.split(':')[0])) }));
-    if (e.start) does.append(el('button', { className: 'field', textContent: 'Go to its start', onclick: () => { goLive(false); setTime(slider.clamp(e.start + 1000)); } }));
+    if (e.start >= slider.lo && e.start <= slider.hi) does.append(el('button', { className: 'field', textContent: 'Go to its start', onclick: () => { goLive(false); setTime(slider.clamp(e.start + 1000)); } }));
     if (S.sel.startsWith('satellite:')) {
       const sat = S.sel.slice(10), only = S.sensor === sat;
       does.append(el('button', { className: 'field', textContent: only ? 'Show all measurements' : 'Only its measurements', onclick: () => onlySensor(only ? '' : sat) }));
     }
     if (does.children.length) box.append(does);
+    const [kind, name] = [S.sel.split(':')[0], S.sel.slice(S.sel.indexOf(':') + 1)];
+    if (S.set.run && (kind === 'track' || kind === 'truth')) await items.history(box, kind, name);
     $('details').hidden = false;
   } catch (e) { flying = 0; if (e.name !== 'AbortError') { S.sel = ''; $('details').hidden = true; } }
 }
@@ -606,7 +773,7 @@ function onlySensor(name) {
   if (name) S.layers.add('measurements');
   showLayers(); S.playing || settle();
 }
-$('only').onclick = () => onlySensor('');
+$('only').onclick = $('only-run').onclick = () => onlySensor('');
 document.querySelector('#details .close').onclick = () => select('');
 
 const lookup = async (ll, layers, signal) => (await api(`api/pick/${S.ds}?${new URLSearchParams({ ...Object.fromEntries(query({ layers })), lon: ll.lng, lat: ll.lat, z: map.getZoom() })}`, { signal })).json();
@@ -616,13 +783,20 @@ map.on('click', async e => {
     const hits = await lookup(e.latlng, [...S.layers].join());
     if (!hits.length) return S.sel ? select('') : $('details').hidden = true;
     const first = hits[0];
+    if (hits.length === 1 && first.kind === 'item') return items.open(first.id, e.containerPoint);
     if (first.kind !== 'measurement' && hits.filter(h => h.kind !== 'task' || first.kind === 'task').length === 1) return select(first.kind, first.id);
     if (S.sel) { S.sel = ''; settle(); }
     detailsFor++;
-    box.replaceChildren(el('h2', { textContent: 'At this point' }), el('p', { textContent: hits.length + (hits.length === 1 ? ' thing found' : ' things found') }),
-      ...hits.map(h => {
+    const most = S.set.run && hits.filter(h => h.kind !== 'task').length >= 24; // the server gives no more
+    // Under a heading for each sort of thing, the nearest sort first.
+    const sorts = new Map(), sort = h => h.feed ? FEED[h.feed][0] : { track: 'Tracks', truth: 'Truth', satellite: 'Satellites', task: 'Tasks', measurement: 'Measurements' }[h.kind];
+    for (const h of hits) sorts.set(sort(h), [...sorts.get(sort(h)) || [], h]);
+    box.replaceChildren(el('h2', { textContent: 'At this point' }), el('p', { textContent: most ? `The nearest ${hits.length} things. Zoom in to tell them apart.` : hits.length + (hits.length === 1 ? ' thing found' : ' things found') }),
+      ...most && map.getZoom() < map.getMaxZoom() ? [el('div', { className: 'actions' }, el('button', { className: 'field', textContent: 'Zoom in here', onclick: () => { $('details').hidden = true; map.setView(e.latlng, map.getZoom() + 3); } }))] : [],
+      ...[...sorts].flatMap(([name, of]) => [...sorts.size > 1 ? [el('h3', { className: 'sort', textContent: name })] : [], ...of]).map(h => {
+        if (h instanceof Element) return h;
         const b = el('button', { className: 'hit' }, h.title, el('small', { textContent: h.note }));
-        b.onclick = () => h.kind === 'measurement'
+        b.onclick = () => h.kind === 'item' ? items.open(h.id) : h.kind === 'measurement'
           ? box.replaceChildren(el('h2', { textContent: h.title }), el('p', { textContent: h.note }), facts(h.data)) : select(h.kind, h.id);
         return b;
       }));
@@ -725,11 +899,30 @@ document.addEventListener('keydown', e => {
   if (e.key === 'l') goLive(true);
   if (e.key === 't') { e.preventDefault(); askTime(true); }
   if (e.key === '?') $('help-dialog').showModal();
-  if (e.key === 'Escape') select('');
+  if (e.key === 'Escape') items.closeTop() || select('');
 });
 map.on('moveend', () => { tasksView.draw(); if (S.playing) return; settle(); });
 map.on('zoomstart', () => { frame?.remove(); frame = null; if (!S.playing) setRough(false); });
 new ResizeObserver(() => map.invalidateSize({ pan: false })).observe($('map'));
+
+let beneath = '';
+const items = new Items($('windows'), {
+  api, query, ds: () => S.ds, truth: () => S.layers.has('truth') && S.set?.truth > 0,
+  // The item of the window in front is marked on the map.
+  // What was selected before stays in its panel, and is selected again after.
+  mark(id) {
+    const item = S.sel.startsWith('item:');
+    if (id ? S.sel === 'item:' + id : !item) return;
+    if (id && !item) beneath = $('details').hidden ? '' : S.sel;
+    S.sel = id ? 'item:' + id : $('details').hidden ? '' : beneath;
+    S.playing || S.live || settle();
+  },
+  beside: () => $('details').hidden ? 0 : $('details').offsetWidth + 12,
+  goTo(lat, lon, zoom) { map.setView([lat, lon], Math.max(map.getZoom(), zoom)); },
+  goAt(t) { goLive(false); if (S.playing) togglePlay(false); setTime(slider.clamp(t)); },
+  select, trouble, toast,
+});
+const activity = new Activity($('feeds-panel'), $('feeds-open'), { api, query, ds: () => S.ds, now: () => S.t, busy, by: () => S.by });
 
 showLayers();
 try {
@@ -737,10 +930,10 @@ try {
   const t = start.get('t');
   if (t && t !== 'live') S.t = +t || 0;
   const want = S.ds && S.sets.some(s => s.name === S.ds) ? S.ds
-    : (S.sets.find(s => s.status === 'live' && s.measurements) || S.sets.find(s => s.measurements) || S.sets[0])?.name;
-  if (want) { const keep = S.t > 0; S.ds = keep ? want : ''; await useDataset(want, keep); } else $('dataset').click();
+    : (S.sets.find(s => s.status === 'live' && s.measurements) || S.sets.find(growing) || S.sets.find(s => s.measurements) || S.sets[0])?.name;
+  if (want) { const keep = S.t > 0; S.ds = keep ? want : '';  await useDataset(want, keep); } else $('dataset').click();
   if (S.sets.some(s => s.status === 'loading')) pollSets();
 } catch (e) { trouble(e); }
 
 // For browser tests and the console.
-window.viz = { state: S, map, slider, get frames() { return frames; }, get settled() { return !busy() && settled === settling; } };
+window.viz = { state: S, map, items, slider, get frames() { return frames; }, get settled() { return !busy() && settled === settling && (S.live || counted === settling); } };
