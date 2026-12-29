@@ -5,9 +5,9 @@ import (
 	"math"
 	"time"
 
+	"github.com/jmbrittain25/in-cluster-viz/internal/class"
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
-	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/class"
 	"github.com/jmbrittain25/in-cluster-viz/internal/raster"
 	"github.com/jmbrittain25/in-cluster-viz/internal/store"
 )

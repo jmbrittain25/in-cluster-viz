@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/run"
+	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/score"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
@@ -75,7 +75,7 @@ func (f *follower) scorer(ctx context.Context, from, to time.Time) (*score.Score
 	}
 	kinds := map[string]wire.Kind{}
 	for _, d := range docs {
-		var e run.Entry
+		var e feed.Entry
 		if err := json.Unmarshal(d.Body, &e); err != nil {
 			return nil, err
 		}

@@ -15,7 +15,6 @@ import (
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/kafka"
 	"github.com/jmbrittain25/in-cluster-viz/internal/orbit"
-	"github.com/jmbrittain25/in-cluster-viz/internal/sim"
 	"github.com/jmbrittain25/in-cluster-viz/internal/store"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
@@ -273,7 +272,7 @@ func tasks(ctx context.Context, url string, save func([]wire.Task) error) {
 	said, when := "", time.Time{} // the last complaint, to not repeat it all day
 	for ctx.Err() == nil {
 		wait := 15 * time.Second
-		ts, err := sim.FetchTasks(ctx, url, seen.since)
+		ts, err := fetchTasks(ctx, url, seen.since)
 		if err == nil {
 			changed := seen.changed(ts, time.Now())
 			if len(changed) > 0 {

@@ -13,7 +13,7 @@ import (
 
 	"github.com/parquet-go/parquet-go"
 
-	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/run"
+	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 	"github.com/jmbrittain25/in-cluster-viz/internal/orbit"
 	"github.com/jmbrittain25/in-cluster-viz/internal/store"
@@ -148,7 +148,7 @@ func rows[T any](ctx context.Context, obj *objstore.Store, key string) ([]T, err
 }
 
 func (f *follower) links(ctx context.Context, key string) error {
-	in, err := rows[run.LinkRow](ctx, f.obj, key)
+	in, err := rows[feed.LinkRow](ctx, f.obj, key)
 	if err != nil {
 		return err
 	}
@@ -160,7 +160,7 @@ func (f *follower) links(ctx context.Context, key string) error {
 }
 
 func (f *follower) states(ctx context.Context, key string) error {
-	in, err := rows[run.StateRow](ctx, f.obj, key)
+	in, err := rows[feed.StateRow](ctx, f.obj, key)
 	if err != nil {
 		return err
 	}

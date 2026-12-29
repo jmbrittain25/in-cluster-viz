@@ -1,4 +1,4 @@
-# Stand-ins for the systems around the viz tool.
+# Stand-ins for the systems around the viz tool, from multi-int-sim and multi-int-tracker.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,7 +15,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: tasker
-          image: in-cluster-viz
+          image: multi-int-sim
           args: [sim, tasker]
           envFrom:
             - configMapRef: {name: viz}
@@ -58,7 +58,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: world
-          image: in-cluster-viz
+          image: multi-int-sim
           args: [sim, world, -truth-prefix, archive/live]
           envFrom:
             - configMapRef: {name: viz}
@@ -87,8 +87,8 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: tracker
-          image: in-cluster-viz
-          args: [sim, tracker]
+          image: multi-int-tracker
+          args: [tracker, live]
           envFrom:
             - configMapRef: {name: viz}
             - secretRef: {name: viz}
@@ -100,7 +100,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
 ---
-# An offline recording to open under "Load a recording". Delete the job and
+# An offline recording, then its tracks, to open under "Load a recording". Delete the job and
 # apply again to make another.
 apiVersion: batch/v1
 kind: Job
@@ -112,10 +112,24 @@ spec:
     spec:
       restartPolicy: OnFailure
       securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
-      containers:
+      initContainers:
         - name: scenario
-          image: in-cluster-viz
+          image: multi-int-sim
           args: [sim, scenario, -duration, 1h, -prefix, scenarios/demo]
+          envFrom:
+            - configMapRef: {name: viz}
+            - secretRef: {name: viz}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      containers:
+        - name: track
+          image: multi-int-tracker
+          args: [tracker, recording, -prefix, scenarios/demo]
           envFrom:
             - configMapRef: {name: viz}
             - secretRef: {name: viz}

@@ -15,9 +15,7 @@ import (
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
-	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/imagery/geotiff"
-	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/run"
-	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/world"
+	"github.com/jmbrittain25/in-cluster-viz/internal/geotiff"
 	"github.com/jmbrittain25/in-cluster-viz/internal/render"
 	"github.com/jmbrittain25/in-cluster-viz/internal/store"
 )
@@ -214,14 +212,14 @@ func (s *Server) preview(ctx context.Context, key string, raw []byte, px int, bo
 
 // about holds the small lists of a run's truth.
 type about struct {
-	entities map[string]run.Entry
-	sites    map[string]world.Site
+	entities map[string]feed.Entry
+	sites    map[string]feed.Site
 	list     []render.Site
 }
 
 func (s *Server) about(ctx context.Context, set *store.Dataset) (*about, error) {
 	return fetch(ctx, s.d.cache, "about|"+set.Key(), func() (*about, int, time.Duration, error) {
-		o := &about{entities: map[string]run.Entry{}, sites: map[string]world.Site{}}
+		o := &about{entities: map[string]feed.Entry{}, sites: map[string]feed.Site{}}
 		size := 1000
 		for _, kind := range []string{"entity", "site"} {
 			docs, err := s.st.Docs(ctx, set.Name, kind)
@@ -230,8 +228,8 @@ func (s *Server) about(ctx context.Context, set *store.Dataset) (*about, error) 
 			}
 			for _, d := range docs {
 				size += len(d.Body)
-				var e run.Entry
-				var p world.Site
+				var e feed.Entry
+				var p feed.Site
 				if kind == "entity" {
 					if err := json.Unmarshal(d.Body, &e); err != nil {
 						return nil, 0, 0, err
@@ -241,9 +239,8 @@ func (s *Server) about(ctx context.Context, set *store.Dataset) (*about, error) 
 					if err := json.Unmarshal(d.Body, &p); err != nil {
 						return nil, 0, 0, err
 					}
-					p.Shapes, p.Slots = nil, nil
 					o.sites[d.ID] = p
-					o.list = append(o.list, render.Site{ID: p.ID, Name: p.Name, Kind: string(p.Kind), Lon: p.Lon, Lat: p.Lat, Radius: p.Radius})
+					o.list = append(o.list, render.Site{ID: p.ID, Name: p.Name, Kind: p.Kind, Lon: p.Lon, Lat: p.Lat, Radius: p.Radius})
 				}
 			}
 		}
