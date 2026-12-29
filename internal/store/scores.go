@@ -28,12 +28,14 @@ type TrackState struct {
 }
 
 // TrackStates returns the reports for a moment, moved to it if they are up to
-// stale old. It is what the scorer works from.
+// stale old. Like the map, it leaves out what was issued only later: a late file
+// lets a tracker say where something was, not where it is. It is what the scorer
+// works from.
 func (s *Store) TrackStates(ctx context.Context, dataset string, at time.Time, stale time.Duration) ([]TrackState, error) {
 	from := at.Add(-stale)
 	rows, err := s.Conn.Query(ctx, fmt.Sprintf(`SELECT track, toUInt8(kind), t, lon, lat, alt, ve, vn, vu, cee, cen, ceu, cnn, cnu, cuu, vee, ven, veu, vnn, vnu, vuu, gee, gen, geu, gnn, gnu, guu,
 			proj_t, proj_lon, proj_lat, proj_alt, pee, pen, peu, pnn, pnu, puu
-		FROM tracks WHERE dataset = %s AND %s AND t > %s AND t <= %s ORDER BY track, t DESC LIMIT 1 BY track`,
+		FROM tracks WHERE dataset = %s AND %s AND t > %s AND t <= %s AND issued <= %[4]s ORDER BY track, t DESC, issued DESC LIMIT 1 BY track`,
 		quote(dataset), buckets(from, at), ts(from), ts(at)))
 	if err != nil {
 		return nil, err

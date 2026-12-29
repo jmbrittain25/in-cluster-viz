@@ -1,0 +1,85 @@
+# The high-fidelity simulator, a basic tracker and the map, joined only by files in S3.
+#   docker compose -f compose.hifi.yaml up -d --build
+#   RUN=night SPEED=300 DURATION=24h docker compose -f compose.hifi.yaml up -d
+# TRACKS=fusion shows the tracks in runs/<run>/fusion/tracks in place of those in out/tracks.
+# Stop the other prototype first (docker compose down): both use the same ports.
+name: in-cluster-viz-hifi
+
+x-app: &app
+  image: in-cluster-viz:dev
+  build: .
+  environment: &env
+    S3_ENDPOINT: s3:7070
+    S3_BUCKET: viz
+    AWS_ACCESS_KEY_ID: vizlocal
+    AWS_SECRET_ACCESS_KEY: vizlocal-secret
+    CLICKHOUSE_ADDR: clickhouse:9000
+    CLICKHOUSE_USER: viz
+    CLICKHOUSE_PASSWORD: viz
+    RUN_PREFIX: runs/${RUN:-demo}
+    FEED_IN_PREFIX: runs/${RUN:-demo}/in
+    FEED_OUT_PREFIX: runs/${RUN:-demo}/out
+  read_only: true
+  cap_drop: [ALL]
+
+services:
+  # Writes each measurement to runs/<run>/in when it would arrive. Goes on where
+  # it was when started again, and ends when the scenario does.
+  simulator:
+    <<: *app
+    command: ["sim", "hifi", "-speed", "${SPEED:-60}", "-duration", "${DURATION:-72h}", "-seed", "${SEED:-1}"]
+    restart: on-failure
+    mem_limit: 2g
+    depends_on:
+      s3: {condition: service_started}
+  # Reads runs/<run>/in and writes track points to runs/<run>/out.
+  tracker:
+    <<: *app
+    command: ["sim", "feed-tracker"]
+    restart: unless-stopped
+    mem_limit: 1500m
+    depends_on:
+      s3: {condition: service_started}
+  # Reads both prefixes of every run in the bucket, and shows them.
+  viz:
+    <<: *app
+    command: ["viz", "serve"]
+    environment: {<<: *env, VIZ_WATCH: "1", VIZ_TRACKS: "${TRACKS:-out}"}
+    restart: unless-stopped
+    mem_limit: 2g
+    ports: ["127.0.0.1:${VIZ_PORT:-8080}:8080"]
+    depends_on:
+      clickhouse: {condition: service_healthy}
+      s3: {condition: service_started}
+
+  # The fusion beside a tracker, with docker compose -f compose.hifi.yaml --profile fusion up -d
+  # kinematic stands in for an existing low-latency tracker: it sees MTI only,
+  # and no features unless TRACKER_FEATURES is own (it compares sizes) or state (see
+  # docs/fusion/REPORT.md). Another choice needs another RUN.
+  # docs/fusion/README.md says what comes out in runs/<run>/fusion.
+  kinematic:
+    <<: *app
+    profiles: [fusion]
+    command: ["sim", "feed-tracker", "-feeds", "mti", "-features", "${TRACKER_FEATURES:-none}", "-out", "runs/${RUN:-demo}/kinematic"]
+    restart: unless-stopped
+    mem_limit: 1500m
+    depends_on:
+      s3: {condition: service_started}
+  fusion:
+    <<: *app
+    profiles: [fusion]
+    command: ["fusion", "run", "-in", "runs/${RUN:-demo}/in", "-tracks", "runs/${RUN:-demo}/kinematic", "-out", "runs/${RUN:-demo}/fusion"]
+    restart: unless-stopped
+    mem_limit: 4g
+    depends_on:
+      s3: {condition: service_started}
+
+  clickhouse:
+    extends: {file: compose.yaml, service: clickhouse}
+  s3:
+    extends: {file: compose.yaml, service: s3}
+    mem_limit: 1500m # it would take all there is to remember where files are, and does not need it
+
+volumes:
+  clickhouse:
+  s3:

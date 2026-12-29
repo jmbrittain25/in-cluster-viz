@@ -21,7 +21,7 @@ function totals(rows) {
   const at = now.map(r => Date.parse(r.t)), hours = (Math.max(...at) - Math.min(...at)) / 3600e3 || 1 / 6;
   return {
     error: sum(now, r => r.median * r.matched) / matched, inside: sum(now, r => r.inside95 * r.matched) / matched,
-    speed: sum(now, r => r.velMedian * r.matched) / matched, missed: sum(now, r => r.missed) / (truth || 1),
+    speed: sum(now, r => r.velMedian * r.matched) / (sum(now, r => r.velMedian ? r.matched : 0) || 1), missed: sum(now, r => r.missed) / (truth || 1),
     false: sum(now, r => r.false) / (sum(now, r => r.tracks) || 1), hours,
     switches: sum(now, r => r.switches) / hours / (truth / (now.length / KINDS.length) || 1),
   };
@@ -29,8 +29,8 @@ function totals(rows) {
 
 // show(kind, id, time) opens the map at one of the entries. others are datasets
 // to compare with, and compare(name) asks for one. than is its name and scores.
-export function showScores(box, rows, worst, show, others = [], compare, than) {
-  if (!rows.length) { box.textContent = 'This dataset has not been scored yet. Scoring runs after a recording with truth has loaded.'; return; }
+export function showScores(box, rows, worst, show, others = [], compare, than, run) {
+  if (!rows.length) { box.textContent = run ? 'There are no scores yet. A run is scored from its first minutes on, once both the tracks and the truth are there.' : 'This dataset has not been scored yet. Scoring runs after a recording with truth has loaded.'; return; }
   const from = rows => (k, l = 0) => rows.filter(r => r.kind === k && r.lead === l).map(r => ({ ...r, x: Date.parse(r.t) }));
   const now = rows.filter(r => r.lead === 0), of = from(rows), theirs = than && from(than.rows);
   const mine = totals(rows), other = than && totals(than.rows), hours = mine.hours;
@@ -53,6 +53,8 @@ export function showScores(box, rows, worst, show, others = [], compare, than) {
     ...than ? [el('span', {}, el('i', { className: 'dashed' }), than.name)] : []);
   // While nothing matches there is no error to show, which is not an error of 0.
   const off = f => r => r.matched ? f(r) : null;
+  // The same where every report was too old to judge its velocity.
+  const moving = f => r => r.velMedian ? f(r) : null;
   // Errors grow between a track's reports, so the checks go up and down with the
   // time since the last one. The lines even that out over neighbouring checks.
   const even = pts => pts.map((p, i) => {
@@ -65,9 +67,9 @@ export function showScores(box, rows, worst, show, others = [], compare, than) {
   const charts = el('div', { className: 'charts' },
     chart('Position error', 'Median distance from the true position, also between reports', lines(off(r => r.median)), metres),
     chart('Honest uncertainty', 'Share of true positions inside the 95% ellipsoid. Well under 95% means overconfident', lines(off(r => r.inside95)), pct, { min: 'fit', ref: .95 }),
-    ...moves ? [chart('Velocity error', 'Median difference from the true velocity', lines(off(r => r.velMedian)), speed),
-      chart('Honest velocity uncertainty', 'Share of true velocities inside the 95% ellipsoid of the velocity covariance', lines(off(r => r.velInside95)), pct, { min: 'fit', ref: .95 })] : [],
-    chart('Missed objects', 'Share of objects with no track within 20 km', lines(r => r.missed / Math.max(1, r.truth)), pct),
+    ...moves ? [chart('Velocity error', 'Median difference from the true velocity', lines(moving(r => r.velMedian)), speed),
+      chart('Honest velocity uncertainty', 'Share of true velocities inside the 95% ellipsoid of the velocity covariance', lines(moving(r => r.velInside95)), pct, { min: 'fit', ref: .95 })] : [],
+    chart('Missed objects', run ? 'Share of objects seen in the last 30 minutes that have no track within 5 km' : 'Share of objects with no track within 20 km', lines(r => r.missed / Math.max(1, r.truth)), pct),
     chart('False tracks', 'Share of tracks that match no object', lines(r => r.false / Math.max(1, r.tracks)), pct));
 
   const leads = [...new Set(rows.map(r => r.lead))].sort((a, b) => a - b);
@@ -88,7 +90,8 @@ export function showScores(box, rows, worst, show, others = [], compare, than) {
       el('b', { textContent: w.id }), el('span', { textContent: fmt(w.value) }), el('span', { textContent: (rows.length && hours > 24 ? w.t.slice(8, 10) + ' ' : '') + w.t.slice(11, 16) }))),
       ...of.length ? [] : [el('p', { textContent: 'None' })]);
   }));
-  box.replaceChildren(...against, tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: `The tracker is checked about every ${gap === 1 ? 'minute' : gap + ' minutes'}, and the charts even out neighbouring checks. Pick a name to see that moment on the map, with the truth.` }), bad, el('h3', { textContent: 'How projections hold up' }), el('div', { className: 'wide' }, table), all);
+  const how = run ? [el('p', { className: 'note', textContent: 'How this is counted: an object counts as missed only if some sensor had measured it, and the file had arrived, in the last 30 minutes. Objects that nothing has measured for 6 hours are left out, and so are tracks that match an object of another type. A track matches the nearest object within 5 km, by what the tracker had written at that moment. Tracks it has given up do not count, and one that by its own ellipse may be more than 5 km off is not called false. Velocities are compared for reports up to 20 seconds old. Scores lag behind the map, since the truth is saved about once a minute.' })] : [];
+  box.replaceChildren(...how, ...against, tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: `The tracker is checked about every ${gap === 1 ? 'minute' : gap + ' minutes'}, and the charts even out neighbouring checks. Pick a name to see that moment on the map, with the truth.` }), bad, el('h3', { textContent: 'How projections hold up' }), el('div', { className: 'wide' }, table), all);
 }
 
 function chart(title, note, series, fmt, opt = {}) {
