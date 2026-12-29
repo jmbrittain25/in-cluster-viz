@@ -41,7 +41,8 @@ type progress struct {
 	Version int       `json:"version"`
 	Input   string    `json:"input"`
 	Feeds   []string  `json:"feeds"`
-	First   string    `json:"first"` // key of the first file: another one means another run
+	Mode    string    `json:"features,omitempty"` // empty if the tracker compares them itself
+	First   string    `json:"first"`              // key of the first file: another one means another run
 	Until   time.Time `json:"until"`
 	Files   int       `json:"files"`
 	Points  int       `json:"points"`
@@ -51,14 +52,22 @@ var errStartOver = errors.New("the run was started over")
 
 // Run reads new files under in and writes track files under out until ctx ends.
 // It uses only the named feeds, which are all of Feeds or some of them.
-func Run(ctx context.Context, s *objstore.Store, in, out string, feeds []string) error {
+// mode is one of Modes, and features what StateFeatures needs.
+func Run(ctx context.Context, s *objstore.Store, in, out string, feeds []string, mode string, features Features) error {
+	if !knownMode(mode) || mode == StateFeatures && features == nil {
+		return fmt.Errorf("the tracker can't use features like %q; it knows %s", mode, strings.Join(Modes, ", "))
+	}
+	said := mode
+	if mode == OwnFeatures {
+		said = ""
+	}
 	for _, f := range feeds {
 		if !slices.Contains(Feeds, f) {
 			return fmt.Errorf("the tracker does not read a feed called %q; it reads %s", f, strings.Join(Feeds, ", "))
 		}
 	}
 	for {
-		r := &runner{store: s, in: in, out: out, feeds: feeds}
+		r := &runner{store: s, in: in, out: out, feeds: feeds, mode: said, features: features}
 		err := r.run(ctx)
 		if !errors.Is(err, errStartOver) {
 			return err
@@ -68,17 +77,19 @@ func Run(ctx context.Context, s *objstore.Store, in, out string, feeds []string)
 }
 
 type runner struct {
-	store   *objstore.Store
-	in, out string
-	feeds   []string
-	was     progress // what an earlier tracker stored
-	now     progress
-	saved   []byte // tracker.json as last written
-	savedAt time.Time
-	pub     *feed.Publisher
-	tr      *Tracker
-	waiting []feed.File
-	skipped int
+	store    *objstore.Store
+	in, out  string
+	feeds    []string
+	mode     string
+	features Features
+	was      progress // what an earlier tracker stored
+	now      progress
+	saved    []byte // tracker.json as last written
+	savedAt  time.Time
+	pub      *feed.Publisher
+	tr       *Tracker
+	waiting  []feed.File
+	skipped  int
 }
 
 func (r *runner) key() string { return r.out + "/tracker.json" }
@@ -88,13 +99,16 @@ func (r *runner) run(ctx context.Context) error {
 	if err != nil && !objstore.IsMissing(err) {
 		return err
 	}
-	if err == nil && json.Unmarshal(b, &r.was) == nil && r.was.Version == version && r.was.Input == r.in && slices.Equal(r.was.Feeds, r.feeds) {
+	if err == nil && json.Unmarshal(b, &r.was) == nil && r.was.Version == version && r.was.Input == r.in && slices.Equal(r.was.Feeds, r.feeds) && r.was.Mode == r.mode {
 		slog.Info("tracking again up to where the last tracker stopped", "until", r.was.Until, "files", r.was.Files)
+	} else if w := r.was; err == nil && w.Version == version && w.Input == r.in && w.Mode != r.mode {
+		return fmt.Errorf("%s holds the tracks of a tracker that uses features differently (%q): choose another prefix", r.out, w.Mode)
 	} else if err := r.clear(ctx); err != nil {
 		return err
 	}
 	r.tr, r.pub = NewTracker(), feed.NewPublisher(r.store, r.out)
-	r.now = progress{Version: version, Input: r.in, Feeds: r.feeds, Until: r.was.Until}
+	r.tr.Use(r.mode, r.features)
+	r.now = progress{Version: version, Input: r.in, Feeds: r.feeds, Mode: r.mode, Until: r.was.Until}
 	w := feed.NewWatcher(r.store, r.in, r.feeds, time.Time{})
 	type look struct {
 		wall time.Time

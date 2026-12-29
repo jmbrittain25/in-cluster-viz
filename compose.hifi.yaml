@@ -52,6 +52,28 @@ services:
       clickhouse: {condition: service_healthy}
       s3: {condition: service_started}
 
+  # The fusion beside a tracker, with docker compose -f compose.hifi.yaml --profile fusion up -d
+  # kinematic stands in for an existing low-latency tracker: it sees MTI only,
+  # and no features unless TRACKER_FEATURES is own (it compares sizes) or state (see
+  # docs/fusion/REPORT.md). Another choice needs another RUN.
+  # docs/fusion/README.md says what comes out in runs/<run>/fusion.
+  kinematic:
+    <<: *app
+    profiles: [fusion]
+    command: ["sim", "feed-tracker", "-feeds", "mti", "-features", "${TRACKER_FEATURES:-none}", "-out", "runs/${RUN:-demo}/kinematic"]
+    restart: unless-stopped
+    mem_limit: 1500m
+    depends_on:
+      s3: {condition: service_started}
+  fusion:
+    <<: *app
+    profiles: [fusion]
+    command: ["fusion", "run", "-in", "runs/${RUN:-demo}/in", "-tracks", "runs/${RUN:-demo}/kinematic", "-out", "runs/${RUN:-demo}/fusion"]
+    restart: unless-stopped
+    mem_limit: 4g
+    depends_on:
+      s3: {condition: service_started}
+
   clickhouse:
     extends: {file: compose.yaml, service: clickhouse}
   s3:

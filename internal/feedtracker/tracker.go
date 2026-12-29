@@ -28,6 +28,24 @@ type Tracker struct {
 	dwells []*dwell
 	still  stills
 	out    []Point
+
+	// Scorer, if set, takes the place of the tracker's own comparison of size and
+	// strength: it gives the log likelihood ratio that a detection belongs to a
+	// track, from features alone, never from place or speed. course is that of
+	// the track in radians from north, sigma its uncertainty. One that always
+	// gives 0 leaves a purely kinematic tracker.
+	Scorer func(track string, d *feed.Detection, course, sigma float64) float64
+
+	// Eager is added to every score of a detection: above zero, the tracker takes
+	// detections more readily, which keeps tracks whole and mixes more of them up.
+	// It is for comparisons at the same purity.
+	Eager float64
+
+	// Close makes track points name the detections for which another choice was
+	// less than this much worse. Zero says nothing.
+	Close float64
+
+	features Features // nil unless tracks carry them: see Use
 }
 
 // Point is one track point with the id of its file.
@@ -286,8 +304,9 @@ func (tr *Tracker) assign(dets []*feed.Detection) {
 				// the time when radar saw it, which tell far better who it is.
 				gain -= fromReportOnly
 			}
-			if gain > -4 {
-				gain += tr.resembles(t, &looks[i], o.kind, &m)
+			gain += tr.Eager
+			if tr.Scorer != nil || gain > -4 {
+				gain += tr.compare(t, dets[i], &looks[i], o, &m)
 			}
 			if gain > 0 {
 				options[i] = append(options[i], option{t, gain, m})
@@ -338,8 +357,28 @@ func (tr *Tracker) assign(dets []*feed.Detection) {
 			for _, op := range options[j] {
 				if op.t == tracks[c] {
 					tr.hit(op.t, ms[j], dets[j].ID)
+					if tr.Close > 0 {
+						// Next best: a new track, another track, or another detection.
+						next := 0.0
+						for _, x := range options[j] {
+							if x.t != op.t {
+								next = max(next, x.gain)
+							}
+						}
+						for _, k := range users[op.t] {
+							for _, x := range options[k] {
+								if k != j && x.t == op.t {
+									next = max(next, x.gain)
+								}
+							}
+						}
+						op.t.doubt(dets[j].ID, op.gain-next, tr.Close)
+					}
 					op.t.score += op.gain
 					op.t.belief.add(looks[j].fit(op.m.course, op.m.wide), op.t.lookPower())
+					if f := op.t.features; f != nil {
+						f.Take(dets[j], op.m.course, op.m.wide)
+					}
 					tr.check(op.t)
 				}
 			}
@@ -384,6 +423,10 @@ func (tr *Tracker) begin(d *feed.Detection, m *measurement, l *radarLook) {
 	tr.live = append(tr.live, t)
 	tr.hit(t, *m, d.ID)
 	t.belief.add(l.fit(0, 9), t.lookPower())
+	if tr.features != nil {
+		t.features = tr.features.New()
+		t.features.Take(d, 0, 9)
+	}
 }
 
 // hit gives a measurement to a track.
@@ -439,7 +482,7 @@ func (tr *Tracker) write(t *track) {
 
 func (tr *Tracker) emit(t *track, p feed.TrackPoint) {
 	t.seq++
-	t.written, t.dirty, t.sources, t.said = tr.now, false, nil, t.saying()
+	t.written, t.dirty, t.sources, t.close, t.said = tr.now, false, nil, nil, t.saying()
 	tr.publish(p, t.seq)
 }
 
@@ -467,7 +510,7 @@ func (tr *Tracker) continues(n *track) *track {
 		if mt.d2 > o.gate() {
 			continue
 		}
-		if l := mt.logL - tr.background(&o); l > gain {
+		if l := mt.logL - tr.background(&o) + t.alike(n); l > gain {
 			best, second, gain = t, gain, l
 		} else if l > second {
 			second = l
