@@ -1,6 +1,7 @@
 // Package feed defines the files that sensors deliver and that a tracker reads:
 // one file per measurement, written under an S3 prefix at the moment it becomes
-// available. docs/hifi/FEEDS.md describes the same for people.
+// available. docs/hifi/FEEDS.md in
+// multi-int-sim describes the same for people.
 //
 // Conventions, for every feed: times are UTC. Positions are WGS84 degrees and
 // metres above the ellipsoid, which the simulation takes to be sea level too.
@@ -220,7 +221,7 @@ type Report struct {
 }
 
 // TrackPoint is one track file: what the tracker believed about one track at
-// one time. The first part is the message that the viz tool takes on Kafka.
+// one time. The first part is the message that the map takes on Kafka.
 type TrackPoint struct {
 	wire.Track
 	Classes []Guess  `json:"classes,omitempty"`

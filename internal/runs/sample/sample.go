@@ -1,5 +1,5 @@
 // Package sample writes a small made-up run with files of every feed, to test
-// what reads runs. Nothing in it obeys physics; for that there is sim hifi.
+// what reads runs. Nothing in it obeys physics; for that there is multi-int-sim.
 package sample
 
 import (
@@ -16,7 +16,6 @@ import (
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
-	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/run"
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
@@ -34,8 +33,8 @@ type Run struct {
 	ctx    context.Context
 	g      *errgroup.Group
 	r      *rand.Rand
-	links  []run.LinkRow
-	states []run.StateRow
+	links  []feed.LinkRow
+	states []feed.StateRow
 	seq    int
 }
 
@@ -56,9 +55,9 @@ var classes = [3][2]string{{"tractor_trailer", "ground"}, {"container_ship", "ma
 func New(ctx context.Context, s *objstore.Store, prefix string) (*Run, error) {
 	r := &Run{Prefix: prefix, Counts: map[string]int{}, store: s, ctx: ctx, r: rand.New(rand.NewPCG(1, 2)), g: &errgroup.Group{}}
 	r.g.SetLimit(48)
-	var es []run.Entry
+	var es []feed.Entry
 	for _, e := range entities() {
-		es = append(es, run.Entry{ID: e.id, Class: e.class, Title: e.class, Kind: e.kind.String(), Persona: "civil", Name: "NAME " + e.id, Length: 100, Width: 20, Height: 10})
+		es = append(es, feed.Entry{ID: e.id, Class: e.class, Title: e.class, Kind: e.kind.String(), Persona: "civil", Name: "NAME " + e.id, Length: 100, Width: 20, Height: 10})
 	}
 	r.json("truth/scenario.yaml", "sample")
 	r.json("truth/entities.json", es)
@@ -104,7 +103,7 @@ func (r *Run) file(h feed.Header, v any, who ...string) {
 func (r *Run) link(h feed.Header, who ...string) {
 	r.Counts[h.Feed]++
 	for _, e := range who {
-		r.links = append(r.links, run.LinkRow{ID: h.ID, Feed: h.Feed, Entity: e, Collected: h.Collected.UnixMilli(), Available: h.Available.UnixMilli()})
+		r.links = append(r.links, feed.LinkRow{ID: h.ID, Feed: h.Feed, Entity: e, Collected: h.Collected.UnixMilli(), Available: h.Available.UnixMilli()})
 	}
 }
 
@@ -138,7 +137,7 @@ func (r *Run) Minute(m, detections int, state string) error {
 	}
 	for _, e := range es {
 		lon, lat := e.at(at.Sub(Start).Seconds())
-		r.states = append(r.states, run.StateRow{Object: e.id, Kind: e.kind.String(), T: at.UnixMilli(), Lon: lon, Lat: lat, VE: float32(e.ve), VN: float32(e.vn), Class: e.class, Phase: "underway"})
+		r.states = append(r.states, feed.StateRow{Object: e.id, Kind: e.kind.String(), T: at.UnixMilli(), Lon: lon, Lat: lat, VE: float32(e.ve), VN: float32(e.vn), Class: e.class, Phase: "underway"})
 	}
 	late := time.Duration(1+m%3) * 7 * time.Minute
 	e := es[m%len(es)]
@@ -190,7 +189,7 @@ func (r *Run) Clock(now time.Time, state string) error {
 // Truth writes the states and links so far.
 func (r *Run) Truth(until time.Time) error {
 	name := until.Format("20060102T150405") + ".parquet"
-	st, ln := objstore.NewFile[run.StateRow](), objstore.NewFile[run.LinkRow]()
+	st, ln := objstore.NewFile[feed.StateRow](), objstore.NewFile[feed.LinkRow]()
 	for _, f := range []func() error{func() error { return st.Write(r.states) }, func() error { return ln.Write(r.links) },
 		func() error { return st.Save(r.ctx, r.store, r.Prefix+"/truth/states/"+name) }, func() error { return ln.Save(r.ctx, r.store, r.Prefix+"/truth/links/"+name) }} {
 		if err := f(); err != nil {

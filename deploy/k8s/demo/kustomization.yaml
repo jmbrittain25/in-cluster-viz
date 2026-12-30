@@ -24,6 +24,10 @@ secretGenerator:
 images:
   - name: in-cluster-viz
     newTag: dev
+  - name: multi-int-sim
+    newTag: dev
+  - name: multi-int-tracker
+    newTag: dev
 # Reserve little, so that it all fits a cluster with 4 cores. Pods may use more.
 patches:
   - target: {kind: Deployment, name: viz}

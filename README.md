@@ -5,8 +5,14 @@ cluster and sent to the browser as pictures, so that a view of millions of
 points costs a weak client no more than looking at a web map. It shows live data
 from Kafka and recordings from S3 in the same way.
 
-This is a working prototype. Everything around the viz tool is simulated: hidden
-ground truth, satellites that measure it, a tasking service and a tracker.
+This is a working prototype. Everything around it is simulated, by programs that live in
+two other repositories and meet this one only in files on S3 and messages on Kafka:
+
+| Repository | Does |
+|---|---|
+| [multi-int-sim](https://github.com/jmbrittain25/multi-int-sim) | makes the truth and the data feeds |
+| [multi-int-tracker](https://github.com/jmbrittain25/multi-int-tracker) | turns the feeds into tracks |
+| **in-cluster-viz** | shows feeds, tracks and truth on a map, and scores tracks |
 
 ## Start it
 
@@ -16,6 +22,11 @@ still ran the live simulation, a 54 million measurement recording and 15 people 
 ```sh
 docker compose up -d --build
 ```
+
+This also builds the simulator and the tracker, from the main branches of their repositories.
+To run your own copies, check them out beside this one and set
+`SIM_SOURCE=../multi-int-sim TRACKER_SOURCE=../multi-int-tracker`, in the shell or in a file
+named `.env`. For their newest version from GitHub, run `docker compose build` again.
 
 Open http://localhost:8080. Live simulated data appears within a minute: 10,000
 ground, maritime and air objects, 200 satellites and about 5,000 measurements a
@@ -30,6 +41,7 @@ To make a recording to look at offline, with its hidden truth:
 
 ```sh
 docker compose run --rm scenario -duration 6h -prefix scenarios/six-hours
+docker compose run --rm track -prefix scenarios/six-hours       # adds the tracks
 ```
 
 Then choose the dataset menu at the top left, "Load a recording", and pick it.
@@ -48,8 +60,15 @@ docker compose down                                   # both use the same ports
 docker compose -f compose.hifi.yaml up -d --build
 ```
 
-[The report](docs/hifi/REPORT.md) shows what is modelled, how it was checked and where it is
-weak. [FEEDS.md](docs/hifi/FEEDS.md) describes the files, for a tracker of your own.
+`RUN`, `SPEED`, `DURATION` and `SEED` choose the name, pace, length and world of a run.
+With `--profile fusion` the fusion runs too, and `TRACKS=fusion` shows its tracks.
+
+- [The page for these runs](docs/viewer/README.md), with pictures and measurements.
+- [The simulator's report](https://github.com/jmbrittain25/multi-int-sim/blob/main/docs/hifi/REPORT.md): what is modelled, how it was
+  checked and where it is weak.
+- [FEEDS.md](https://github.com/jmbrittain25/multi-int-sim/blob/main/docs/hifi/FEEDS.md): the files, for a tracker of your own.
+- [The tracker](https://github.com/jmbrittain25/multi-int-tracker/blob/main/docs/tracker/README.md) and
+  [the fusion](https://github.com/jmbrittain25/multi-int-tracker/blob/main/docs/fusion/README.md).
 
 ## A five-minute tour
 
@@ -59,8 +78,8 @@ weak. [FEEDS.md](docs/hifi/FEEDS.md) describes the files, for a tracker of your 
 3. **The future.** Set *Look ahead* to 30 minutes: dashed lines are projected tracks,
    dashed areas are tasks to come. *Task timeline* lists them.
 4. **Uncertainty.** Zoom in on a few tracks and switch on *Uncertainty ellipses*.
-5. **A recording with truth.** Run `docker compose run --rm scenario`, which takes a
-   minute or so and simulates one hour. Open the menu at the top left, press *Load* beside
+5. **A recording with truth.** Run `docker compose run --rm scenario`, which simulates one
+   hour, and `docker compose run --rm track`. Both take a minute or so. Open the menu at the top left, press *Load* beside
    `scenarios/demo`, then *Open* it.
 6. **Was the prediction right?** In that recording, set *Look ahead* to 30 minutes and
    switch on *Show what really happened*.
@@ -105,7 +124,7 @@ weak. [FEEDS.md](docs/hifi/FEEDS.md) describes the files, for a tracker of your 
 | `viz archive` | The same live data into S3, a folder a day, in the layout recordings use. |
 | `viz load` | A recording from S3 into ClickHouse. The page does this too. |
 | `viz score` | Compares tracks with truth. Runs by itself after a load. |
-| `sim …` | The stand-ins: `world`, `tasker`, `tracker`, `scenario`, and `load` for load tests. |
+| `viz watch` | Follows the high-fidelity simulator's runs in S3. `VIZ_WATCH=1` makes `viz serve` do it. |
 
 Measurements are stored in ten-minute, then map-square order, with running
 totals by minute, hour and six hours. A picture of a million points reads totals for the
@@ -235,7 +254,9 @@ Against a recording, as often as you like:
    with the columns `track`, `t`, `type`, `lon`, `lat`, `alt`, `vel` (3 numbers),
    `cov` (21), and `proj_t` (milliseconds), `proj_lon`, `proj_lat` and
    `proj_alt` as lists with one entry a projected state, and `proj_cov` as one list
-   with 21 numbers a state. `scenarios/six-hours/tracks/` holds an example.
+   with 21 numbers a state. After
+   `docker compose run --rm track -prefix scenarios/six-hours`, `scenarios/six-hours/tracks/`
+   holds an example.
 4. Add `runs/my-tracker-1/mapping.yaml` with the line `base: scenarios/six-hours`. The
    run then takes the measurements, truth and everything else it lacks from there.
 5. Load `runs/my-tracker-1` from the page and open **Tracker scores**. *Compare with*
@@ -281,7 +302,7 @@ the stores. `deploy/k8s/viz` is the tool alone, for a cluster that has Kafka,
 ClickHouse and S3.
 
 ```sh
-docker build -t in-cluster-viz:dev .      # and push or load it to the cluster
+docker compose build                      # all three images; push or load them to the cluster
 kubectl apply -k deploy/k8s/demo
 kubectl -n viz port-forward svc/viz 8080:80
 ```
@@ -297,7 +318,7 @@ separate machines, its own storage class and an ingress has not been tried yet.
 Go is the only tool needed; the page has no build step.
 
 ```sh
-docker compose up -d clickhouse kafka s3
+docker compose up -d clickhouse kafka s3   # and world, tasker, tracker for live data
 . ./.env.dev
 go run ./cmd/viz serve
 go test ./...
@@ -306,6 +327,10 @@ VIZ_INTEGRATION=1 go test ./internal/store ./internal/runs   # needs ClickHouse 
 
 `e2e/page.cjs` tries the page in a real browser. How to run it stands at its top, and
 GitHub runs it for every push.
+
+`internal/feed`, `wire`, `class`, `geo`, `objstore` and `kafka` are copies: multi-int-sim is the
+home of the formats. Change them there, then run `scripts/formats.sh copy` here. The checks on
+GitHub compare them, and use the branch of the other repositories with the same name if there is one.
 
 ClickHouse reads recordings itself, so programs outside Docker must know S3 by
 the same name: add `127.0.0.1 s3` to `/etc/hosts` and set `S3_ENDPOINT=s3:7070`.

@@ -21,7 +21,6 @@ import (
 
 	"github.com/jmbrittain25/in-cluster-viz/internal/feed"
 	"github.com/jmbrittain25/in-cluster-viz/internal/geo"
-	"github.com/jmbrittain25/in-cluster-viz/internal/hifi/run"
 	"github.com/jmbrittain25/in-cluster-viz/internal/render"
 	"github.com/jmbrittain25/in-cluster-viz/internal/store"
 )
@@ -299,7 +298,7 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		var what *run.Entry
+		var what *feed.Entry
 		if q.set.Run {
 			a, err := s.about(r.Context(), q.set)
 			if err != nil {

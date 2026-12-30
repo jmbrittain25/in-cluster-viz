@@ -164,6 +164,12 @@ func (m *Measurement) Row() MeasurementRow {
 		m.Kind.String(), m.Value, m.Sensor, m.Track}
 }
 
+// Measurement is the inverse of Row.
+func (r *MeasurementRow) Measurement() Measurement {
+	return Measurement{T: r.T, Lon: r.Lon, Lat: r.Lat, Alt: r.Alt, Cov: [6]float32{r.XX, r.XY, r.XZ, r.YY, r.YZ, r.ZZ},
+		Kind: ParseKind(r.Kind), Value: r.Value, Sensor: r.Sensor, Track: r.Track}
+}
+
 // TrackRow is a Track as stored in Parquet. Projections are parallel lists,
 // with 3 velocity and 21 covariance numbers for each projected state.
 type TrackRow struct {

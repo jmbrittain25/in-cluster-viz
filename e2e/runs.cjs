@@ -1,7 +1,7 @@
 // Tries the page on a run of the simulator in a real browser. The run may be
 // going on or done, and needs some hours, so that all feeds have delivered:
 //
-//	sim hifi -run runs/demo -speed 0 & sim feed-tracker -in runs/demo/in -out runs/demo/out &
+//	sim hifi -run runs/demo -speed 0 & tracker feeds -in runs/demo/in -out runs/demo/out &
 //	npm install --no-save playwright && VIZ_RUN=demo node e2e/runs.cjs
 //
 // VIZ_URL says where the page is, SHOTS where to put screenshots, CHROME which

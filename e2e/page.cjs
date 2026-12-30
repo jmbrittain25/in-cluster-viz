@@ -1,7 +1,7 @@
 // Tries the page in a real browser, against everything running as compose.yaml
 // starts it and the recording scenarios/demo:
 //
-//	docker compose up -d --build && docker compose run --rm scenario -duration 10m
+//	docker compose up -d --build && docker compose run --rm scenario -duration 10m && docker compose run --rm track
 //	npm install --no-save playwright-core && node e2e/page.cjs
 //
 // It uses the Chrome that is installed, or the browser at CHROME. Give a part of a

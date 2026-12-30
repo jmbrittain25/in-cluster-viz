@@ -1,11 +1,14 @@
 name: checks
 on: [push, pull_request]
 permissions: {contents: read}
+env: {SIM_SOURCE: ../multi-int-sim, TRACKER_SOURCE: ../multi-int-tracker} # see scripts/companion.sh
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - run: scripts/companion.sh multi-int-sim
+      - run: scripts/formats.sh check
       - uses: actions/setup-go@v6
         with: {go-version-file: go.mod}
       - run: test -z "$(gofmt -l .)"
@@ -30,8 +33,11 @@ jobs:
     runs-on: ${{ matrix.machine }}
     steps:
       - uses: actions/checkout@v5
+      - run: scripts/companion.sh multi-int-sim
+      - run: scripts/companion.sh multi-int-tracker
       - run: docker compose up -d --build
       - run: docker compose run --rm scenario -duration 10m
+      - run: docker compose run --rm track
       - run: npm install --no-save playwright-core@1
       - name: Get a browser, as the ARM machine has none
         if: runner.arch == 'ARM64'
@@ -50,6 +56,8 @@ jobs:
     env: {RUN: demo, SPEED: "0", DURATION: 12h}
     steps:
       - uses: actions/checkout@v5
+      - run: scripts/companion.sh multi-int-sim
+      - run: scripts/companion.sh multi-int-tracker
       - run: docker compose -f compose.hifi.yaml up -d --build
       - name: Wait for the simulator, and until the map has read it all
         run: |
@@ -64,13 +72,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: docker build -t in-cluster-viz:dev .
+      - run: scripts/companion.sh multi-int-sim
+      - run: scripts/companion.sh multi-int-tracker
+      - run: docker compose build viz world tracker
       - name: Make a cluster of three nodes and a control node
         run: |
           printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes: [{role: control-plane}, {role: worker}, {role: worker}, {role: worker}]\n' > /tmp/kind.yaml
           kind create cluster --wait 3m --config /tmp/kind.yaml
           kubectl wait --for condition=Ready nodes --all --timeout 3m
-          kind load docker-image in-cluster-viz:dev
+          kind load docker-image in-cluster-viz:dev multi-int-sim:dev multi-int-tracker:dev
       - run: kubectl apply -k deploy/k8s/demo
       - name: Wait for every pod
         run: |

@@ -1,4 +1,4 @@
-// Package geo holds the coordinate maths shared by the viz service and the
+// Package geo holds the coordinate maths shared by the map, the trackers and the
 // simulator: WGS84 conversions, local east-north-up frames, web-mercator
 // integer coordinates, covariance rotation and ellipse extraction.
 package geo

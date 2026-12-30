@@ -2,6 +2,7 @@
 #   docker compose -f compose.hifi.yaml up -d --build
 #   RUN=night SPEED=300 DURATION=24h docker compose -f compose.hifi.yaml up -d
 # TRACKS=fusion shows the tracks in runs/<run>/fusion/tracks in place of those in out/tracks.
+# The simulator and the tracker come from their own repositories, as in compose.yaml.
 # Stop the other prototype first (docker compose down): both use the same ports.
 name: in-cluster-viz-hifi
 
@@ -21,12 +22,18 @@ x-app: &app
     FEED_OUT_PREFIX: runs/${RUN:-demo}/out
   read_only: true
   cap_drop: [ALL]
+x-tracker: &tracker
+  <<: *app
+  image: multi-int-tracker:dev
+  build: ${TRACKER_SOURCE:-https://github.com/jmbrittain25/multi-int-tracker.git#main}
 
 services:
   # Writes each measurement to runs/<run>/in when it would arrive. Goes on where
   # it was when started again, and ends when the scenario does.
   simulator:
     <<: *app
+    image: multi-int-sim:dev
+    build: ${SIM_SOURCE:-https://github.com/jmbrittain25/multi-int-sim.git#main}
     command: ["sim", "hifi", "-speed", "${SPEED:-60}", "-duration", "${DURATION:-72h}", "-seed", "${SEED:-1}"]
     restart: on-failure
     mem_limit: 2g
@@ -34,8 +41,8 @@ services:
       s3: {condition: service_started}
   # Reads runs/<run>/in and writes track points to runs/<run>/out.
   tracker:
-    <<: *app
-    command: ["sim", "feed-tracker"]
+    <<: *tracker
+    command: ["tracker", "feeds"]
     restart: unless-stopped
     mem_limit: 1500m
     depends_on:
@@ -55,18 +62,18 @@ services:
   # The fusion beside a tracker, with docker compose -f compose.hifi.yaml --profile fusion up -d
   # kinematic stands in for an existing low-latency tracker: it sees MTI only,
   # and no features unless TRACKER_FEATURES is own (it compares sizes) or state (see
-  # docs/fusion/REPORT.md). Another choice needs another RUN.
-  # docs/fusion/README.md says what comes out in runs/<run>/fusion.
+  # docs/fusion/REPORT.md in multi-int-tracker). Another choice needs another RUN.
+  # docs/fusion/README.md there says what comes out in runs/<run>/fusion.
   kinematic:
-    <<: *app
+    <<: *tracker
     profiles: [fusion]
-    command: ["sim", "feed-tracker", "-feeds", "mti", "-features", "${TRACKER_FEATURES:-none}", "-out", "runs/${RUN:-demo}/kinematic"]
+    command: ["tracker", "feeds", "-feeds", "mti", "-features", "${TRACKER_FEATURES:-none}", "-out", "runs/${RUN:-demo}/kinematic"]
     restart: unless-stopped
     mem_limit: 1500m
     depends_on:
       s3: {condition: service_started}
   fusion:
-    <<: *app
+    <<: *tracker
     profiles: [fusion]
     command: ["fusion", "run", "-in", "runs/${RUN:-demo}/in", "-tracks", "runs/${RUN:-demo}/kinematic", "-out", "runs/${RUN:-demo}/fusion"]
     restart: unless-stopped
