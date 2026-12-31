@@ -226,8 +226,8 @@ async function refreshSummary() {
     if (Date.now() - asked < 1000) setClock(r, asked); // clocks drift, and are put right
     const s = await r.json(), c = $('counts'); c.replaceChildren();
     const one = (n, word) => n === 1 ? word : word + 's';
-    const add = (n, text, less) => { const e = el('span', { className: less ? 'less' : '' }, el('b', { textContent: num(n) }), ' ' + text); c.append(e); };
-    add(s.measurements, one(s.measurements, 'measurement') + ' in view'); add(s.tracks, one(s.tracks, 'track')); add(s.satellites, one(s.satellites, 'satellite'), true);
+    const add = (n, text, less) => { const e = el('span', { className: less ? 'less' : '' }, el('b', { textContent: num(n) }), ' ', ...[text].flat()); c.append(e); };
+    add(s.measurements, [el('i', { textContent: one(s.measurements, 'measurement') + ' ' }), 'in view']); add(s.tracks, one(s.tracks, 'track')); add(s.satellites, one(s.satellites, 'satellite'), true);
     add(s.tasks, one(s.tasks, 'active task'), true); if (S.ahead) add(s.upcoming, one(s.upcoming, 'upcoming task'), true);
     for (const o of document.querySelectorAll('[data-count]')) {
       const last = s.last?.[o.dataset.count];
@@ -717,6 +717,11 @@ $('scores-open').onclick = async () => {
     show();
   } catch (e) { $('scores-body').textContent = e.message; }
 };
+// On a narrow screen the windows of feeds, trust and scores are in a menu.
+const menu = open => { $('tools').classList.toggle('open', open); $('more').ariaExpanded = $('tools').classList.contains('open'); };
+$('more').onclick = () => menu(!$('tools').classList.contains('open'));
+$('tools').addEventListener('click', () => menu(false));
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#tools, #more')) menu(false); });
 $('trust-open').onclick = async () => {
   $('trust-dialog').showModal(); $('trust-body').textContent = 'Loading…';
   const ds = S.ds, truth = S.layers.has('truth') && S.set.truth > 0;
