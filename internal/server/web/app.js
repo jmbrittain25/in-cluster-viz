@@ -503,15 +503,17 @@ async function refreshRun() {
     const tracked = Date.parse(r.tracked), behind = Math.min(now, stored > 0 ? stored : now) - tracked > Math.max(10 * 60e3, 20e3 * c.achieved);
     const upTo = new Date(behind ? tracked : now);
     const tracks = behind ? `racks so far up to ${upTo.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} ${upTo.toISOString().slice(11, 16)}` : '';
+    // Of a simulation that is over, all that is left is to read its files.
+    const reading = live && c.state === 'done';
     $('run').hidden = !live && !tracks;
-    document.querySelector('#run .dot').className = 'dot ' + (quiet ? 'failed' : c.state === 'paused' ? 'paused' : 'running');
-    $('run-text').textContent = quiet ? 'The simulator has stopped answering'
+    document.querySelector('#run .dot').className = 'dot ' + (reading ? 'loading' : quiet ? 'failed' : c.state === 'paused' ? 'paused' : 'running');
+    $('run-text').textContent = reading ? r.message || 'Reading its files' : quiet ? 'The simulator has stopped answering'
       : c.state === 'paused' ? 'Simulation paused' : `Simulating at ${c.achieved >= 10 ? Math.round(c.achieved) : c.achieved.toFixed(1)}×` + (late > Math.max(20e3, 5e3 * c.achieved) ? `, map ${Math.round(late / 60e3)} min behind` : '') + (tracks && ', t' + tracks);
     if (!live && tracks) { $('run-text').textContent = 'T' + tracks; document.querySelector('#run .dot').className = 'dot paused'; }
     $('run-text').title = `The simulation is at ${at.slice(0, 19).replace('T', ' ')} UTC`;
     if (!runBusy) { $('run-pause').textContent = c.state === 'paused' ? 'Resume' : 'Pause'; const o = [...$('run-speed').options].find(o => +o.value === c.speed); if (document.activeElement !== $('run-speed') && o) $('run-speed').value = o.value; }
     $('run-pause').disabled = $('run-speed').disabled = quiet;
-    $('run-pause').hidden = $('run-speed').hidden = !live;
+    $('run-pause').hidden = $('run-speed').hidden = !live || reading;
     document.querySelector('#dataset .dot').className = 'dot ' + S.set.status;
     $('live').hidden = !live;
     return runEdge;
