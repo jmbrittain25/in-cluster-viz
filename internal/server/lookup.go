@@ -53,22 +53,68 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 	lon = geo.WrapLon(lon)
 	world := float64(int64(256) << z)
 	px, py := geo.MercX(lon)*world, geo.MercY(lat)*world
-	far := func(lo, la float64) float64 {
-		dx := math.Abs(geo.MercX(geo.WrapLon(lo))*world - px)
-		return math.Hypot(math.Min(dx, world-dx), geo.MercY(la)*world-py)
+	// How far the click is from a place, or from what stands off pixels left of
+	// and above it, as the warning of a track does.
+	beside := func(lo, la, off float64) float64 {
+		dx := math.Abs(math.Remainder(geo.MercX(geo.WrapLon(lo))*world-off-px, world))
+		return math.Hypot(dx, geo.MercY(la)*world-off-py)
 	}
+	far := func(lo, la float64) float64 { return beside(lo, la, 0) }
 	out := []hit{}
 	const reach = 10
+	var doubts []feed.Finding // that are open, while warnings show
+	var chosen *feed.Finding  // the selected finding, whose place has a ring
+	if q.set.Run && (q.layers["warnings"] || q.selKind == "finding") {
+		qual, err := s.quality(r.Context(), q.set)
+		if err != nil {
+			return err
+		}
+		if q.layers["warnings"] {
+			doubts = qual.open(q.at)
+		}
+		if all := qual.at(q.at); q.selKind == "finding" {
+			if i := slices.IndexFunc(all, func(f feed.Finding) bool { return f.ID == q.selID }); i >= 0 {
+				chosen = &all[i]
+			}
+		}
+	}
+	var placed []*feed.Finding // those that no track carries
 	if q.layers["tracks"] {
 		ts, err := s.d.tracksAt(r.Context(), q.set, q.at, false)
 		if err != nil {
 			return err
 		}
+		marks := flag(doubts, ts, nil)
+		placed = marks.places
 		for i := range ts {
 			t := &ts[i]
-			if d := far(t.Lon, t.Lat); d < reach && kindWanted(q.filter.Kinds, t.Kind) {
-				out = append(out, hit{Kind: "track", ID: t.ID, Title: t.Title(), Note: trackNote(t), Lon: t.Lon, Lat: t.Lat, dist: d})
+			d, fs := far(t.Lon, t.Lat), marks.tracks[t.ID]
+			warned := len(fs) > 0 || len(t.Note.Warnings) > 0 && q.layers["warnings"]
+			if warned {
+				d = min(d, beside(t.Lon, t.Lat, render.WarningOffset(render.OnTrack, float64(z))))
 			}
+			if d < reach && kindWanted(q.filter.Kinds, t.Kind) {
+				note := trackNote(t)
+				if warned {
+					note += ", ⚠ " + kinds(fs, t.Note.Warnings)
+				}
+				out = append(out, hit{Kind: "track", ID: t.ID, Title: t.Title(), Note: note, Lon: t.Lon, Lat: t.Lat, dist: d})
+			}
+		}
+	} else {
+		placed = flag(doubts, nil, nil).places
+	}
+	// The findings whose place shows: those that nothing carries, of late, and
+	// the selected one.
+	placed = slices.DeleteFunc(placed, func(f *feed.Finding) bool {
+		return chosen != nil && f.ID == chosen.ID || f.Issued.Before(q.at.Add(-q.back))
+	})
+	if chosen != nil {
+		placed = append(placed, chosen)
+	}
+	for _, f := range placed {
+		if d := far(f.Lon, f.Lat); d < reach && (f.Lon != 0 || f.Lat != 0) {
+			out = append(out, hit{Kind: "finding", ID: f.ID, Title: title(f), Note: "found by a consistency check", Lon: f.Lon, Lat: f.Lat, dist: d + 0.5})
 		}
 	}
 	if q.layers["truth"] {
@@ -109,11 +155,19 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 	}
 	var around []hit
 	if q.set.Run {
-		near, images, err := s.itemHits(r.Context(), q, store.View{Level: uint(z + 8), W: 1, H: 1}, lon, lat, reach)
+		wide := float64(reach)
+		if len(doubts) > 0 {
+			wide += 2 // so that a click on the warning of a file finds it
+		}
+		near, images, err := s.itemHits(r.Context(), q, store.View{Level: uint(z + 8), W: 1, H: 1}, lon, lat, wide)
 		if err != nil {
 			return err
 		}
-		out, around = append(out, near[:min(len(near), 40)]...), images
+		near = near[:min(len(near), 40)]
+		if err := s.doubtItems(r.Context(), q, doubts, near); err != nil {
+			return err
+		}
+		out, around = append(out, near...), images
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].dist < out[j].dist })
 	if q.set.Run {
@@ -245,6 +299,14 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 		Title string `json:"title"`
 		Note  string `json:"note"`
 		Facts []fact `json:"facts"`
+		// What a consistency check doubts about it.
+		Alerts []alert `json:"alerts,omitempty"`
+		// Where a finding leads: the track of what it is about, and a file of it.
+		Track string `json:"track,omitempty"`
+		Item  string `json:"item,omitempty"`
+		// While the truth shows: whether a finding is right, and why.
+		Verdict string `json:"verdict,omitempty"`
+		Why     string `json:"why,omitempty"`
 		// Where it is now, if it is anywhere.
 		Lon   *float64 `json:"lon,omitempty"`
 		Lat   *float64 `json:"lat,omitempty"`
@@ -253,6 +315,10 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 	}
 	out.Title = q.selID
 	p, err := s.d.plan(r.Context(), q.set)
+	if err != nil {
+		return err
+	}
+	qual, err := s.quality(r.Context(), q.set)
 	if err != nil {
 		return err
 	}
@@ -283,8 +349,19 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 			if n := len(t.Projected); n > 0 {
 				out.Facts = append(out.Facts, fact{"Projected to", stamp(t.Projected[n-1].T)})
 			}
+			if len(t.Note.Addresses) > 0 {
+				// "AIS/237000001" and "AIS:237000001" read better apart, and can wrap.
+				apart := strings.NewReplacer("/", " ", ":", " ")
+				out.Facts = append(out.Facts, fact{"Sends", apart.Replace(strings.Join(t.Note.Addresses, ", "))})
+			}
 		}
-		if q.set.Truth > 0 {
+		for _, f := range flag(qual.open(q.at), ts, nil).tracks[q.selID] {
+			out.Alerts = append(out.Alerts, alertOf(f))
+		}
+		if i := slices.IndexFunc(ts, func(t store.Track) bool { return t.ID == q.selID }); i >= 0 && len(out.Alerts) == 0 && len(ts[i].Note.Warnings) > 0 {
+			out.Alerts = append(out.Alerts, alert{Title: "The tracker flags what it says", Detail: kinds(nil, ts[i].Note.Warnings)})
+		}
+		if q.set.Truth > 0 && q.layers["truth"] {
 			m, err := s.st.MatchFor(r.Context(), q.set.Name, q.selID, "", q.at)
 			if err != nil {
 				return err
@@ -322,6 +399,15 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 			out.Title, out.Note = what.Name, "Truth: "+lower(what.Title)+" "+what.ID
 			out.Facts = append(out.Facts, fact{"Size", fmt.Sprintf("%.1f × %.1f × %.1f m", what.Length, what.Width, what.Height)}, fact{"Role", what.Persona},
 				fact{"Callsign", what.Callsign}, fact{"Address", what.Address})
+			a, err := s.about(r.Context(), q.set)
+			if err != nil {
+				return err
+			}
+			for _, l := range qual.liesAt(q.at) {
+				if l.Entity == q.selID {
+					out.Facts = append(out.Facts, fact{"Since " + stamp(l.From), "It " + lieWords(&l, a)})
+				}
+			}
 		}
 		m, err := s.st.MatchFor(r.Context(), q.set.Name, "", q.selID, q.at)
 		if err != nil {
@@ -332,6 +418,43 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 		} else if !q.set.Run { // the score of a run may have yet to get here
 			out.Facts = append(out.Facts, fact{"Followed by track", "none"})
 		}
+	case "finding":
+		all := qual.at(q.at)
+		i := slices.IndexFunc(all, func(f feed.Finding) bool { return f.ID == q.selID })
+		if i < 0 {
+			out.Note = "Not issued by the selected time"
+			break
+		}
+		f := all[i]
+		views, err := s.views(r.Context(), q, qual, all[i:i+1], q.layers["truth"] && q.set.Truth > 0)
+		if err != nil {
+			return err
+		}
+		v := views[0]
+		out.Title, out.Note = title(&f), "Found by a consistency check"
+		if f.Withdrawn {
+			out.Note = "No longer believed by the consistency check"
+		}
+		if v.Lon != 0 || v.Lat != 0 {
+			out.Lon, out.Lat = &v.Lon, &v.Lat
+		}
+		out.Track, out.Item = v.Track, v.Item
+		a := alertOf(&f)
+		a.ID = "" // it is this one
+		out.Alerts = []alert{a}
+		out.Facts = []fact{{"Issued", stamp(f.Issued)}, {"Feed", feedName(f.Feed)}, {"Source", f.Source}}
+		if f.Other != "" {
+			name := "Shares it with"
+			if f.Kind == feed.IDChange {
+				name = "Sent before"
+			}
+			out.Facts = append(out.Facts, fact{name, f.Other})
+		}
+		if f.Entity != "" {
+			out.Facts = append(out.Facts, fact{"Entity", f.Entity})
+		}
+		out.Facts = append(out.Facts, fact{"Probability", fmt.Sprintf("%.0f%%", 100*f.Prob)}, fact{"Version", strconv.Itoa(f.Version)})
+		out.Verdict, out.Why = v.Verdict, v.Why
 	case "satellite":
 		h := p.satsBy[q.selID]
 		if h == nil {
@@ -377,7 +500,7 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	default:
-		return badRequest("sel must name a track, satellite, task or truth object")
+		return badRequest("sel must name a track, satellite, task, truth object or finding")
 	}
 	return reply(w, out)
 }
@@ -438,9 +561,40 @@ func (s *Server) searchRun(w http.ResponseWriter, r *http.Request, q *request, h
 	// Tracks come first: there are the most of them, and places have many tasks.
 	plan := out[:min(len(out), 8)]
 	out = []hit{}
+	shown := map[string]bool{} // the addresses of the tracks that are listed
 	for i := range ts {
-		if t := &ts[i]; len(out) < 12 && (has(t.ID) || has(t.Note.Name) || has(words(t.Note.Class))) {
-			out = append(out, hit{Kind: "track", ID: t.ID, Title: t.Title(), Note: trackNote(t)})
+		t := &ts[i]
+		at := slices.IndexFunc(t.Note.Addresses, has)
+		if len(out) < 12 && (has(t.ID) || has(t.Note.Name) || has(words(t.Note.Class)) || at >= 0) {
+			note := trackNote(t)
+			if at >= 0 && !has(t.ID) && !has(t.Note.Name) {
+				note += ", sends " + bare(t.Note.Addresses[at])
+			}
+			out = append(out, hit{Kind: "track", ID: t.ID, Title: t.Title(), Note: note, Lon: t.Lon, Lat: t.Lat})
+			for _, a := range t.Note.Addresses {
+				shown[bare(a)] = true
+			}
+		}
+	}
+	// Sources that report themselves but that no track listed stands for, by
+	// their newest report.
+	senders, err := s.st.FindSenders(r.Context(), q.set.Name, strings.TrimSpace(r.URL.Query().Get("q")), q.at, 8+len(shown))
+	if err != nil {
+		return err
+	}
+	for _, x := range senders {
+		if !shown[x.Address] && len(out) < 18 {
+			out = append(out, hit{Kind: "item", ID: x.Item, Title: x.Name, Note: "self report of " + x.Address + ", " + stamp(x.T), Lon: x.Lon, Lat: x.Lat, Feed: feed.SelfReports})
+		}
+	}
+	qual, err := s.quality(r.Context(), q.set)
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, f := range qual.open(q.at) {
+		if n < 4 && (has(title(&f)) || has(f.Source) || has(f.Entity)) {
+			out, n = append(out, hit{Kind: "finding", ID: f.ID, Title: title(&f), Note: "finding, " + stamp(f.Issued), Lon: f.Lon, Lat: f.Lat}), n+1
 		}
 	}
 	out = append(out, plan...)

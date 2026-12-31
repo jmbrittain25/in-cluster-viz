@@ -247,3 +247,40 @@ a.field { display: inline-flex; align-items: center; color: var(--ink); text-dec
   #feeds-panel { left: 8px; right: 8px; width: auto; max-width: none; }
 }
 #scores-body > .note { margin-bottom: 14px; }
+
+/* ---- data quality ---- */
+#trust-open { display: inline-flex; align-items: center; gap: 7px; background: var(--panel); }
+.badge { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--warn); color: #10161d; font-size: 11px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+#trust-dialog { width: min(960px, calc(100vw - 32px)); }
+#trust-dialog h3 { margin: 22px 0 6px; }
+#trust-dialog section > .note { margin: 0 0 8px; }
+.trust-charts { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+#trust-body .tiles { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 14px; }
+.meter { display: inline-grid; grid-template-columns: minmax(48px, 90px) 3.4em; gap: 8px; align-items: center; justify-content: end; }
+.meter > span { height: 7px; border-radius: 0 4px 4px 0; background: var(--raised); overflow: hidden; }
+.meter i { display: block; height: 100%; }
+.meter b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+tr.leads { cursor: pointer; }
+tr.leads:hover, tr.leads:focus-visible { background: rgb(255 255 255 / .06); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0 0 8px; }
+.chip { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--raised); font-size: 12px; }
+.chip[aria-pressed=true] { border-color: var(--ink); }
+.findings { display: grid; gap: 4px; max-height: 340px; overflow: auto; }
+.finding, button.alert, div.alert { display: flex; gap: 10px; width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: none; text-align: left; font: inherit; color: inherit; }
+.finding:hover, button.alert:hover { background: var(--raised); }
+.finding .what, .alert > span { display: block; min-width: 0; }
+.finding strong, .alert strong { margin-right: 8px; font-weight: 600; overflow-wrap: anywhere; }
+.finding small, .alert small { display: block; color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+.finding .why { color: var(--truth); }
+.truly { margin: 10px 0 0; font-size: 12px; color: var(--truth); overflow-wrap: anywhere; }
+.finding.withdrawn { opacity: .6; } .finding.withdrawn strong { text-decoration: line-through; }
+.sign { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.win .sign, .history .sign, #feeds-panel .sign { width: 14px; height: 14px; }
+.tag, .verdict { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; font-size: 11px; color: var(--soft); }
+.verdict.right { border-color: var(--good); color: var(--ink); } .verdict.partly { border-color: var(--warn); color: var(--ink); } .verdict.wrong { border-color: var(--bad); color: var(--ink); }
+.alert { margin: 0 0 8px; border-color: color-mix(in srgb, var(--warn) 55%, transparent) !important; }
+.win .finding { margin: 0 0 6px; }
+.trusts { display: grid; grid-template-columns: 1fr auto; gap: 3px 14px; align-items: center; margin: 0 0 6px; }
+.missed { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.missed .hit strong { margin-right: 6px; }
+.real .lie { font-weight: 600; }

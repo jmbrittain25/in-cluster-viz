@@ -1,5 +1,6 @@
 import { Slider, TaskTimeline } from './slider.js';
 import { showScores } from './scores.js';
+import { showTrust, sign, verdict } from './trust.js';
 import { Items } from './item.js';
 import { FEED } from './kit.js';
 import { Activity } from './activity.js';
@@ -17,7 +18,7 @@ const SCALES = {
 
 const S = {
   ds: '', set: null, sets: [], t: 0, back: 600, ahead: 1800, mode: 'type', conf: '0.95', sel: '', selTitle: '', sensor: '',
-  layers: new Set(['measurements', 'tracks', 'trails', 'projections', 'satellites', 'tasks']),
+  layers: new Set(['measurements', 'tracks', 'trails', 'projections', 'satellites', 'tasks', 'warnings']),
   kinds: new Set(['ground', 'maritime', 'air']), live: false, playing: false, speed: 60,
   by: 'arrival', known: true, // for runs: which time counts, and whether what was still on its way is left out
 };
@@ -232,10 +233,20 @@ async function refreshSummary() {
       const last = s.last?.[o.dataset.count];
       o.replaceChildren(!s.feeds ? '' : last ? newest(last) : num(s.feeds[o.dataset.count] || 0));
     }
+    showQuality(s.quality);
     const many = !S.set.run && s.measurements > s.maxEllipses, note = $('ellipse-note');
     note.hidden = !(S.layers.has('ellipses') && S.layers.has('measurements') && many);
     note.textContent = `Measurement ellipses show when ${num(s.maxEllipses)} or fewer are in view. Zoom in or look back less.`;
   } catch (e) { if (e.name !== 'AbortError') console.error(e); }
+}
+
+// showQuality offers the Trust window and the warnings once there is something
+// to say about the data.
+function showQuality(q) {
+  $('trust-open').hidden = !(S.set.run && q && (q.checked || q.lies && S.set.truth > 0));
+  $('warnings-section').hidden = !(S.set.run && q?.checked);
+  $('trust-count').textContent = q?.open ? num(q.open) : ''; $('trust-count').hidden = !q?.open;
+  $('trust-open').ariaLabel = q?.open ? `Trust: ${q.open} open ${q.open === 1 ? 'finding' : 'findings'}` : 'Trust';
 }
 
 // settle brings everything to full detail, then drops the rough picture.
@@ -473,6 +484,9 @@ async function refreshRun() {
       return runEdge;
     }
     const stored = Date.parse(r.stored), now = Date.parse(c.now), was = S.set.status;
+    // A run that is done may still get tracks, findings or scores: draw it anew.
+    const newer = was === r.status && !growing() && S.set.updated && r.updated !== S.set.updated;
+    if (newer) { S.set.updated = r.updated; S.playing || settle(); }
     runEdge = Math.max(Date.parse(S.set.from), Math.min(now, stored > 0 ? stored : now));
     if (r.box && !placed) { placed = ds; const wide = innerWidth > 760; // a little of the rim may lie under the edges, for a zoom step more
       map.fitBounds(L.latLngBounds([r.box[1], r.box[0]], [r.box[3], r.box[2]]).pad(wide ? -.07 : 0), { animate: false, maxZoom: 7, paddingTopLeft: wide ? [230, 50] : [0, 60] }); }
@@ -513,7 +527,7 @@ function runGone() {
   if (S.set.status === 'gone') return;
   goLive(false); if (S.playing) togglePlay(false);
   S.set.status = 'gone';
-  clearTimeout(again); items.closeAll(); select('');
+  clearTimeout(again); items.closeAll(); select(''); showQuality();
   over?.remove(); over = null; $('counts').replaceChildren(); $('live').hidden = true;
   document.querySelector('#run .dot').className = document.querySelector('#dataset .dot').className = 'dot failed';
   $('run').hidden = false; $('run-pause').hidden = $('run-speed').hidden = true;
@@ -570,12 +584,12 @@ async function useDataset(name, keepTime) {
   if (S.playing) togglePlay(false);
   const changed = S.ds !== name;
   S.ds = name; S.set = set; map.setMaxZoom(set.run ? 18 : 14);
-  if (changed) { items.closeAll(); $('counts').replaceChildren(); runEdge = 0; if (set.run && placed !== name) placed = ''; }
+  if (changed) { items.closeAll(); $('counts').replaceChildren(); runEdge = 0; if (set.run && placed !== name) placed = ''; showQuality(); }
   $('dataset-name').textContent = name === 'live' ? 'Live data' : name;
   document.querySelector('#dataset .dot').className = 'dot ' + set.status;
   $('live').hidden = set.status !== 'live' && !growing(); $('run').hidden = true;
   $('feeds-section').hidden = $('feeds-open').hidden = !set.run; $('meas-section').hidden = !!set.run;
-  $('search').placeholder = set.run ? 'Find a track, name or satellite' : 'Find a track, satellite or task';
+  $('search').placeholder = set.run ? 'Find a name, address or track' : 'Find a track, satellite or task';
   // A link may ask for a run without any of its feeds. Otherwise they all show.
   if (set.run && !FEEDS.some(f => S.layers.has(f)) && !(start.has('layers') && start.get('ds') === name)) { for (const f of FEEDS) S.layers.add(f); showLayers(); }
   if (!set.run) {
@@ -701,6 +715,25 @@ $('scores-open').onclick = async () => {
     show();
   } catch (e) { $('scores-body').textContent = e.message; }
 };
+$('trust-open').onclick = async () => {
+  $('trust-dialog').showModal(); $('trust-body').textContent = 'Loading…';
+  const ds = S.ds, truth = S.layers.has('truth') && S.set.truth > 0;
+  try {
+    const d = await (await api(`api/trust/${ds}?${query(truth ? { truth: 1 } : {})}`)).json();
+    if (ds !== S.ds) return;
+    const leave = () => { $('trust-dialog').close(); goLive(false); if (S.playing) togglePlay(false); };
+    showTrust($('trust-body'), d, {
+      finding: f => { leave(); S.layers.add('warnings'); showLayers(); select('finding', f.id, 9); },
+      source: s => {
+        leave();
+        if (s.track) { S.layers.add('tracks'); showLayers(); return select('track', s.track, 9); }
+        if (s.lat || s.lon) map.setView([s.lat, s.lon], Math.max(map.getZoom(), 9));
+        if (s.item) items.open(s.item);
+      },
+      truth: id => { leave(); S.layers.add('truth'); showLayers(); select('truth', id, 9); },
+    });
+  } catch (e) { $('trust-body').textContent = e.message; }
+};
 for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', e => { if (e.target === d) d.close(); });
 
 /* ---- layers ---- */
@@ -742,7 +775,13 @@ function select(kind, id, fly) {
 // this zoom or closer.
 let spot = null, flying = 0;
 const flyTo = zoom => { if (spot) map.setView([spot.lat, spot.lon], Math.max(map.getZoom(), zoom)); };
-const closeUp = kind => kind === 'task' || kind === 'satellite' ? 4 : 6;
+const closeUp = kind => kind === 'task' || kind === 'satellite' ? 4 : kind === 'finding' || kind === 'item' ? 9 : 6;
+// alerts are what a consistency check doubts about the selection.
+const alerts = list => (list || []).map(a => {
+  const inside = [sign(), el('span', {}, el('strong', { textContent: a.title + (a.prob ? `, ${Math.round(a.prob * 100)}% sure` : '') }), el('small', { textContent: a.detail }))];
+  if (!a.id) return el('div', { className: 'alert' }, ...inside);
+  return el('button', { className: 'alert', title: 'Show this finding', onclick: () => select('finding', a.id) }, ...inside);
+});
 const facts = list => { const d = el('dl'); for (const f of list || []) d.append(el('dt', { textContent: f.name }), el('dd', { textContent: f.value })); return d; };
 let detailsFor = 0;
 async function refreshDetails() {
@@ -753,9 +792,13 @@ async function refreshDetails() {
     if (id !== detailsFor || !S.sel) return;
     spot = e.lat != null ? e : null;
     if (flying) { const zoom = flying; flying = 0; flyTo(zoom); }
-    box.replaceChildren(el('h2', { textContent: e.title }), el('p', { textContent: e.note }), facts(e.facts));
+    box.replaceChildren(el('h2', { textContent: e.title }), el('p', { textContent: e.note }), ...alerts(e.alerts), facts(e.facts));
+    // While the truth shows: whether a finding is right.
+    if (e.verdict) box.append(el('p', { className: 'truly' }, verdict(e), el('span', { textContent: 'By the truth: ' + e.why })));
     const does = el('div', { className: 'actions' });
     if (spot) does.append(el('button', { className: 'field', textContent: 'Go to it', onclick: () => flyTo(closeUp(S.sel.split(':')[0])) }));
+    if (e.track) does.append(el('button', { className: 'field', textContent: 'Its track', onclick: () => { S.layers.add('tracks'); showLayers(); select('track', e.track, 9); } }));
+    if (e.item) does.append(el('button', { className: 'field', textContent: 'The file', title: 'Open the file that shows it', onclick: () => items.open(e.item) }));
     if (e.start >= slider.lo && e.start <= slider.hi) does.append(el('button', { className: 'field', textContent: 'Go to its start', onclick: () => { goLive(false); setTime(slider.clamp(e.start + 1000)); } }));
     if (S.sel.startsWith('satellite:')) {
       const sat = S.sel.slice(10), only = S.sensor === sat;
@@ -789,7 +832,7 @@ map.on('click', async e => {
     detailsFor++;
     const most = S.set.run && hits.filter(h => h.kind !== 'task').length >= 24; // the server gives no more
     // Under a heading for each sort of thing, the nearest sort first.
-    const sorts = new Map(), sort = h => h.feed ? FEED[h.feed][0] : { track: 'Tracks', truth: 'Truth', satellite: 'Satellites', task: 'Tasks', measurement: 'Measurements' }[h.kind];
+    const sorts = new Map(), sort = h => h.feed ? FEED[h.feed][0] : { track: 'Tracks', truth: 'Truth', satellite: 'Satellites', task: 'Tasks', measurement: 'Measurements', finding: 'Findings' }[h.kind];
     for (const h of hits) sorts.set(sort(h), [...sorts.get(sort(h)) || [], h]);
     box.replaceChildren(el('h2', { textContent: 'At this point' }), el('p', { textContent: most ? `The nearest ${hits.length} things. Zoom in to tell them apart.` : hits.length + (hits.length === 1 ? ' thing found' : ' things found') }),
       ...most && map.getZoom() < map.getMaxZoom() ? [el('div', { className: 'actions' }, el('button', { className: 'field', textContent: 'Zoom in here', onclick: () => { $('details').hidden = true; map.setView(e.latlng, map.getZoom() + 3); } }))] : [],
@@ -829,7 +872,11 @@ async function search() {
   try {
     const hits = await (await api(`api/search/${S.ds}?${query({ q: text })}`)).json();
     if (text !== $('search').value.trim()) return; // they typed on
-    list.replaceChildren(...hits.map(h => el('li', {}, el('button', { onclick: () => { $('search').value = searched = ''; list.replaceChildren(); list.hidden = true; select(h.kind, h.id, closeUp(h.kind)); } }, h.title, el('small', { textContent: h.note })))));
+    list.replaceChildren(...hits.map(h => el('li', {}, el('button', { onclick: () => {
+      $('search').value = searched = ''; list.replaceChildren(); list.hidden = true;
+      if (h.kind === 'item') map.setView([h.lat, h.lon], Math.max(map.getZoom(), closeUp(h.kind)));
+      select(h.kind, h.id, closeUp(h.kind));
+    } }, h.title, el('small', { textContent: h.note })))));
     if (!hits.length) list.append(el('p', { textContent: 'Nothing found at the selected time' }));
     list.hidden = false; searched = text;
     if (eager) pickFirst();

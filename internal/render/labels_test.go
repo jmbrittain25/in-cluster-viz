@@ -44,3 +44,20 @@ func TestLabelsKeepClear(t *testing.T) {
 		t.Errorf("wrote %d labels, want the selected one and the one with room", got)
 	}
 }
+
+// A warning is drawn beside what it is about, and labels keep clear of it.
+func TestWarningMark(t *testing.T) {
+	v := store.View{Level: 8, W: 256, H: 256}
+	c := raster.New(256, 256)
+	Overlay(c, v, &Scene{Warnings: []Warning{{}}}) // at 0°, 0°: the middle
+	if got := c.Pix[(131*256+131)*4:][:4]; got[0] < 200 || got[1] < 120 || got[2] > 90 || got[3] < 250 {
+		t.Errorf("no amber in the middle: %v", got)
+	}
+	f := &frame{c: c, v: v, world: float64(v.World())}
+	f.warnings(&Scene{Warnings: []Warning{{}}})
+	f.label(label{text: "Under it", x: 120, y: 132, size: 11, rank: byTrack})
+	f.label(label{text: "Clear of it", x: 150, y: 132, size: 11, rank: byTrack})
+	if got := f.write(); got != 1 {
+		t.Errorf("wrote %d labels, want the one that covers no warning", got)
+	}
+}

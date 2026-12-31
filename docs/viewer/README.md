@@ -12,6 +12,15 @@
 - **Feed activity.** Files over time and the spread of delays, by feed.
 - **Scores.** An object counts as missed only if a sensor had measured it, and the file had arrived, in the last 30 minutes. What nothing measured for 6 hours is left out. A track that the tracker dropped no longer counts. The scores window says so.
 
+## Data quality and trust
+
+A consistency check beside a tracker writes what it finds to `runs/<name>/fusion/consistency/` and how far it trusts each feed and source to `runs/<name>/fusion/trust.json`; the simulator writes what it falsified on purpose to `truth/lies.json` and `truth/offsets.json`. The formats are in `internal/feed/quality.go`. The map reads them from `fusion/` whatever `VIZ_TRACKS` says and follows them while the run goes on. All that it shows is as of the selected time: only what had been said by then.
+
+- **Trust window.** The button *Trust* appears once a run has been checked, with the number of findings believed at the selected time. It lists the trust in each feed for position, kind and size, and identity, with how it was learned; the least trusted sources; the constant offsets found; and the findings, with those taken back. A row or a finding leads to its place on the map. `trust.json` holds only the newest word on sources and offsets, so the map keeps what it saw of earlier ones while it followed the run, also over restarts of the viewer. For a time before the first it kept, the window says that it shows a later report.
+- **On the map**, a warning triangle stands beside a track, or the newest self report of an address, that a finding doubts (a false position, a copied or changed address, a false type) or that the tracker flags itself. A recent finding that nothing carries is marked at its place. A click on a triangle is a click on the thing. *Warnings* in the list of layers switches them off.
+- **Details.** A track's details and a finding's say what is doubted. The window of a self report, a signal or an object in an image also shows how far its source and its feed are trusted. The search finds tracks and self reports by address, and findings by address or kind.
+- **With the truth layer on**, each finding is right, partly right, wrong or cannot be told; what was falsified and not yet found is listed; and a window says whether what the file says was falsified. Without it nothing of the truth is shown.
+
 ## Pictures
 
 All from the full run: 2,000 entities, 72 h, seen while it was going on as fast as it could.
@@ -51,12 +60,15 @@ Measured on 4 shared cores with S3 and ClickHouse on the same machine.
 | The same: following, pausing and resuming a running simulation | pass | |
 | `e2e/page.cjs`, all 7 tests, with live data over Kafka | pass | |
 | `VIZ_INTEGRATION=1 go test ./internal/store ./internal/runs` | pass | |
+| Findings, trust and the record of what was falsified followed while written, over restarts of the watcher and of the check (`TestFollowQuality`) | pass | |
 | Run started over with `-fresh`, and its files removed, while a page had it open | the page says so, then follows the new run | |
 
 The restart test found an error: a watcher stopped in its first second stored track points twice. It now always compares with what is stored, and removes rows of a half-finished insert.
 
 ## Known limits
 
+- The data-quality views were tried with sample files made to the formats. The checks that write them are not part of this repository.
+- A finding marks a thing by the track it names, or by the address it sends. A finding about a sensor or a classifier marks nothing on the map.
 - At full speed on a busy machine of 4 cores the basic tracker fell up to 9 simulated hours behind the simulator. The newest moment then has no tracks; the bar says so.
 - Truth is written about once a minute, so near the live edge a window may say that the truth has yet to be written. The page does not show up to when it is known.
 - Speed and delay were measured on Linux, not on a MacBook Air.
