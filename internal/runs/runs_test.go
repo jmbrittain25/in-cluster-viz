@@ -364,6 +364,14 @@ func TestFollowQuality(t *testing.T) {
 		t.Errorf("nothing had come by then: %+v %v", got, err)
 	}
 
+	// How many steps of simulated time have what was said then, of two at most.
+	kept := func() int {
+		t.Helper()
+		d, err := st.TrustBefore(ctx, name, at.Add(time.Hour))
+		must(err)
+		return len(d)
+	}
+
 	// A finding is taken back, and more is known of the feed later on.
 	finding(2, at.Add(time.Minute), true)
 	trust(at.Add(20*time.Minute), 0.5)
@@ -374,7 +382,11 @@ func TestFollowQuality(t *testing.T) {
 		}
 		return tf
 	}
-	until(t, "the second version and the later trust", func() bool { return len(findings()) == 2 && latest().Updated.Equal(at.Add(20*time.Minute)) })
+	// Waiting for the step as well: it is stored after the file, and a watcher
+	// that is stopped in between leaves it for the next.
+	until(t, "the second version and the later trust", func() bool {
+		return len(findings()) == 2 && latest().Updated.Equal(at.Add(20*time.Minute)) && kept() == 2
+	})
 	if fs := findings(); fs[0].Version != 1 || fs[1].Version != 2 || !fs[1].Withdrawn {
 		t.Errorf("%+v", fs)
 	}
@@ -387,16 +399,12 @@ func TestFollowQuality(t *testing.T) {
 	}
 
 	// Taken up again, the run holds it all once more, and what was said at
-	// earlier times, which no file says any longer.
-	kept := func() int {
-		t.Helper()
-		d, err := st.TrustBefore(ctx, name, at.Add(time.Hour))
-		must(err)
-		return len(d)
-	}
+	// earlier times, which no file says any longer. The record of the lies is
+	// read last, so when it is back all of it is.
 	stop()
+	must(st.ClearQuality(ctx, name))
 	stop = watching()
-	until(t, "the run to be taken up again", func() bool { return len(findings()) == 2 && latest().Updated.Equal(at.Add(20*time.Minute)) })
+	until(t, "the run to be taken up again", func() bool { return len(findings()) == 2 && len(docs(store.DocLies)) == 1 })
 	if n := kept(); n != 2 {
 		t.Errorf("%d files of trust are kept, want 2", n)
 	}
