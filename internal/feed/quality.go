@@ -17,14 +17,14 @@ const (
 )
 
 // Lie is one way in which an entity's own reports are false. truth/lies.json
-// lists those of a run.
+// lists those of a run. A lie, once begun, lasts to the end of the run.
 type Lie struct {
 	Entity  string    `json:"entity"`
 	Kind    string    `json:"kind"` // FalsePosition, CopiedID, IDChange or FalseType
 	From    time.Time `json:"from"`
 	Address string    `json:"address"`          // what it sends once it lies
 	Own     string    `json:"own_address"`      // what is truly its own
-	Victim  string    `json:"victim,omitempty"` // whose address it takes
+	Victim  string    `json:"victim,omitempty"` // the entity whose address it takes
 	Type    string    `json:"type,omitempty"`   // the kind that it states
 	East    float64   `json:"east_m,omitempty"` // how far off the reported place is
 	North   float64   `json:"north_m,omitempty"`
@@ -41,14 +41,21 @@ type SensorOffset struct {
 
 // Finding is one conclusion of a consistency check, one file for each new or
 // changed one, under <fusion>/consistency/ with names like those of the feeds.
+//
+// Source says who it is about. For what an entity reports of itself it is the
+// system and address that it sends, such as AIS:237012345; Other is then the
+// same for the address it had before, or for the one that shares it. For a
+// sensor or a classifier it is the sensor field of its files, such as MTI-09 or
+// ATR-SAR.
 type Finding struct {
 	ID        string    `json:"id"` // the same for all versions of one finding
 	Version   int       `json:"version"`
 	Issued    time.Time `json:"issued"`
-	Kind      string    `json:"kind"` // FalsePosition and the others above
+	Since     time.Time `json:"since,omitzero"` // when the first measurement that shows it was made
+	Kind      string    `json:"kind"`           // FalsePosition and the others above
 	Feed      string    `json:"feed"`
-	Source    string    `json:"source"`          // address, sensor or algorithm
-	Other     string    `json:"other,omitempty"` // the earlier address, or who shares it
+	Source    string    `json:"source"`          // system:address, or sensor
+	Other     string    `json:"other,omitempty"` // the earlier system:address, or who shares it
 	Entity    string    `json:"entity,omitempty"`
 	Prob      float64   `json:"probability"`
 	Withdrawn bool      `json:"withdrawn,omitempty"` // no longer believed
@@ -86,13 +93,15 @@ type Offset struct {
 	Applied bool    `json:"applied"` // taken out of its places before they are used
 }
 
-// TrustAt is the trust of a feed at one moment, to show how it was learned.
+// TrustAt is the trust of a feed, or of one source of it, at one moment, to show
+// how it was learned.
 type TrustAt struct {
-	T     time.Time `json:"t"`
-	Feed  string    `json:"feed"`
-	Claim string    `json:"claim"`
-	Trust float64   `json:"trust"`
-	N     float64   `json:"observations"`
+	T      time.Time `json:"t"`
+	Feed   string    `json:"feed"`
+	Source string    `json:"source,omitempty"`
+	Claim  string    `json:"claim"`
+	Trust  float64   `json:"trust"`
+	N      float64   `json:"observations"`
 }
 
 // TrustFile is <fusion>/trust.json: what a check believes now.
@@ -102,4 +111,6 @@ type TrustFile struct {
 	Sources []Trust   `json:"sources"` // those worth a look: low trust or many observations
 	Offsets []Offset  `json:"offsets"`
 	History []TrustAt `json:"history"` // of the feeds
+	// SourceHistory is the same for the sources that have been doubted.
+	SourceHistory []TrustAt `json:"source_history,omitempty"`
 }
