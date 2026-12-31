@@ -239,6 +239,9 @@ func (f *frame) star(x, y float64, located bool, fade float64) {
 	f.c.Line(pts, raster.Stroke{Width: 1.1, Color: Signal, Alpha: fade})
 }
 
+// fewLines is how many bearings show at full strength.
+const fewLines = 24
+
 // signalArea draws the region in which something was heard, or the line on which
 // it lies with a fan of one sigma to both sides. When many would cover the map,
 // only lines are left.
@@ -275,10 +278,13 @@ func (f *frame) signalArea(m *store.Item, fade float64, sel bool, n map[string]i
 		}
 		f.c.Tint(Signal, 0.3*fade)
 	}
-	if !sel && n[m.Level] > 400 { // a weave of lines, which should not hide the rest
-		st.Alpha *= 0.16
-	} else if !sel && n[m.Level] > 60 {
-		st.Alpha *= 0.32
+	// Lines of bearings are long, across all that a satellite sees: the more
+	// there are, the fainter each is, so that together they do not hide the rest.
+	if many := n[m.Level]; !sel && many > fewLines {
+		st.Alpha *= math.Max(0.1, fewLines/float64(many))
+		if many > 6*fewLines {
+			st.Width = 0.8
+		}
 	}
 	f.line(f.path(len(l), func(i int) (float64, float64) { return l[i][0], l[i][1] }), st)
 }

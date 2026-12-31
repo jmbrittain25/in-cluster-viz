@@ -765,6 +765,19 @@ func icon(c *raster.Canvas, x, y, z float64, k wire.Kind, heading float64, col r
 	c.Polygon([][]raster.Point{shape(z)}, col, 1)
 }
 
+// crowdOfTruth is how many crosses of the truth show at full size on a map that
+// is not close.
+const crowdOfTruth = 300
+
+// seen counts the objects that show on the canvas.
+func (f *frame) seen(objects []Object) int {
+	n := 0
+	for _, o := range objects {
+		f.at(o.Lon, o.Lat, 0, func(float64, float64) { n++ })
+	}
+	return n
+}
+
 func (f *frame) truth(s *Scene) {
 	if s.Link != nil {
 		l := s.Link
@@ -775,18 +788,22 @@ func (f *frame) truth(s *Scene) {
 			return l.Lon2, l.Lat2
 		}), raster.Stroke{Width: 1.6, Color: Truth, Alpha: 1})
 	}
-	r := 3.4 // the arms reach out from under the track's icon
+	r, width, alpha := 3.4, 1.4, 1.0 // the arms reach out from under the track's icon
 	if f.zoom >= 8 {
 		r = 9
 	} else if f.zoom >= 5 {
 		r = 6.5
 	}
+	// Hundreds of crosses would hide what they are there to be compared with.
+	if f.zoom < 8 && f.seen(s.Truth) > crowdOfTruth {
+		r, width, alpha = min(r, 4.8), 1.1, 0.75
+	}
 	for _, o := range s.Truth {
 		sel := s.SelKind == "truth" && s.SelID == o.ID
 		f.at(o.Lon, o.Lat, 10, func(x, y float64) {
-			st := raster.Stroke{Width: 1.4, Color: Truth, Alpha: 1}
+			st, r := raster.Stroke{Width: width, Color: Truth, Alpha: alpha}, r
 			if sel {
-				st.Color = Selected
+				st.Color, st.Alpha, st.Width, r = Selected, 1, 1.6, max(r, 7)
 				f.label(label{text: cmp.Or(o.Name, o.ID), x: x + 9, y: y + 4, size: 11, col: Ink, rank: bySelected})
 			}
 			f.c.Line([]raster.Point{{X: x - r, Y: y - r}, {X: x + r, Y: y + r}}, st)
