@@ -591,7 +591,8 @@ async function useDataset(name, keepTime) {
   document.querySelector('#dataset .dot').className = 'dot ' + set.status;
   $('live').hidden = set.status !== 'live' && !growing(); $('run').hidden = true;
   $('feeds-section').hidden = $('feeds-open').hidden = !set.run; $('meas-section').hidden = !!set.run;
-  $('search').placeholder = set.run ? 'Find a name, address or track' : 'Find a track, satellite or task';
+  // On a phone there is no room for what can be searched for.
+  $('search').placeholder = matchMedia('(max-width: 760px)').matches ? 'Search' : set.run ? 'Find a name, address or track' : 'Find a track, satellite or task';
   // A link may ask for a run without any of its feeds. Otherwise they all show.
   if (set.run && !FEEDS.some(f => S.layers.has(f)) && !(start.has('layers') && start.get('ds') === name)) { for (const f of FEEDS) S.layers.add(f); showLayers(); }
   if (!set.run) {
