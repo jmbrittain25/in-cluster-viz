@@ -167,7 +167,8 @@ dialog h3 { margin: 20px 0 8px; font-size: 14px; }
 .tile em, #scores-body td em { display: block; color: var(--soft); font-style: normal; }
 .tile em { color: var(--ink); opacity: .75; }
 .against { display: inline-flex; gap: 8px; align-items: center; margin: 0 0 14px; color: var(--soft); }
-.legend { display: flex; gap: 16px; margin: 12px 0 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 12px 0 0; }
+.legend span { white-space: nowrap; }
 .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: 3px; border-radius: 2px; }
 .legend i.dashed { background: repeating-linear-gradient(90deg, var(--soft) 0 5px, transparent 5px 9px); width: 23px; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px 28px; }
@@ -289,6 +290,8 @@ a.field { display: inline-flex; align-items: center; color: var(--ink); text-dec
 #trust-dialog section > .note { margin: 0 0 8px; }
 .trust-charts { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 #trust-body .tiles { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 14px; }
+/* On a phone the three claims fit beside each other with short bars. */
+@media (max-width: 760px) { #trust-body th, #trust-body td { padding: 5px 3px; font-size: 12px; } #trust-body .meter { grid-template-columns: 22px 3em; gap: 4px; } }
 .meter { display: inline-grid; grid-template-columns: minmax(48px, 90px) 3.4em; gap: 8px; align-items: center; justify-content: end; }
 .meter > span { height: 7px; border-radius: 0 4px 4px 0; background: var(--raised); overflow: hidden; }
 .meter i { display: block; height: 100%; }
