@@ -138,14 +138,14 @@ export class Slider {
   }
 }
 
-// TaskTimeline draws one bar for each task, on the slider's axis.
+// TaskTimeline draws one bar for each task, on the slider's axis, with its name.
 export class TaskTimeline {
   constructor(canvas, slider, pick) {
     Object.assign(this, { canvas, slider, tasks: [], rows: [], sel: null, onMap: () => true });
     // The canvas stays in place and shows the rows that the panel is scrolled to.
     this.panel = canvas.parentElement.parentElement;
     this.panel.addEventListener('scroll', () => this.draw());
-    const find = e => this.rows.find(r => e.offsetY + this.panel.scrollTop >= r.y && e.offsetY + this.panel.scrollTop < r.y + 15 && e.offsetX >= r.x0 && e.offsetX <= r.x1);
+    const find = e => this.rows.find(r => e.offsetY + this.panel.scrollTop >= r.y && e.offsetY + this.panel.scrollTop < r.y + 15 && e.offsetX >= r.left && e.offsetX <= r.right);
     canvas.addEventListener('click', e => { const r = find(e); if (r) pick(r.task); });
     canvas.addEventListener('pointermove', e => {
       const r = find(e);
@@ -155,20 +155,28 @@ export class TaskTimeline {
     });
   }
   draw() {
-    // Tasks on the map come first, then those elsewhere.
+    // Tasks on the map come first, then those elsewhere. A bar too short for its
+    // name has it written beside it, and no other bar is put there.
     const s = this.slider, ROW = 17, right = this.canvas.clientWidth - PAD;
-    const here = [], elsewhere = [];
+    const here = [], elsewhere = [], pen = this.canvas.getContext('2d');
+    pen.font = '11px system-ui';
     for (const task of this.tasks) {
-      const x0 = Math.max(s.x(task.start), PAD), x1 = Math.min(s.x(task.end), right);
-      if (x1 >= PAD && x0 <= right && x1 > x0) (task.id === this.sel || this.onMap(task) ? here : elsewhere).push({ task, x0, x1: Math.max(x1, x0 + 3) });
+      let x0 = Math.max(s.x(task.start), PAD), x1 = Math.min(s.x(task.end), right);
+      if (x1 < PAD || x0 > right || x1 <= x0) continue;
+      x1 = Math.max(x1, x0 + 3);
+      const name = task.name.replace(/ area$/, ''), wide = pen.measureText(name).width;
+      const inside = x1 - x0 > wide + 10, after = !inside && x1 + 6 + wide <= right;
+      const r = { task, name, x0, x1, inside, left: inside || after ? x0 : x0 - 6 - wide, right: after ? x1 + 6 + wide : x1 };
+      r.text = inside ? x0 + 5 : after ? x1 + 5 : r.left;
+      (task.id === this.sel || this.onMap(task) ? here : elsewhere).push(r);
     }
     let top = 6;
     const pack = rows => {
       const lanes = [];
-      for (const r of rows) {
-        let i = lanes.findIndex(end => end < r.x0 - 2);
+      for (const r of rows.sort((a, b) => a.left - b.left)) {
+        let i = lanes.findIndex(end => end < r.left - 6);
         if (i < 0) i = lanes.push(0) - 1;
-        lanes[i] = r.x1; r.y = top + i * ROW;
+        lanes[i] = r.right; r.y = top + i * ROW;
       }
       top += lanes.length * ROW;
     };
@@ -192,9 +200,9 @@ export class TaskTimeline {
       g.beginPath(); g.roundRect(r.x0 + .5, r.y + .5, Math.max(2, r.x1 - r.x0 - 1), 13, 3);
       if (!next) { g.fillStyle = 'rgb(232 177 58 / .3)'; g.fill(); }
       g.setLineDash(next ? [3, 3] : []); g.strokeStyle = sel ? '#fff' : col; g.lineWidth = sel ? 2 : 1; g.stroke(); g.setLineDash([]);
-      g.save(); g.clip();
-      if (r.x1 - r.x0 > 46) { g.fillStyle = css('--ink'); g.fillText(r.task.name.replace(/ area$/, ''), r.x0 + 5, r.y + 11); }
-      g.restore();
+      g.globalAlpha = past ? .7 : 1; // the name of a past one can still be read
+      g.fillStyle = r.inside || sel ? css('--ink') : css('--soft');
+      g.fillText(r.name, r.text, r.y + 11);
     }
     g.globalAlpha = 1; g.fillStyle = 'rgb(255 255 255 / .8)'; g.fillRect(now - .5, from, 1, H);
   }
