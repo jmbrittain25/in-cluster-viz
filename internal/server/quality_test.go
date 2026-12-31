@@ -130,7 +130,8 @@ func TestVerdicts(t *testing.T) {
 			{Entity: "E-1", Kind: feed.CopiedID, From: t0, Address: "111", Own: "999", Victim: "E-2"},
 			{Entity: "E-3", Kind: feed.FalsePosition, From: t0.Add(time.Hour), Address: "333", East: 500},
 		},
-		offsets: []feed.SensorOffset{{Feed: feed.Signals, Sensor: "S-1", East: 100, North: -50}},
+		offsets:   []feed.SensorOffset{{Feed: feed.Signals, Sensor: "S-1", East: 100, North: -50}},
+		knowsLies: true, knowsOffsets: true,
 	}
 	a := &about{entities: map[string]feed.Entry{"E-1": {ID: "E-1", Name: "Liar", Address: "999"}, "E-2": {ID: "E-2", Name: "Owner", Address: "111"}}}
 	early, late := t0.Add(10*time.Minute), t0.Add(2*time.Hour)
@@ -152,6 +153,13 @@ func TestVerdicts(t *testing.T) {
 		got, why := q.verdict(&c.f, from, a)
 		if got != c.verdict || !strings.Contains(why, c.part) {
 			t.Errorf("%s of %s: %s, %q; want %s with %q", c.f.Kind, c.f.Source, got, why, c.verdict, c.part)
+		}
+	}
+	// A run that keeps no record of what was falsified cannot say that a finding
+	// is wrong.
+	for _, f := range []feed.Finding{{Kind: feed.FalsePosition, Source: "222"}, {Kind: feed.SensorOff, Feed: feed.Signals, Source: "S-1"}} {
+		if got, why := (&quality{}).verdict(&f, nil, a); got != "unknown" || !strings.Contains(why, "no record") {
+			t.Errorf("%s without a record: %s, %q; want unknown", f.Kind, got, why)
 		}
 	}
 }

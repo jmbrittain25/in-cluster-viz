@@ -27,6 +27,9 @@ type quality struct {
 	trust    *feed.TrustFile
 	lies     []feed.Lie
 	offsets  []feed.SensorOffset
+	// Whether the run holds a record of what was falsified at all: without one,
+	// nothing can be said to be wrong.
+	knowsLies, knowsOffsets bool
 }
 
 // checked says that a consistency check has looked at the run.
@@ -57,8 +60,13 @@ func (s *Server) quality(ctx context.Context, set *store.Dataset) (*quality, err
 				if err := json.Unmarshal(d.Body, into); err != nil {
 					return nil, 0, 0, err
 				}
-				if kind == store.DocTrust {
+				switch kind {
+				case store.DocTrust:
 					q.trust = &trust
+				case store.DocLies:
+					q.knowsLies = true
+				case store.DocOffsets:
+					q.knowsOffsets = true
 				}
 			}
 		}
@@ -304,14 +312,14 @@ func matches(f *feed.Finding, l *feed.Lie, from map[string][]string) bool {
 // or unknown, and why. from gives the entities behind its files.
 func (q *quality) verdict(f *feed.Finding, from map[string][]string, a *about) (verdict, why string) {
 	switch {
-	case f.Kind == feed.SensorOff:
+	case f.Kind == feed.SensorOff && q.knowsOffsets:
 		for _, o := range q.offsets {
 			if o.Feed == f.Feed && o.Sensor == f.Source && math.Hypot(o.East, o.North) > 0 {
 				return "right", "It really places things " + offsetWords(o.East, o.North) + " of where they are."
 			}
 		}
 		return "wrong", "The simulator gave it no constant error."
-	case !doubt(f.Kind):
+	case !doubt(f.Kind) || !q.knowsLies:
 		return "unknown", "The truth keeps no record of this."
 	}
 	var near *feed.Lie
@@ -613,7 +621,7 @@ func (s *Server) sourceRows(ctx context.Context, q *request, qual *quality, then
 	}
 	for _, o := range then.Offsets {
 		v := offsetView{Offset: o}
-		if truth {
+		if truth && qual.knowsOffsets {
 			t := [2]float64{}
 			for _, x := range qual.offsets {
 				if x.Feed == o.Feed && x.Sensor == o.Source {
