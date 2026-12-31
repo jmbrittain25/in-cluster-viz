@@ -471,6 +471,10 @@ func (s *Store) Load(ctx context.Context, os *objstore.Store, name, prefix strin
 		return err
 	}
 	for _, e := range existing {
+		if e.Name == name && e.Run {
+			// Saved under it, the two would take turns in one dataset.
+			return fmt.Errorf("%q is a run of the simulator: give the recording another name", name)
+		}
 		if e.Name == name {
 			d.Created, d.From, d.To = e.Created, e.From, e.To
 			d.Measurements, d.Tracks, d.Truth = e.Measurements, e.Tracks, e.Truth

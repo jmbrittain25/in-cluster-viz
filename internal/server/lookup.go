@@ -855,8 +855,12 @@ func (s *Server) loadDataset(w http.ResponseWriter, r *http.Request) error {
 		w.WriteHeader(http.StatusAccepted)
 		return reply(w, in)
 	}
-	if in.Name == "" {
-		in.Name = store.NameFor(in.Prefix)
+	sets, err := s.st.Datasets(r.Context())
+	if err != nil {
+		return err
+	}
+	if in.Name, err = recordingName(in.Name, in.Prefix, sets); err != nil {
+		return badRequest(err.Error())
 	}
 	if !store.ValidName(in.Name) || in.Name == store.Live {
 		return badRequest("a name may use letters, digits, dots, dashes and underscores, and cannot be \"live\"")
@@ -884,6 +888,26 @@ func (s *Server) loadDataset(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	return reply(w, in)
+}
+
+// recordingName gives the dataset of a recording its name: the one asked for, or
+// else one after its folder. A run of the simulator keeps its own, or the two
+// would take turns in one dataset.
+func recordingName(asked, prefix string, sets []store.Dataset) (string, error) {
+	taken := func(name string) bool {
+		return slices.ContainsFunc(sets, func(d store.Dataset) bool { return d.Run && d.Name == name })
+	}
+	name := asked
+	if name == "" {
+		name = store.NameFor(prefix)
+		for taken(name) {
+			name += "-recording"
+		}
+	}
+	if taken(name) {
+		return "", fmt.Errorf("%q is a run of the simulator: give the recording another name", name)
+	}
+	return name, nil
 }
 
 // Load brings in a recording and then runs the follow-up step, if any.
