@@ -955,7 +955,7 @@ document.addEventListener('keydown', e => {
   if (e.key === '?') $('help-dialog').showModal();
   if (e.key === '/') { e.preventDefault(); $('search').focus(); $('search').select(); }
   // The arrows step through time, unless what has the focus uses them.
-  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.defaultPrevented && !e.target.closest('.leaflet-container, input[type=range], canvas, .win, .search, #tools')) {
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.defaultPrevented && !e.target.closest('.leaflet-container, input[type=range], canvas, .win, .search, #tools')) {
     e.preventDefault(); slider.nudge((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 2));
   }
   if (e.key === 'Escape') { if ($('tools').classList.contains('open')) return menu(false); items.closeTop() || select(''); }
