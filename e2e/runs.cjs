@@ -138,6 +138,21 @@ const tests = {
     assert.equal(await page.locator('#feeds-panel').isVisible(), false);
   },
 
+  async 'what a consistency check found leads to the map'(browser) {
+    const trust = await get(`trust/${run}`);
+    if (!trust.checked || !trust.findings.length) return 'skipped: no consistency check has found anything in the run';
+    const page = await open(browser);
+    await page.click('#trust-open');
+    const first = page.locator('#trust-body .finding').first();
+    await first.waitFor();
+    await shoot(page, 'trust');
+    const title = await first.locator('strong').innerText();
+    await first.click();
+    await page.locator('#details h2', { hasText: title }).waitFor();
+    assert.equal(await page.locator('#trust-dialog').isVisible(), false);
+    await settled(page); await shoot(page, 'finding');
+  },
+
   async 'a running simulation is followed and controlled'(browser, set) {
     if (set.status !== 'running') return 'skipped: the run is not going on';
     const page = await open(browser);
