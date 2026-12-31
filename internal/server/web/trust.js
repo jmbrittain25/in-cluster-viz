@@ -41,6 +41,15 @@ export function finding(f, open) {
   return b;
 }
 
+// spark draws how the trust in one source went, from 0 at the foot to 1.
+function spark(history) {
+  const xs = history.map(p => Date.parse(p.t)), x0 = xs[0], x1 = Math.max(xs.at(-1), x0 + 1);
+  const d = history.map((p, i) => (i ? 'L' : 'M') + (1 + (xs[i] - x0) / (x1 - x0) * 62).toFixed(1) + ',' + (15 - p.trust * 14).toFixed(1)).join('');
+  const s = svg('svg', { class: 'spark', viewBox: '0 0 64 16', role: 'img', 'aria-label': `Trust since ${stamp(history[0].t)}, from ${percent(history[0].trust)} to ${percent(history.at(-1).trust)}` }, svg('path', { d }));
+  s.append(svg('title', {}, `${percent(history[0].trust)} at ${stamp(history[0].t)}, ${percent(history.at(-1).trust)} at ${stamp(history.at(-1).t)}`));
+  return s;
+}
+
 const table = (head, rows) => el('table', {},
   el('thead', {}, el('tr', {}, ...head.map(h => el('th', { textContent: h })))),
   el('tbody', {}, ...rows));
@@ -88,10 +97,10 @@ function sources(d, on) {
   const all = d.sources.length > 12;
   const row = s => {
     const name = [s.name && s.name !== s.source ? s.name : null, s.source].filter(Boolean).join(' · ');
-    const r = el('tr', {}, cell(name), cell(feedName(s.feed)), cell(CLAIMS.find(c => c[0] === s.claim)?.[1] || s.claim), cell(meter(s.trust)), cell(num(Math.round(s.observations))));
+    const r = el('tr', {}, cell(name), cell(feedName(s.feed)), cell(CLAIMS.find(c => c[0] === s.claim)?.[1] || s.claim), cell(meter(s.trust)), cell(s.history?.length > 1 ? spark(s.history) : ''), cell(num(Math.round(s.observations))));
     return s.track || s.item || s.lon || s.lat ? leads(r, () => on.source(s)) : r;
   };
-  const t = table(['Source', 'Feed', 'What it claims', 'Trust', 'Observations'], d.sources.slice(0, 12).map(row));
+  const t = table(['Source', 'Feed', 'What it claims', 'Trust', 'Over time', 'Observations'], d.sources.slice(0, 12).map(row));
   const more = all ? el('button', { className: 'field', textContent: `Show all ${d.sources.length}` }) : null;
   if (more) more.onclick = () => { t.tBodies[0].replaceChildren(...d.sources.map(row)); more.remove(); };
   return part('Sources in doubt', 'The least trusted first. Pick one to see it on the map.', el('div', { className: 'wide' }, t), more);

@@ -277,7 +277,7 @@ func (q *quality) trust(ctx context.Context, b []byte) error {
 	if t.Updated.IsZero() {
 		return nil
 	}
-	t.History = nil // the newest file has it all
+	t.History, t.SourceHistory = nil, nil // the newest file has it all
 	old, err := json.Marshal(t)
 	if err != nil {
 		return err

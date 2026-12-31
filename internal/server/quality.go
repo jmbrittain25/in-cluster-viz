@@ -437,6 +437,13 @@ type sourceTrust struct {
 	Item  string  `json:"item,omitempty"`
 	Lon   float64 `json:"lon,omitempty"`
 	Lat   float64 `json:"lat,omitempty"`
+	// History is the trust in it up to the selected time, where it was kept.
+	History []trustPoint `json:"history,omitempty"`
+}
+
+type trustPoint struct {
+	T     time.Time `json:"t"`
+	Trust float64   `json:"trust"`
 }
 
 type offsetView struct {
@@ -609,8 +616,21 @@ func (s *Server) sourceRows(ctx context.Context, q *request, qual *quality, then
 	if err != nil {
 		return err
 	}
+	history := map[[3]string][]trustPoint{}
+	if qual.trust != nil {
+		for _, h := range qual.trust.SourceHistory {
+			if !h.T.After(q.at) {
+				k := [3]string{h.Feed, h.Source, h.Claim}
+				history[k] = append(history[k], trustPoint{h.T, h.Trust})
+			}
+		}
+	}
 	for _, t := range src {
-		row := sourceTrust{Trust: t}
+		row := sourceTrust{Trust: t, History: history[[3]string{t.Feed, t.Source, t.Claim}]}
+		slices.SortStableFunc(row.History, func(a, b trustPoint) int { return a.T.Compare(b.T) })
+		if n := len(row.History); n > 60 {
+			row.History = row.History[n-60:]
+		}
 		if x, ok := senders[bare(t.Source)]; ok {
 			row.Name, row.Item, row.Lon, row.Lat = x.Name, x.Item, x.Lon, x.Lat
 		}

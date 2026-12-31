@@ -296,6 +296,8 @@ a.field { display: inline-flex; align-items: center; color: var(--ink); text-dec
 .meter > span { height: 7px; border-radius: 0 4px 4px 0; background: var(--raised); overflow: hidden; }
 .meter i { display: block; height: 100%; }
 .meter b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+svg.spark { width: 64px; height: 16px; vertical-align: middle; }
+svg.spark path { fill: none; stroke: var(--soft); stroke-width: 1.5; stroke-linejoin: round; }
 tr.leads { cursor: pointer; }
 tr.leads:hover, tr.leads:focus-visible { background: rgb(255 255 255 / .06); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0 0 8px; }
