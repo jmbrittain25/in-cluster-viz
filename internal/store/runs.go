@@ -88,7 +88,7 @@ func (s *Store) SaveTrackPoints(ctx context.Context, dataset string, points []fe
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	ts := make([]wire.Track, len(points))
-	b, err := s.Conn.PrepareBatch(ctx, "INSERT INTO track_files (dataset, track, t, issued, id, key, class, prob, name, status, hits, sources)")
+	b, err := s.Conn.PrepareBatch(ctx, "INSERT INTO track_files (dataset, track, t, issued, id, key, class, prob, name, status, hits, sources, warnings, addresses)")
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func (s *Store) SaveTrackPoints(ctx context.Context, dataset string, points []fe
 		if len(p.Classes) > 0 {
 			class, prob = p.Classes[0].Name, p.Classes[0].Prob
 		}
-		if err := b.Append(dataset, p.ID, time.UnixMilli(p.T), time.UnixMilli(p.Issued), files[i].ID, files[i].Key, class, float32(prob), p.Name, p.Status, uint32(max(0, p.Hits)), p.Sources); err != nil {
+		if err := b.Append(dataset, p.ID, time.UnixMilli(p.T), time.UnixMilli(p.Issued), files[i].ID, files[i].Key, class, float32(prob), p.Name, p.Status, uint32(max(0, p.Hits)), p.Sources, p.Warnings, p.Names); err != nil {
 			return err
 		}
 	}
@@ -174,13 +174,19 @@ func (s *Store) UsedBy(ctx context.Context, dataset, item string) ([]TrackFile, 
 }
 
 // TrackNote is what labels say about a track.
-type TrackNote struct{ Class, Name, Status string }
+type TrackNote struct {
+	Class, Name, Status string
+	// Warnings are what a consistency check flags about what it says of itself,
+	// and Addresses those that it sends.
+	Warnings, Addresses []string
+}
 
 // TrackNotes gives the newest note of every track with a point in a window. The
 // newest is the one issued last: the point that ends a track has the time of its
 // last measurement, which is before that of the point that said it was coasting.
 func (s *Store) TrackNotes(ctx context.Context, dataset string, w Window) (map[string]TrackNote, error) {
-	rows, err := s.Conn.Query(ctx, fmt.Sprintf(`SELECT track, toString(argMax(class, (issued, status = 'dropped'))), argMax(name, (issued, status = 'dropped')), toString(argMax(status, (issued, status = 'dropped'))) FROM track_files
+	rows, err := s.Conn.Query(ctx, fmt.Sprintf(`SELECT track, toString(argMax(class, (issued, status = 'dropped'))), argMax(name, (issued, status = 'dropped')), toString(argMax(status, (issued, status = 'dropped'))),
+			argMax(warnings, (issued, status = 'dropped')), argMax(addresses, (issued, status = 'dropped')) FROM track_files
 		WHERE dataset = %s AND (t >= %s OR issued >= %[2]s) AND t <= %[3]s AND issued <= %[3]s GROUP BY track`, quote(dataset), ts(w.From), ts(w.To)))
 	if err != nil {
 		return nil, err
@@ -190,7 +196,7 @@ func (s *Store) TrackNotes(ctx context.Context, dataset string, w Window) (map[s
 	for rows.Next() {
 		var id string
 		var n TrackNote
-		if err := rows.Scan(&id, &n.Class, &n.Name, &n.Status); err != nil {
+		if err := rows.Scan(&id, &n.Class, &n.Name, &n.Status, &n.Warnings, &n.Addresses); err != nil {
 			return nil, err
 		}
 		out[id] = n

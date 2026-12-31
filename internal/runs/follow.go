@@ -47,6 +47,8 @@ type follower struct {
 	caught bool         // all files there were at the last look are stored
 	dirty  bool         // something was stored since the counts were last taken
 	truth  atomic.Int64 // until when the truth is stored, in milliseconds
+	// quality counts the changes of what is known about data quality.
+	quality int
 }
 
 // identity tells a run from one that takes its place: its settings are written
@@ -127,6 +129,7 @@ func (f *follower) follow(ctx context.Context, known *store.Run) error {
 	g.Go(func() error { return f.watchFiles(ctx, true) })
 	g.Go(func() error { return f.watchFiles(ctx, false) })
 	g.Go(func() error { return f.watchTruth(ctx) })
+	g.Go(func() error { return f.watchQuality(ctx) })
 	g.Go(func() error { return f.keepScore(ctx) })
 	return g.Wait()
 }
@@ -163,7 +166,7 @@ func (f *follower) watchClock(ctx context.Context) error {
 			f.mu.Lock()
 			back := c.Now.Before(f.run.Clock.Now) || !c.Start.Equal(f.run.Clock.Start)
 			f.run.Clock = c
-			run, caught, dirty := f.run, f.caught, f.dirty
+			run, caught, dirty, quality := f.run, f.caught, f.dirty, f.quality
 			f.mu.Unlock()
 			if time.Since(checked) > 5*time.Second || back {
 				id, err := identity(ctx, f.obj, f.prefix, f.tracks, c)
@@ -188,7 +191,9 @@ func (f *follower) watchClock(ctx context.Context) error {
 			f.set.Status, f.set.Message = status(c, run.Stored, caught)
 			f.set.From, f.set.To = c.Start, run.Stored
 			run.Clock.Wall = time.Time{} // says nothing new by itself
-			if b, _ := json.Marshal([]any{run, f.set}); string(b) != saved {
+			// New findings or trust count as a change too, so that pictures of the
+			// run are drawn anew.
+			if b, _ := json.Marshal([]any{run, f.set, quality}); string(b) != saved {
 				if gone, err := f.st.Removed(ctx, f.name); err == nil && gone {
 					return errOver // or saving it would bring it back
 				}

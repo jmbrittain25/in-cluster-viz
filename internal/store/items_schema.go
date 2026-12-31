@@ -44,6 +44,17 @@ var itemsSchema = []string{
 	`CREATE TABLE IF NOT EXISTS run_docs (
 		dataset LowCardinality(String), kind LowCardinality(String), id String, body String
 	) ENGINE = ReplacingMergeTree ORDER BY (dataset, kind, id)`,
+	// What consistency checks beside a tracker found, see feed.Finding: a row for
+	// each version of each finding.
+	`CREATE TABLE IF NOT EXISTS findings (
+		dataset LowCardinality(String), id String, version UInt32, issued DateTime64(3, 'UTC'), kind LowCardinality(String),
+		feed LowCardinality(String), source String, other String, entity String, prob Float32, withdrawn Bool, detail String,
+		files Array(String), lon Float64, lat Float64
+	) ENGINE = ReplacingMergeTree ORDER BY (dataset, id, version, issued)`,
+	// What a track is flagged for and what it says it is, and what a self report
+	// says it is: to match them to findings.
+	`ALTER TABLE track_files ADD COLUMN IF NOT EXISTS warnings Array(String), ADD COLUMN IF NOT EXISTS addresses Array(String)`,
+	`ALTER TABLE items ADD COLUMN IF NOT EXISTS address String`,
 	// How far the watcher is with each run. The marks are the minutes from which
 	// it has to look again after a restart.
 	`CREATE TABLE IF NOT EXISTS runs (

@@ -3,6 +3,7 @@ package runs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/jmbrittain25/in-cluster-viz/internal/objstore"
 	"github.com/jmbrittain25/in-cluster-viz/internal/runs/sample"
 	"github.com/jmbrittain25/in-cluster-viz/internal/store"
+	"github.com/jmbrittain25/in-cluster-viz/internal/wire"
 )
 
 type object struct {
@@ -262,6 +264,163 @@ func TestFollowRun(t *testing.T) {
 	must(obj.RemoveAll(ctx, root+"/"+name+"/"))
 	until(t, "the dataset to go", func() bool { return set().Name == "" })
 	stop()
+}
+
+// What consistency checks beside a tracker write is followed with the run, and
+// so is the simulator's own record of what it falsified.
+func TestFollowQuality(t *testing.T) {
+	ctx, st, obj := services(t)
+	const root, name = "tests/quality", "quality-test"
+	clean := func() {
+		c := context.WithoutCancel(ctx)
+		obj.RemoveAll(c, root+"/")
+		st.Delete(c, name)
+		st.ForgetRun(c, name)
+	}
+	clean()
+	t.Cleanup(clean)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := sample.New(ctx, obj, root+"/"+name)
+	must(err)
+	must(r.Minute(0, 30, "running"))
+	put := func(key string, v any) {
+		t.Helper()
+		b, err := json.Marshal(v)
+		must(err)
+		must(obj.Put(ctx, root+"/"+name+"/"+key, b))
+	}
+	at := sample.Start.Add(30 * time.Second)
+	const address = "212000001" // that the self reports of the sample give
+	flagged := feed.TrackPoint{Track: wire.Track{ID: "T999", Issued: at.UnixMilli(), State: wire.State{T: at.UnixMilli(), Lon: 33, Lat: 34.2}},
+		Names: []string{"AIS:" + address}, Warnings: []string{feed.CopiedID}, Status: "confirmed"}
+	put("out/"+feed.Key(feed.Tracks, at, flagged.ID, "json"), flagged)
+	finding := func(version int, issued time.Time, withdrawn bool) {
+		t.Helper()
+		f := feed.Finding{ID: "f-1", Version: version, Issued: issued, Kind: feed.CopiedID, Feed: feed.SelfReports, Source: "AIS:" + address,
+			Entity: "T999", Prob: 0.8, Withdrawn: withdrawn, Detail: "two senders", Files: []string{"sel-000001"}, Lon: 33, Lat: 34.2}
+		put("fusion/"+feed.Key("consistency", issued, fmt.Sprintf("%s_%d", f.ID, version), "json"), f)
+	}
+	trust := func(updated time.Time, v float64) {
+		t.Helper()
+		of := feed.Trust{Feed: feed.SelfReports, Claim: feed.ClaimIdentity, Trust: v, N: 10}
+		put("fusion/trust.json", feed.TrustFile{Updated: updated, Feeds: []feed.Trust{of}, Sources: []feed.Trust{of},
+			History: []feed.TrustAt{{T: updated, Feed: of.Feed, Claim: of.Claim, Trust: v, N: 10}}})
+	}
+	finding(1, at, false)
+	trust(at, 0.9)
+	put("truth/lies.json", []feed.Lie{{Entity: "E-00001", Kind: feed.CopiedID, From: at, Address: address}})
+	put("truth/offsets.json", []feed.SensorOffset{{Feed: feed.MTI, Sensor: sample.Sensor, East: 100}})
+
+	watching := func() (stop func()) {
+		c, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { Watch(c, st, obj, root, feed.Out, time.Hour); close(done) }()
+		return func() { cancel(); <-done }
+	}
+	stop := watching()
+	defer func() { stop() }()
+
+	findings := func() []feed.Finding {
+		t.Helper()
+		fs, err := st.Findings(ctx, name)
+		must(err)
+		return fs
+	}
+	docs := func(kind string) []store.Doc {
+		t.Helper()
+		d, err := st.Docs(ctx, name, kind)
+		must(err)
+		return d
+	}
+	until(t, "the findings, the trust and the truth", func() bool {
+		return len(findings()) == 1 && len(docs(store.DocTrust)) == 1 && len(docs(store.DocLies)) == 1 && len(docs(store.DocOffsets)) == 1
+	})
+	if f := findings()[0]; f.Version != 1 || !f.Issued.Equal(at) || f.Source != "AIS:"+address || f.Entity != "T999" || len(f.Files) != 1 || f.Prob != float64(float32(0.8)) {
+		t.Errorf("%+v", f)
+	}
+
+	// Tracks and self reports say what they send, to be matched with findings.
+	window := store.Window{From: sample.Start.Add(-time.Hour), To: sample.Start.Add(time.Hour)}
+	until(t, "the flagged track", func() bool {
+		notes, err := st.TrackNotes(ctx, name, window)
+		must(err)
+		n := notes[flagged.ID]
+		return slices.Equal(n.Warnings, []string{feed.CopiedID}) && slices.Equal(n.Addresses, []string{"AIS:" + address})
+	})
+	until(t, "the self report", func() bool {
+		got, err := st.Senders(ctx, name, []string{address}, sample.Start.Add(time.Hour))
+		must(err)
+		return got[address].Item != ""
+	})
+	if got, err := st.FindSenders(ctx, name, "2120", sample.Start.Add(time.Hour), 5); err != nil || len(got) != 1 || got[0].Address != address {
+		t.Errorf("found %+v %v", got, err)
+	}
+	if got, err := st.Senders(ctx, name, []string{address}, sample.Start.Add(-time.Hour)); err != nil || len(got) != 0 {
+		t.Errorf("nothing had come by then: %+v %v", got, err)
+	}
+
+	// A finding is taken back, and more is known of the feed later on.
+	finding(2, at.Add(time.Minute), true)
+	trust(at.Add(20*time.Minute), 0.5)
+	latest := func() (tf feed.TrustFile) {
+		t.Helper()
+		if d := docs(store.DocTrust); len(d) == 1 {
+			must(json.Unmarshal(d[0].Body, &tf))
+		}
+		return tf
+	}
+	until(t, "the second version and the later trust", func() bool { return len(findings()) == 2 && latest().Updated.Equal(at.Add(20*time.Minute)) })
+	if fs := findings(); fs[0].Version != 1 || fs[1].Version != 2 || !fs[1].Withdrawn {
+		t.Errorf("%+v", fs)
+	}
+	// What was said before is kept, to show what was known at a selected time.
+	before, err := st.TrustBefore(ctx, name, at.Add(10*time.Minute))
+	must(err)
+	var old feed.TrustFile
+	if len(before) == 0 || json.Unmarshal(before[0].Body, &old) != nil || !old.Updated.Equal(at) || len(old.History) != 0 {
+		t.Errorf("by the tenth minute: %d files, %+v", len(before), old)
+	}
+
+	// Taken up again, the run holds it all once more, and what was said at
+	// earlier times, which no file says any longer.
+	kept := func() int {
+		t.Helper()
+		d, err := st.TrustBefore(ctx, name, at.Add(time.Hour))
+		must(err)
+		return len(d)
+	}
+	stop()
+	stop = watching()
+	until(t, "the run to be taken up again", func() bool { return len(findings()) == 2 && latest().Updated.Equal(at.Add(20*time.Minute)) })
+	if n := kept(); n != 2 {
+		t.Errorf("%d files of trust are kept, want 2", n)
+	}
+
+	// A check that is run again from the start takes its findings with it, and
+	// what it said before: whether this happens while the run is watched or not.
+	for i, watched := range []bool{true, false} {
+		if !watched {
+			trust(at.Add(25*time.Minute), 0.4)
+			until(t, "a later file", func() bool { return latest().Updated.Equal(at.Add(25 * time.Minute)) })
+			stop()
+		}
+		must(obj.RemoveAll(ctx, root+"/"+name+"/fusion/"))
+		updated := at.Add(time.Duration(i+1) * time.Minute)
+		finding(1, at, false)
+		trust(updated, 0.7)
+		if !watched {
+			stop = watching()
+		}
+		until(t, "the new start", func() bool {
+			fs := findings()
+			return len(fs) == 1 && fs[0].Version == 1 && latest().Updated.Equal(updated) && kept() == 1
+		})
+	}
 }
 
 // TestWriteSample makes a run to look at: VIZ_SAMPLE=runs/sample go test -run WriteSample ./internal/runs
