@@ -245,6 +245,10 @@ type TrackPoint struct {
 	// Warnings are the kinds of finding about what the entity says of itself,
 	// such as FalsePosition. From consistency checks.
 	Warnings []string `json:"warnings,omitempty"`
+	// Library is the ID of the library of radar signatures that classes and
+	// length come from, if any did: a point is only comparable with others of
+	// the same library.
+	Library string `json:"library,omitempty"`
 }
 
 // Key is where a file goes under the input or output prefix: a folder for each

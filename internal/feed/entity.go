@@ -49,6 +49,9 @@ type EntityRecord struct {
 	LastSeen  time.Time `json:"last_seen"`
 	// Settings that applied to it when this version was made.
 	Settings *EntitySettings `json:"settings,omitempty"`
+	// Library is the ID of the library of radar signatures that the evidence
+	// of class and size came from.
+	Library string `json:"library,omitempty"`
 
 	// Parts are the stretches of the tracker's tracks that are this entity, in
 	// order of time. Track is the tracker's own ID, so one entity often has
