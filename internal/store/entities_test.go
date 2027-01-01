@@ -45,6 +45,12 @@ func TestOwnedDetections(t *testing.T) {
 	add(point("T1", s(80), []string{"m6"}, nil))
 	add(point("T2", s(90), []string{"m6"}, nil))
 	add(point("T1", s(100), nil, []string{"m6"}))
+	// A track of the MHT that changes its mind about one detection and back, as
+	// in the note of the mht branch: named, withdrawn, named, withdrawn.
+	add(point("T9", s(0), []string{"m9"}, nil))
+	add(point("T9", s(10), nil, []string{"m9"}))
+	add(point("T9", s(20), []string{"m9"}, nil))
+	add(point("T9", s(30), []string{"m10"}, []string{"m9"}))
 	if err := st.SaveTrackPoints(ctx, ds, ps, fs); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +68,9 @@ func TestOwnedDetections(t *testing.T) {
 		{"the other track", []Stretch{{Track: "T2", From: s(0), To: s(90)}}, time.Time{}, []string{"m3", "m6"}},
 		{"both", append([]Stretch{{Track: "T2", From: s(0), To: s(90)}}, whole...), time.Time{}, []string{"m1", "m3", "m4", "m5", "m6"}},
 		{"the first to name m6, before the second did", []Stretch{{Track: "T1", From: s(75), To: s(85)}}, s(86), []string{"m6"}},
+		{"a change of mind and back, and again", []Stretch{{Track: "T9", From: s(0), To: s(30)}}, time.Time{}, []string{"m10"}},
+		{"while it held it the second time", []Stretch{{Track: "T9", From: s(0), To: s(30)}}, s(27), []string{"m9"}},
+		{"while it had given it up", []Stretch{{Track: "T9", From: s(0), To: s(30)}}, s(17), nil},
 	} {
 		got, err := st.Owned(ctx, ds, c.ps, c.by)
 		if err != nil {
