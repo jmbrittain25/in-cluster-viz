@@ -37,9 +37,10 @@ type Item struct {
 	Class      string    `json:"class,omitempty"` // likeliest class or emitter
 	Prob       float32   `json:"prob,omitempty"`
 	Name       string    `json:"name,omitempty"`
-	Ref        string    `json:"ref,omitempty"` // the image of a classification
-	Dir        float32   `json:"dir"`           // degrees: to the radar, of the object, or of the bearing
-	Speed      float32   `json:"speed"`         // m/s: range rate, or over ground
+	Address    string    `json:"address,omitempty"` // that a self report gives as its own
+	Ref        string    `json:"ref,omitempty"`     // the image of a classification
+	Dir        float32   `json:"dir"`               // degrees: to the radar, of the object, or of the bearing
+	Speed      float32   `json:"speed"`             // m/s: range rate, or over ground
 	Length     float32   `json:"length,omitempty"`
 	Width      float32   `json:"width,omitempty"`
 	Shape      Shape     `json:"-"`
@@ -73,7 +74,7 @@ func (s *Store) InsertItems(ctx context.Context, dataset string, items []Item) e
 		return nil
 	}
 	b, err := s.Conn.PrepareBatch(ctx, `INSERT INTO items (dataset, feed, id, t, avail, located, lon, lat, mx, my, cee, cen, cnn, west, east, south, north,
-		kind, level, sensor, class, prob, name, ref, dir, speed, length, width, shape, key, size)`)
+		kind, level, sensor, class, prob, name, address, ref, dir, speed, length, width, shape, key, size)`)
 	if err != nil {
 		return err
 	}
@@ -90,7 +91,7 @@ func (s *Store) InsertItems(ctx context.Context, dataset string, items []Item) e
 			shape = string(j)
 		}
 		if err := b.Append(dataset, m.Feed, m.ID, m.Collected, m.Available, m.Located, m.Lon, m.Lat, mx, my, m.EE, m.EN, m.NN,
-			float32(x.Lon0), float32(x.Lon1), float32(x.Lat0), float32(x.Lat1), m.Kind.String(), m.Level, m.Sensor, m.Class, m.Prob, m.Name, m.Ref,
+			float32(x.Lon0), float32(x.Lon1), float32(x.Lat0), float32(x.Lat1), m.Kind.String(), m.Level, m.Sensor, m.Class, m.Prob, m.Name, m.Address, m.Ref,
 			m.Dir, m.Speed, m.Length, m.Width, shape, m.Key, uint64(m.Size)); err != nil {
 			return err
 		}
@@ -190,7 +191,7 @@ func inBox(b geo.Box) string {
 	return q + " AND (" + strings.Join(parts, " OR ") + ")"
 }
 
-const itemColumns = `toString(feed), id, t, avail, located, lon, lat, cee, cen, cnn, toUInt8(kind), toString(level), toString(sensor), toString(class), prob, name, ref, dir, speed, length, width, shape, key, size`
+const itemColumns = `toString(feed), id, t, avail, located, lon, lat, cee, cen, cnn, toUInt8(kind), toString(level), toString(sensor), toString(class), prob, name, address, ref, dir, speed, length, width, shape, key, size`
 
 func (s *Store) items(ctx context.Context, where string) ([]Item, error) {
 	rows, err := s.Conn.Query(ctx, "SELECT "+itemColumns+" FROM items WHERE "+where)
@@ -205,7 +206,7 @@ func (s *Store) items(ctx context.Context, where string) ([]Item, error) {
 		var shape string
 		var size uint64
 		if err := rows.Scan(&m.Feed, &m.ID, &m.Collected, &m.Available, &m.Located, &m.Lon, &m.Lat, &m.EE, &m.EN, &m.NN, &k, &m.Level, &m.Sensor, &m.Class, &m.Prob,
-			&m.Name, &m.Ref, &m.Dir, &m.Speed, &m.Length, &m.Width, &shape, &m.Key, &size); err != nil {
+			&m.Name, &m.Address, &m.Ref, &m.Dir, &m.Speed, &m.Length, &m.Width, &shape, &m.Key, &size); err != nil {
 			return nil, err
 		}
 		m.Kind, m.Size = wire.Kind(k), int64(size)

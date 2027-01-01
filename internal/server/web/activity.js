@@ -22,7 +22,9 @@ export class Activity {
     const rows = Object.entries(FEED).map(([id, [name, col]]) => {
       const d = f.delays.find(d => d.feed === id), bins = f.bins.filter(b => b.feed === id);
       const row = el('div', { className: 'act' }, el('h3', {}, el('i', { className: 'sw', style: `--c:${col}` }), name, el('small', { textContent: d ? num(d.n) + (d.n === 1 ? ' file' : ' files') : 'none yet' })));
-      if (d) row.append(this.overTime(f, bins, col, name), this.delays(d, col, name));
+      // On a narrow screen each chart has its own heading.
+      const cap = textContent => el('p', { className: 'cap', textContent });
+      if (d) row.append(cap(`Files over time, by when they ${by}`), this.overTime(f, bins, col, name), cap('How long they took to arrive'), this.delays(d, col, name));
       return row;
     });
     this.box.replaceChildren(shut, el('h2', { textContent: 'Feed activity' }),
@@ -43,7 +45,7 @@ export class Activity {
   // Delays go from seconds to days, so the axis is one of powers of ten.
   delays(d, col, name) {
     const W = 250, H = 44, n = 24, max = Math.max(1, ...d.bins), x = i => 2 + i / n * (W - 4);
-    const g = svg('svg', { viewBox: `0 0 ${W} ${H + 14}`, role: 'img', 'aria-label': `Delay of ${name}: half came within ${lasted(d.p50)}, nine in ten within ${lasted(d.p90)}` });
+    const g = svg('svg', { class: 'delays', viewBox: `0 0 ${W} ${H + 14}`, role: 'img', 'aria-label': `Delay of ${name}: half came within ${lasted(d.p50)}, nine in ten within ${lasted(d.p90)}` });
     d.bins.forEach((c, i) => {
       if (!c || i > n) return;
       const h = Math.max(1.5, c / max * (H - 12));

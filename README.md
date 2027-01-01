@@ -77,7 +77,7 @@ With `--profile fusion` the fusion runs too, and `TRACKS=fusion` shows its track
 2. **The past.** Set *Look back* to an hour or more, then drag the bar at the bottom.
 3. **The future.** Set *Look ahead* to 30 minutes: dashed lines are projected tracks,
    dashed areas are tasks to come. *Task timeline* lists them.
-4. **Uncertainty.** Zoom in on a few tracks and switch on *Uncertainty ellipses*.
+4. **Uncertainty.** Zoom in on a few tracks and switch on *Uncertainty*.
 5. **A recording with truth.** Run `docker compose run --rm scenario`, which simulates one
    hour, and `docker compose run --rm track`. Both take a minute or so. Open the menu at the top left, press *Load* beside
    `scenarios/demo`, then *Open* it.
@@ -99,7 +99,11 @@ With `--profile fusion` the fusion runs too, and `TRACKS=fusion` shows its track
   whole path.
 - **Uncertainty ellipses** show the horizontal part of each covariance. Those of
   measurements appear when 10,000 or fewer are in view.
-- Click the clock, or press T, to type an exact time.
+- Click the clock, or press T, to type an exact time. Press / to search for a
+  name, address or track.
+- **Trust** appears for runs of the simulator that a consistency check has looked
+  at: how far each feed and source is believed, and what looks false
+  ([more](docs/viewer/README.md#data-quality-and-trust)).
 - **Truth** and **Tracker scores** appear for recordings that hold truth: position
   error, missed and false tracks, identity switches, projection error by lead
   time, velocity error, and how often the truth lies inside the stated 95%

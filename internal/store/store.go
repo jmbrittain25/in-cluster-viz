@@ -323,7 +323,7 @@ func (s *Store) Clear(ctx context.Context, name string) error {
 	if _, err := s.drop(ctx, name, time.Date(2149, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
 		return err
 	}
-	for _, t := range []string{"orbits", "sensors", "tasks", "loaded_files", "scores", "matches", "faults", "run_docs"} {
+	for _, t := range []string{"orbits", "sensors", "tasks", "loaded_files", "scores", "matches", "faults", "run_docs", "findings"} {
 		if err := s.Conn.Exec(ctx, "DELETE FROM "+t+" WHERE dataset = "+quote(name)); err != nil {
 			return err
 		}

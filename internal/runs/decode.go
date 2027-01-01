@@ -92,6 +92,7 @@ func item(f feed.File, v any) *store.Item {
 		head(v.Header)
 		place(&v.Position)
 		m.Kind, m.Level, m.Class, m.Name = wire.ParseKind(v.Domain), v.System, v.Type, cmp.Or(v.Name, v.Callsign, v.Address)
+		m.Address = v.Address
 		m.Dir, m.Speed, m.Length, m.Width = float32(v.Course), float32(v.Speed), float32(v.Length), float32(v.Beam)
 		if v.Heading != nil {
 			m.Dir = float32(*v.Heading)

@@ -24,6 +24,7 @@ var (
 	Selected  = raster.Hex(0xffffff)
 	Ink       = raster.Hex(0xdfe5ea)
 	Halo      = raster.Hex(0x0b0f14)
+	Warn      = raster.Hex(0xfbb315) // what a consistency check doubts
 )
 
 // Fade is the opacity of each age band, newest first.

@@ -94,12 +94,15 @@ export function showScores(box, rows, worst, show, others = [], compare, than, r
   box.replaceChildren(...how, ...against, tiles, legend, charts, el('h3', { textContent: 'Where it went wrong' }), el('p', { textContent: `The tracker is checked about every ${gap === 1 ? 'minute' : gap + ' minutes'}, and the charts even out neighbouring checks. Pick a name to see that moment on the map, with the truth.` }), bad, el('h3', { textContent: 'How projections hold up' }), el('div', { className: 'wide' }, table), all);
 }
 
-function chart(title, note, series, fmt, opt = {}) {
-  const W = 480, H = 170, m = { l: 46, r: 10, t: 10, b: 22 };
+// chart draws lines over time, with a readout for the time under the pointer.
+// With opt.hold a line that has no point at that time gives its last one.
+export function chart(title, note, series, fmt, opt = {}) {
+  const W = opt.width || 480, H = opt.height || 170, m = { l: 46, r: 10, t: 10, b: 22 };
   const xs = series.flatMap(s => s.pts.map(p => p.x)), ys = series.flatMap(s => s.pts.map(p => p.y)).filter(y => y != null);
   const x0 = Math.min(...xs), x1 = Math.max(...xs, x0 + 1);
   let lo = 0, hi = Math.max(...ys, 1e-6);
   if (opt.min === 'fit') { lo = Math.min(...ys, opt.ref); hi = 1; }
+  if (opt.max != null) hi = opt.max;
   const raw = (hi - lo) / 3, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(s => s >= raw);
   lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step - 1e-9) * step;
   const X = v => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r), Y = v => H - m.b - (v - lo) / (hi - lo) * (H - m.t - m.b);
@@ -123,9 +126,10 @@ function chart(title, note, series, fmt, opt = {}) {
   g.append(cross);
   g.addEventListener('pointermove', e => {
     const b = g.getBoundingClientRect(), v = x0 + ((e.clientX - b.left) / b.width * W - m.l) / (W - m.l - m.r) * (x1 - x0);
-    const near = series[0].pts.reduce((a, p) => Math.abs(p.x - v) < Math.abs(a.x - v) ? p : a);
-    cross.setAttribute('x1', X(near.x)); cross.setAttribute('x2', X(near.x)); cross.setAttribute('visibility', 'visible');
-    read.textContent = new Date(near.x).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + ' ' + clock(near.x) + ' UTC: ' + series.map(s => `${s.name} ${(y => y == null ? '–' : fmt(y))(s.pts.find(p => p.x === near.x)?.y)}`).join(', ');
+    const near = xs.reduce((a, x) => Math.abs(x - v) < Math.abs(a - v) ? x : a);
+    cross.setAttribute('x1', X(near)); cross.setAttribute('x2', X(near)); cross.setAttribute('visibility', 'visible');
+    const at = s => opt.hold ? s.pts.findLast(p => p.x <= near) : s.pts.find(p => p.x === near);
+    read.textContent = new Date(near).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + ' ' + clock(near) + ' UTC: ' + series.map(s => `${s.name} ${(y => y == null ? '–' : fmt(y))(at(s)?.y)}`).join(', ');
   });
   g.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); read.textContent = note; });
   return el('div', { className: 'chart' }, el('h4', { textContent: title }), read, g);

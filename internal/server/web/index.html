@@ -14,13 +14,16 @@
 <header id="top">
   <button id="dataset" class="field" aria-haspopup="dialog"><span class="dot"></span><span id="dataset-name">Choose data</span></button>
   <div class="search">
-    <input id="search" class="field" type="search" placeholder="Find a track, satellite or task" autocomplete="off" aria-label="Find a track, satellite or task">
+    <input id="search" class="field" type="search" placeholder="Find a track, satellite or task" autocomplete="off" title="Search (/)" aria-label="Find a track, satellite or task">
     <ul id="results" hidden></ul>
   </div>
-  <div id="counts" role="status"></div>
-  <span class="push"></span>
-  <button id="feeds-open" class="field" hidden aria-expanded="false">Feed activity</button>
-  <button id="scores-open" class="field" hidden>Tracker scores</button>
+  <div id="counts-room"><div id="counts" role="status"></div></div>
+  <div id="tools">
+    <button id="feeds-open" class="field" hidden aria-expanded="false">Feed activity</button>
+    <button id="trust-open" class="field" hidden title="What consistency checks found, and how far each feed can be trusted">Trust<b id="trust-count" class="badge" hidden></b></button>
+    <button id="scores-open" class="field" hidden>Tracker scores</button>
+  </div>
+  <button id="more" class="field" aria-label="Feed activity, trust and scores" aria-expanded="false" aria-controls="tools">⋯</button>
   <button id="help-open" class="field" aria-label="How to read the map" title="How to read the map (?)">?</button>
 </header>
 
@@ -42,12 +45,10 @@
       <div class="sub"><label class="row"><input type="checkbox" data-layer="pixels"> <span>Lay on the map</span></label></div>
       <label class="row"><input type="checkbox" data-layer="classification"> <svg viewBox="0 0 12 12"><path d="m3.500 1 5 2-1 8-5-2z" fill="none" stroke="var(--ink)" stroke-width="1.300"/></svg><span>Objects in images</span><output data-count="classification"></output></label>
       <label class="row"><input type="checkbox" data-layer="self_reports"> <svg viewBox="0 0 12 12"><path d="M6 .8 10 11H2z" fill="none" stroke="var(--ink)" stroke-width="1.300"/></svg><span>Self reports</span><output data-count="self_reports"></output></label>
-      <label class="pick">Show by
-        <select id="by">
-          <option value="measured">When it was measured</option>
-          <option value="arrival">When it arrived</option>
-        </select>
-      </label>
+      <label class="pick" title="Which time counts for what a feed delivered"><select id="by" aria-label="Show by">
+        <option value="arrival">Shown when it arrived</option>
+        <option value="measured">Shown when it was measured</option>
+      </select></label>
       <label class="row" title="Leave out what was measured by the selected time but had yet to arrive then"><input type="checkbox" id="known"> <span>Only what had arrived</span></label>
       <button id="only-run" class="chip" title="Show the measurements of all satellites" hidden></button>
     </section>
@@ -69,46 +70,47 @@
     </section>
     <section>
       <label class="row"><input type="checkbox" data-layer="tracks"> <span>Tracks</span></label>
-      <div class="sub">
+      <div class="sub pair">
         <label class="row"><input type="checkbox" data-layer="trails"> <span>Past path</span></label>
-        <label class="row"><input type="checkbox" data-layer="projections"> <span>Projected path</span></label>
+        <label class="row" title="The path that the tracker predicts"><input type="checkbox" data-layer="projections"> <span>Projected</span></label>
       </div>
     </section>
     <section class="kinds" aria-label="Types shown">
-      <label class="row"><input type="checkbox" data-kind="ground"> <svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="var(--ground)"/></svg><span>Ground</span></label>
-      <label class="row"><input type="checkbox" data-kind="maritime"> <svg viewBox="0 0 12 12"><path d="M6 .5 10.500 6 6 11.500 1.500 6z" fill="var(--maritime)"/></svg><span>Maritime</span></label>
-      <label class="row"><input type="checkbox" data-kind="air"> <svg viewBox="0 0 12 12"><path d="M6 .5 10 11 6 8.700 2 11z" fill="var(--air)"/></svg><span>Air</span></label>
+      <label class="kind"><input type="checkbox" data-kind="ground"><svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="var(--ground)"/></svg><span>Ground</span></label>
+      <label class="kind"><input type="checkbox" data-kind="maritime"><svg viewBox="0 0 12 12"><path d="M6 .5 10.500 6 6 11.500 1.500 6z" fill="var(--maritime)"/></svg><span>Maritime</span></label>
+      <label class="kind"><input type="checkbox" data-kind="air"><svg viewBox="0 0 12 12"><path d="M6 .5 10 11 6 8.700 2 11z" fill="var(--air)"/></svg><span>Air</span></label>
     </section>
     <section>
-      <label class="row"><input type="checkbox" data-layer="ellipses"> <span>Uncertainty ellipses</span></label>
-      <div class="sub">
-        <label class="pick">Confidence
-          <select id="conf">
-            <option value="0.3935">1 sigma (39%)</option>
-            <option value="0.5">50%</option>
-            <option value="0.9">90%</option>
-            <option value="0.95">95%</option>
-            <option value="0.99">99%</option>
-          </select>
-        </label>
-        <p id="ellipse-note" class="note" hidden></p>
+      <div class="pair">
+        <label class="row" title="The object lies inside the ellipse with the chosen confidence"><input type="checkbox" data-layer="ellipses"> <span>Uncertainty</span></label>
+        <label class="pick"><select id="conf" aria-label="Confidence of the ellipses">
+          <option value="0.3935">1 sigma (39%)</option>
+          <option value="0.5">50%</option>
+          <option value="0.9">90%</option>
+          <option value="0.95">95%</option>
+          <option value="0.99">99%</option>
+        </select></label>
       </div>
+      <p id="ellipse-note" class="note" hidden></p>
     </section>
     <section>
       <label class="row"><input type="checkbox" data-layer="satellites"> <i class="sw" style="--c:var(--satellite)"></i><span>Satellites</span></label>
-      <div class="sub">
-        <label class="row"><input type="checkbox" data-layer="footprints"> <span>Sensor footprints</span></label>
-        <label class="row"><input type="checkbox" data-layer="paths"> <span>Ground paths</span></label>
+      <div class="sub pair">
+        <label class="row" title="What each sensor can see"><input type="checkbox" data-layer="footprints"> <span>Footprints</span></label>
+        <label class="row" title="Where the satellites pass over the ground"><input type="checkbox" data-layer="paths"> <span>Paths</span></label>
       </div>
     </section>
     <section>
       <label class="row"><input type="checkbox" data-layer="tasks"> <i class="sw" style="--c:var(--task)"></i><span>Tasking</span></label>
       <p class="note sub key"><span><i class="k solid"></i>now</span><span><i class="k dash"></i>upcoming</span><span><i class="k faint"></i>past</span></p>
     </section>
-    <section id="truth-section" hidden>
-      <label class="row"><input type="checkbox" data-layer="truth"> <i class="sw" style="--c:var(--truth)"></i><span>Truth</span></label>
-    </section>
     <section>
+      <div id="warnings-section" hidden>
+        <label class="row" title="Mark what a consistency check doubts: a position, an address or a type that looks false"><input type="checkbox" data-layer="warnings"> <svg viewBox="0 0 12 12"><path d="M6 .8 11.6 11H.4z" fill="var(--warn)"/><path d="M6 4.3v3.2" stroke="#10161d" stroke-width="1.5"/><circle cx="6" cy="9.2" r=".85" fill="#10161d"/></svg><span>Warnings</span></label>
+      </div>
+      <div id="truth-section" hidden>
+        <label class="row" title="Where things really are, from the simulator"><input type="checkbox" data-layer="truth"> <i class="sw" style="--c:var(--truth)"></i><span>Truth</span></label>
+      </div>
       <label class="row" title="Add what really came after the selected time, to compare with what was predicted then"><input type="checkbox" data-layer="actual"> <span>Show what really happened</span></label>
     </section>
   </div>
@@ -167,7 +169,7 @@
     <dt><svg viewBox="0 0 64 24"><path d="M2 12h26" stroke="var(--air)" stroke-width="2" opacity=".6"/><path d="M36 12h26" stroke="var(--air)" stroke-width="1.500" stroke-dasharray="4 3"/><path d="M38 12 27 7l2.500 5-2.500 5z" fill="var(--air)"/></svg></dt>
     <dd><b>Track.</b> The symbol is where it is at the selected time, by its last report. Behind it lies its past path. The dashed line is what the tracker predicted at that time, up to where <i>Look ahead</i> ends.</dd>
     <dt><svg viewBox="0 0 64 24"><path d="M4 18 60 14" stroke="var(--air)" stroke-width="1.500" stroke-dasharray="4 3"/><circle cx="42" cy="15.300" r="2.500" fill="none" stroke="var(--air)" stroke-width="1.200"/><path d="M4 18 60 5" stroke="#aae3d2" stroke-width="1.200"/><circle cx="42" cy="9.200" r="2.500" fill="#aae3d2"/></svg></dt>
-    <dd><b>What really happened.</b> The pale line, when switched on. Its dots are at the same times as the hollow ones on the prediction, so the gap between two is the error.</dd>
+    <dd><b>What really happened.</b> The pale line, when <i>Show what really happened</i> is on. Its dots are at the same times as the hollow ones on the prediction, so the gap between two is the error.</dd>
     <dt><svg viewBox="0 0 64 24"><ellipse cx="18" cy="12" rx="13" ry="7" fill="none" stroke="var(--maritime)" stroke-width="1.300"/><ellipse cx="48" cy="12" rx="13" ry="9" fill="none" stroke="var(--maritime)" stroke-width="1.300" stroke-dasharray="3 3"/></svg></dt>
     <dd><b>Uncertainty.</b> The object lies inside the ellipse with the chosen confidence. A dashed ellipse is for the end of a prediction.</dd>
     <dt><svg viewBox="0 0 64 24"><path d="M4 5h22v14H4z" fill="var(--task)" fill-opacity=".25" stroke="var(--task)"/><path d="M38 5h22v14H38z" fill="none" stroke="var(--task)" stroke-dasharray="4 3"/></svg></dt>
@@ -176,6 +178,8 @@
     <dd><b>Satellite</b> and the area its sensor sees.</dd>
     <dt><svg viewBox="0 0 64 24"><path d="m27 7 10 10m0-10L27 17" stroke="var(--truth)" stroke-width="1.600"/></svg></dt>
     <dd><b>Truth,</b> in simulated recordings that hold it.</dd>
+    <dt><svg viewBox="0 0 64 24"><path d="M32 4 41 20H23z" fill="var(--warn)"/><path d="M32 9.500v5" stroke="#10161d" stroke-width="2"/><circle cx="32" cy="17.200" r="1.200" fill="#10161d"/></svg></dt>
+    <dd><b>Warning.</b> A consistency check doubts what this says of itself, such as its position or address. Click it to see why. The <i>Trust</i> button shows how far each feed and source is believed.</dd>
     <dt><svg viewBox="0 0 64 24"><g fill="#8fa0b0"><path d="M8 15h8v7H8zm10-1h8v8h-8zm20 1h8v7h-8zm10-1h8v8h-8zM28 8h8v14h-8zm0-6h8v3h-8z"/></g></svg></dt>
     <dd><b>Bars on the time line.</b> How many measurements there were. A cut bar is a burst that goes on far above the top.</dd>
   </dl>
@@ -191,7 +195,13 @@
     <dd><b>Object in an image,</b> a box along its long axis. <b>Self report,</b> an arrowhead that points to where it is headed.</dd>
   </dl>
   <h3>Keys</h3>
-  <p><kbd>Space</kbd> play or pause · <kbd>←</kbd> <kbd>→</kbd> step through time, with <kbd>Shift</kbd> five times as far · <kbd>T</kbd> go to a time · <kbd>L</kbd> follow live data or a running simulation · <kbd>Esc</kbd> let go of the selection</p>
+  <p><kbd>/</kbd> search · <kbd>Space</kbd> play or pause · <kbd>←</kbd> <kbd>→</kbd> step through time, with <kbd>Shift</kbd> five times as far · <kbd>T</kbd> go to a time · <kbd>L</kbd> follow live data or a running simulation · <kbd>Esc</kbd> let go of the selection</p>
+</dialog>
+
+<dialog id="trust-dialog">
+  <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+  <h2>Trust and data quality</h2>
+  <div id="trust-body"></div>
 </dialog>
 
 <dialog id="scores-dialog">

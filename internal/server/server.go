@@ -117,6 +117,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/runs/{ds}/control", s.handle(s.control))
 	mux.HandleFunc("GET /api/feeds/{ds}", s.handle(s.feeds))
 	mux.HandleFunc("GET /api/history/{ds}", s.handle(s.history))
+	mux.HandleFunc("GET /api/trust/{ds}", s.handle(s.trust))
 	mux.HandleFunc("GET /api/item/{ds}/{id}", s.handle(s.item))
 	mux.HandleFunc("GET /api/item/{ds}/{id}/raw", s.handle(s.raw))
 	mux.HandleFunc("GET /api/item/{ds}/{id}/picture", s.handle(s.picture))
@@ -579,6 +580,7 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	case q.selKind == "satellite" && p.satsBy[q.selID] != nil:
 		sc.Satellites = append(sc.Satellites, p.satsBy[q.selID])
 	}
+	all := ctx // the group ends its own context when it is done
 	g, ctx := errgroup.WithContext(ctx)
 	g.SetLimit(4)
 	if q.set.Run {
@@ -703,6 +705,11 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	if err := g.Wait(); err != nil {
 		return err
 	}
+	if q.set.Run && (q.layers["warnings"] || q.selKind == "finding") {
+		if err := s.warn(all, q, sc); err != nil {
+			return err
+		}
+	}
 	if len(one) > 0 {
 		keep := sc.Trails[:0]
 		for _, t := range sc.Trails {
@@ -802,6 +809,9 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) error {
 		// Of feeds with nothing in view: when their newest file so far arrived or
 		// was measured, in milliseconds. Images come hours apart.
 		Last map[string]int64 `json:"last,omitempty"`
+		// For runs that a consistency check has looked at, or, while the truth
+		// shows, that hold something false.
+		Quality *qualityCount `json:"quality,omitempty"`
 	}
 	out.MaxEllipses = MaxEllipses
 	g, ctx := errgroup.WithContext(r.Context())
@@ -832,6 +842,12 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	})
+	if q.set.Run {
+		g.Go(func() (err error) {
+			out.Quality, err = s.countQuality(ctx, q)
+			return
+		})
+	}
 	p, err := s.d.plan(r.Context(), q.set)
 	if err != nil {
 		return err

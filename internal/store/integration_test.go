@@ -214,6 +214,14 @@ func TestRecordingWithBase(t *testing.T) {
 	check(7, "new") // and again, with nothing new
 	put(run+"/tracks/b.jsonl", rows(9, `,"track":"better"`))
 	check(9, "better") // the same file, written again
+	// The name of a run of the simulator is its own.
+	if err := st.SaveRun(ctx, Run{Dataset: name, Stored: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.ForgetRun(context.WithoutCancel(ctx), name) })
+	if err := st.Load(ctx, obj, name, run, false, nil); err == nil || !strings.Contains(err.Error(), "run of the simulator") {
+		t.Errorf("loaded under the name of a run: %v", err)
+	}
 }
 
 // The newest reports picked by the database are those found by going through

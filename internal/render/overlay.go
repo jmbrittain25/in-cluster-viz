@@ -70,9 +70,28 @@ type Scene struct {
 
 	SelKind, SelID string
 	Link           *Link // selected track to its true object
+
+	Warnings []Warning // what a consistency check doubts
 }
 
 type Link struct{ Lon1, Lat1, Lon2, Lat2 float64 }
+
+// Warning marks a thing that a consistency check doubts, beside its symbol, or
+// the place of a finding that no symbol carries.
+type Warning struct {
+	Lon, Lat float64
+	On       Mark
+	Selected bool // the finding that is selected, marked with a ring
+}
+
+// Mark is what a warning is beside.
+type Mark int
+
+const (
+	OnPlace Mark = iota
+	OnTrack
+	OnItem
+)
 
 // frame maps longitude and latitude to canvas pixels, repeating the world if
 // the view is wider than it.
@@ -84,6 +103,7 @@ type frame struct {
 	near  geo.Box // the view and a little around it
 
 	labels []label                // to write at the end
+	taken  []rect                 // where marks stand that labels should keep clear of
 	marked map[string][]time.Time // when each track's projected states are marked
 }
 
@@ -257,6 +277,7 @@ func Overlay(c *raster.Canvas, v store.View, s *Scene) {
 	if s.Icons {
 		f.satelliteIcons(s)
 	}
+	f.warnings(s)
 	f.write()
 }
 
@@ -347,12 +368,13 @@ func (f *frame) label(l label) {
 	}
 }
 
+type rect struct{ x0, y0, x1, y1 float64 }
+
 // write draws the labels over everything else and leaves out those that would
-// cover one already written. It returns how many it wrote.
+// cover one already written, or a warning. It returns how many it wrote.
 func (f *frame) write() int {
 	slices.SortStableFunc(f.labels, func(a, b label) int { return a.rank - b.rank })
-	type rect struct{ x0, y0, x1, y1 float64 }
-	var taken []rect
+	taken, written := f.taken, 0
 	for _, l := range f.labels {
 		w := raster.Measure(l.text, l.size)
 		r := rect{l.x - 2, l.y - l.size, l.x + w + 2, l.y + 3}
@@ -365,9 +387,42 @@ func (f *frame) write() int {
 			continue
 		}
 		taken = append(taken, r)
+		written++
 		f.c.Text(l.text, l.x, l.y, l.size, l.col, Halo, 0.95, l.centre)
 	}
-	return len(taken)
+	return written
+}
+
+// WarningOffset is how many pixels left of and above a thing its warning is
+// drawn, at a zoom. A click on the warning is one on the thing.
+func WarningOffset(on Mark, zoom float64) float64 {
+	switch on {
+	case OnTrack:
+		return iconSize(zoom) + 5
+	case OnItem:
+		return 7 // within the reach of a click
+	}
+	return 0
+}
+
+// warnings draws an amber triangle with an exclamation mark for each warning,
+// to the upper left of what it is about.
+func (f *frame) warnings(s *Scene) {
+	for _, w := range s.Warnings {
+		off := WarningOffset(w.On, f.zoom)
+		f.at(w.Lon, w.Lat, 30, func(x, y float64) {
+			if w.Selected {
+				f.c.Line(raster.EllipsePoints(x, y, 14, 14, 0, 36), raster.Stroke{Width: 1.8, Color: Selected, Alpha: 1})
+			}
+			x, y = x-off, y-off
+			tri := []raster.Point{{X: x, Y: y - 7}, {X: x + 7, Y: y + 5.5}, {X: x - 7, Y: y + 5.5}, {X: x, Y: y - 7}}
+			f.c.Line(tri, raster.Stroke{Width: 3, Color: Halo, Alpha: 0.9})
+			f.c.Polygon([][]raster.Point{tri[:3]}, Warn, 1)
+			f.c.Line([]raster.Point{{X: x, Y: y - 2.6}, {X: x, Y: y + 1.4}}, raster.Stroke{Width: 1.7, Color: Halo, Alpha: 1})
+			f.c.Disc(x, y+3.6, 1, Halo, 1)
+			f.taken = append(f.taken, rect{x - 7, y - 7, x + 7, y + 6})
+		})
+	}
 }
 
 func (f *frame) groundTrack(e *orbit.Elements, from, to time.Time) []raster.Point {
@@ -527,16 +582,21 @@ func thin(pts []raster.Point) []raster.Point {
 	return out
 }
 
-func (f *frame) tracks(s *Scene) {
-	size := 1.9
+// iconSize is half the size of a track's symbol.
+func iconSize(zoom float64) float64 {
 	switch {
-	case f.zoom >= 8:
-		size = 6
-	case f.zoom >= 5:
-		size = 4.6
-	case f.zoom >= 3:
-		size = 2.4
+	case zoom >= 8:
+		return 6
+	case zoom >= 5:
+		return 4.6
+	case zoom >= 3:
+		return 2.4
 	}
+	return 1.9
+}
+
+func (f *frame) tracks(s *Scene) {
+	size := iconSize(f.zoom)
 	inView := 0
 	W, H := float64(f.c.W), float64(f.c.H)
 	for i := range s.Tracks {
@@ -705,6 +765,19 @@ func icon(c *raster.Canvas, x, y, z float64, k wire.Kind, heading float64, col r
 	c.Polygon([][]raster.Point{shape(z)}, col, 1)
 }
 
+// crowdOfTruth is how many crosses of the truth show at full size on a map that
+// is not close.
+const crowdOfTruth = 300
+
+// seen counts the objects that show on the canvas.
+func (f *frame) seen(objects []Object) int {
+	n := 0
+	for _, o := range objects {
+		f.at(o.Lon, o.Lat, 0, func(float64, float64) { n++ })
+	}
+	return n
+}
+
 func (f *frame) truth(s *Scene) {
 	if s.Link != nil {
 		l := s.Link
@@ -715,18 +788,22 @@ func (f *frame) truth(s *Scene) {
 			return l.Lon2, l.Lat2
 		}), raster.Stroke{Width: 1.6, Color: Truth, Alpha: 1})
 	}
-	r := 3.4 // the arms reach out from under the track's icon
+	r, width, alpha := 3.4, 1.4, 1.0 // the arms reach out from under the track's icon
 	if f.zoom >= 8 {
 		r = 9
 	} else if f.zoom >= 5 {
 		r = 6.5
 	}
+	// Hundreds of crosses would hide what they are there to be compared with.
+	if f.zoom < 8 && f.seen(s.Truth) > crowdOfTruth {
+		r, width, alpha = min(r, 4.8), 1.1, 0.75
+	}
 	for _, o := range s.Truth {
 		sel := s.SelKind == "truth" && s.SelID == o.ID
 		f.at(o.Lon, o.Lat, 10, func(x, y float64) {
-			st := raster.Stroke{Width: 1.4, Color: Truth, Alpha: 1}
+			st, r := raster.Stroke{Width: width, Color: Truth, Alpha: alpha}, r
 			if sel {
-				st.Color = Selected
+				st.Color, st.Alpha, st.Width, r = Selected, 1, 1.6, max(r, 7)
 				f.label(label{text: cmp.Or(o.Name, o.ID), x: x + 9, y: y + 4, size: 11, col: Ink, rank: bySelected})
 			}
 			f.c.Line([]raster.Point{{X: x - r, Y: y - r}, {X: x + r, Y: y + r}}, st)

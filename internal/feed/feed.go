@@ -237,6 +237,9 @@ type TrackPoint struct {
 	// this track was better than the next best choice, as a difference of log
 	// likelihoods. From trackers that say so.
 	Close map[string]float64 `json:"close,omitempty"`
+	// Warnings are the kinds of finding about what the entity says of itself,
+	// such as FalsePosition. From consistency checks.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Key is where a file goes under the input or output prefix: a folder for each

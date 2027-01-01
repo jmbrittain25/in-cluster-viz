@@ -242,6 +242,8 @@ type answer struct {
 	Sources []store.Item      `json:"sources,omitempty"`
 	UsedBy  []store.TrackFile `json:"usedBy,omitempty"`
 	Truth   *reality          `json:"truth,omitempty"`
+	// Where it came from and how far that can be trusted, at the selected time.
+	About *sourceReport `json:"about,omitempty"`
 }
 
 // boxed is an object that the classifier found in an image.
@@ -307,6 +309,7 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) error {
 	}
 	a := &answer{Feed: m.Feed, ID: m.ID, Title: itemTitle(m), Collected: m.Collected, Available: m.Available, Sensor: m.Sensor, Kind: m.Kind.String(), Key: m.Key, Size: m.Size, Lon: m.Lon, Lat: m.Lat, Conf: conf, Names: map[string]string{}}
 	a.Delay = lasted(m.Available.Sub(m.Collected))
+	var point *feed.TrackPoint // of a track file
 	if m.Feed == feed.Imagery {
 		d, err := runs.ReadImage(ctx, s.obj, m.Key)
 		if err != nil {
@@ -323,11 +326,11 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) error {
 		}
 		a.Data, a.Size = json.RawMessage(b), int64(len(b))
 		if m.Feed == feed.Tracks {
-			p := &feed.TrackPoint{}
-			if err := json.Unmarshal(b, p); err != nil {
+			point = &feed.TrackPoint{}
+			if err := json.Unmarshal(b, point); err != nil {
 				return err
 			}
-			if err := s.aboutPoint(ctx, set, a, p); err != nil {
+			if err := s.aboutPoint(ctx, set, a, point); err != nil {
 				return err
 			}
 		} else {
@@ -346,6 +349,15 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) error {
 			if a.Truth, err = s.reality(ctx, set, m, a); err != nil {
 				return err
 			}
+		}
+	}
+	if set.Run {
+		q, err := s.parse(r)
+		if err != nil {
+			return err
+		}
+		if a.About, err = s.aboutSource(ctx, q, m, point, r.URL.Query().Get("truth") == "1" && set.Truth > 0); err != nil {
+			return err
 		}
 	}
 	return reply(w, a)
@@ -595,6 +607,9 @@ func (s *Server) aboutPoint(ctx context.Context, set *store.Dataset, a *answer, 
 		a.fact("Address", strings.Join(p.Names, ", "))
 	}
 	a.fact("Status", words(p.Status))
+	if len(p.Warnings) > 0 {
+		a.fact("Flagged for", kinds(nil, p.Warnings))
+	}
 	a.place(&pos)
 	a.fact("Speed", speed(over, a.Kind))
 	a.fact("Course", bearing(course))

@@ -3,6 +3,7 @@ import { el, clock, stamp, lasted, KIND, FEED } from './kit.js';
 import { Windows } from './windows.js';
 import { Photo } from './photo.js';
 import * as chart from './charts.js';
+import { finding, meter, offset, feedName } from './trust.js';
 
 const button = (text, onclick, title = '') => el('button', { className: 'field', textContent: text, title, onclick });
 const facts = list => { const d = el('dl'); for (const f of list || []) if (f.value) d.append(el('dt', { textContent: f.name }), el('dd', { textContent: f.value })); return d; };
@@ -20,7 +21,8 @@ export class Items {
     w.body.append(el('p', { className: 'note', textContent: 'Reading the file from S3…' }));
     const src = `api/item/${ds}/${encodeURIComponent(id)}`;
     try {
-      const conf = this.on.query().get('conf'), a = await (await this.on.api(`${src}?conf=${conf}${this.on.truth() ? '&truth=1' : ''}`)).json();
+      const q = this.on.query(), a = await (await this.on.api(`${src}?conf=${q.get('conf')}&t=${q.get('t')}${this.on.truth() ? '&truth=1' : ''}`)).json();
+      a.asOf = Number(q.get('t'));
       w.title(a.title);
       w.body.replaceChildren(...this.content(a, src, ds));
       w.node.dataset.feed = a.feed;
@@ -33,7 +35,21 @@ export class Items {
     const times = el('div', { className: 'times' });
     for (const [n, t, more] of [[a.feed === 'tracks' ? 'At' : 'Measured', stamp(a.collected)], [a.feed === 'tracks' ? 'Issued' : 'Arrived', stamp(a.available)], ['Delay', a.delay]]) times.append(el('div', {}, el('span', { textContent: n }), el('b', { textContent: t })));
     return [el('p', { className: 'summary', textContent: a.summary }), times, ...own.call(this, a, src, ds).filter(Boolean),
-      part(a.feed === 'imagery' ? 'About the image' : 'Values', facts(a.facts)), this.truth(a), this.used(a), this.file(a, src)].filter(Boolean);
+      part(a.feed === 'imagery' ? 'About the image' : 'Values', facts(a.facts)), this.source(a), this.truth(a), this.used(a), this.file(a, src)].filter(Boolean);
+  }
+
+  // source says how far what the file came from can be trusted, at the selected
+  // time, and what a consistency check doubts about it.
+  source(a) {
+    const s = a.about;
+    if (!s || !(s.feed || s.source || s.offsets || s.findings)) return null;
+    const rows = (list, who) => list?.length ? [el('p', { className: 'note', textContent: who }),
+      el('div', { className: 'trusts' }, ...list.flatMap(t => [el('span', { textContent: { position: 'Position', class: 'Kind and size', identity: 'Identity' }[t.claim] || t.claim, title: `from ${Math.round(t.observations)} observations` }), meter(t.trust)]))] : [];
+    const offsets = (s.offsets || []).map(o => el('p', { textContent: `It places things ${offset(o.east_m, o.north_m)} off, by a check (± ${Math.round(o.sigma_m)} m). ${o.applied ? 'This is taken out before its places are used.' : 'It is not corrected.'}` }));
+    const doubts = (s.findings || []).map(f => finding(f, () => this.on.select('finding', f.id, 0)));
+    // A window keeps what was known when it was opened, however time goes on.
+    return part('How far to trust it', el('p', { className: 'note', textContent: `As known at ${stamp(a.asOf)} UTC` }), ...doubts, ...rows(s.source, 'This source'), ...rows(s.feed, `${feedName(a.feed)} as a whole`), ...offsets,
+      ...s.later ? [el('p', { className: 'note', textContent: `What is said of this source is from ${stamp(s.updated)}, after the selected time.` })] : []);
   }
 
   mti(a) {
@@ -97,10 +113,12 @@ export class Items {
     })));
   }
   truth(a) {
-    const t = a.truth;
-    if (!t) return null;
-    const box = part(t.entities.length > 1 ? 'What was really there' : 'What it really was');
+    const t = a.truth, lies = a.about?.truth || [];
+    if (!t && !lies.length) return null;
+    const box = part(t?.entities.length > 1 ? 'What was really there' : t ? 'What it really was' : 'By the truth');
     box.classList.add('real');
+    for (const l of lies) box.append(el('p', { className: 'lie', textContent: l }));
+    if (!t) return box;
     if (t.note) box.append(el('p', { textContent: t.note }));
     for (const e of t.entities) {
       box.append(el('div', { className: 'who' }, el('strong', { textContent: e.title }), el('span', { textContent: `${e.name || ''} ${e.id}` })));
