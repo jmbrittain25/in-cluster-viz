@@ -1035,6 +1035,7 @@ const items = new Items($('windows'), {
 const activity = new Activity($('feeds-panel'), $('feeds-open'), { api, query, ds: () => S.ds, now: () => S.t, busy, by: () => S.by });
 
 showLayers();
+if (S.sel.startsWith('entity:') && !start.get('at')) flying = 7; // a link to an entity goes to it
 try {
   await datasets();
   const t = start.get('t');

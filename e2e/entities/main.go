@@ -238,6 +238,12 @@ func (w *writer) read(ctx context.Context, c []*track) error {
 		if err := w.get(ctx, keys, func(i int, b []byte) error { return json.Unmarshal(b, &t.points[i]) }); err != nil {
 			return err
 		}
+		// Only points that took in a detection: not those of a track that
+		// coasts, or ends.
+		if fresh := slices.DeleteFunc(slices.Clone(t.points), func(p feed.TrackPoint) bool { return len(p.Sources) == 0 }); len(fresh) >= 2 {
+			t.points = fresh
+		}
+		sort.SliceStable(t.points, func(i, j int) bool { return t.points[i].Issued < t.points[j].Issued })
 	}
 	return nil
 }
@@ -322,6 +328,9 @@ func (w *writer) entity(id, about string) *entity {
 func (e *entity) issue(at time.Time, change func(r *feed.EntityRecord)) {
 	r := e.rec
 	r.Version++
+	if at.Before(r.Issued) { // versions come in order
+		at = r.Issued.Add(time.Second)
+	}
 	r.Issued = at
 	r.SplitFrom, r.MergedFrom, r.SplitOff = "", nil, nil
 	if r.Version == 1 {
@@ -544,9 +553,9 @@ func (w *writer) scenarios(chains [][]*track, signals []signal) {
 	h.issue(soon(m, 3), nil)
 	h.issue(ends(m).Add(30*sec), nil)
 	h.fused(time.Time{}, ends(m))
-	h.issue(time.UnixMilli(m.last.T).Add(300*sec), func(r *feed.EntityRecord) { r.Status = feed.EntityDormant })
+	h.issue(time.UnixMilli(m.points[len(m.points)-1].T).Add(300*sec), func(r *feed.EntityRecord) { r.Status = feed.EntityDormant })
 	h.parts, h.probs = []*track{m, n}, []float64{1, 0.55}
-	h.issue(ends(n).Add(30*sec), nil)
+	h.issue(ends(n).Add(30*sec), func(r *feed.EntityRecord) { r.Status = feed.EntityOpen })
 	h.fused(soon(n, 0), ends(n))
 }
 
@@ -599,7 +608,9 @@ func (w *writer) records(ctx context.Context, files []string, clock string) erro
 		var recs []json.RawMessage
 		if strings.HasSuffix(name, ".jsonl") {
 			for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
-				recs = append(recs, json.RawMessage(line))
+				if line != "" {
+					recs = append(recs, json.RawMessage(line))
+				}
 			}
 		} else {
 			var f struct{ Versions []json.RawMessage }

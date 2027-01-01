@@ -16,7 +16,7 @@ type Focus struct {
 }
 
 // dim is how strong the rest of the map stays beside an entity in focus.
-const dim = 0.3
+const dim = 0.25
 
 // FusedColor is the band of a fused path: a pale tone of the domain's colour.
 func FusedColor(c raster.RGB) raster.RGB {

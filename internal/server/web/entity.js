@@ -15,6 +15,7 @@ export class Entity {
     this.on = on; this.e = null; this.id = '';
     const pane = on.map.createPane('entity'); pane.style.zIndex = 450;
     this.layer = L.layerGroup().addTo(on.map);
+    on.map.on('zoomend', () => this.declutter());
     this.hover = -1;
   }
 
@@ -42,20 +43,25 @@ export class Entity {
     this.draw(e);
     box.replaceChildren(this.panel = this.render(e));
     this.moveTo(t);
-    if (fly) this.fly(e, fly);
+    if (fly) { this.fly(e); this.declutter(); }
     return e;
   }
 
-  fly(e, zoom) {
-    const map = this.on.map;
-    if (e.lat == null) return this.fit(e);
-    map.setView([e.lat, e.lon], Math.max(map.getZoom(), zoom), { animate: false });
-    // On a phone the panel covers the lower half of the map.
-    if (innerWidth <= 760) map.panBy([0, map.getSize().y * .22], { animate: false });
-  }
+  // fly shows the whole life of an entity, beside its panel.
+  fly(e) { this.fit(e); }
   fit(e = this.e) {
-    const [w, s, x, n] = e.box;
-    if (w || s || x || n) this.on.map.fitBounds([[s, w], [n, x]], { maxZoom: 11, padding: [40, 40], paddingBottomRight: innerWidth > 760 ? [420, 40] : [20, 260] });
+    const [w, s, x, n] = e.box, phone = innerWidth <= 760;
+    if (w || s || x || n) this.on.map.fitBounds([[s, w], [n, x]], { maxZoom: 11, paddingTopLeft: phone ? [20, 70] : [250, 60], paddingBottomRight: phone ? [20, innerHeight * .5] : [420, 40] });
+  }
+  // declutter hides the names of tracks that would lie on top of others.
+  declutter() {
+    const shown = [];
+    for (const tag of this.tags || []) {
+      const p = this.on.map.latLngToContainerPoint(tag.getLatLng()), el = tag.getElement();
+      const free = !shown.some(q => Math.abs(q.x - p.x) < 74 && Math.abs(q.y - p.y) < 20);
+      if (el) el.style.visibility = free ? '' : 'hidden';
+      if (free) shown.push(p);
+    }
   }
 
   // draw puts the entity on the map: its fused path as a wide soft band, each
@@ -70,7 +76,7 @@ export class Entity {
       L.polyline(path, { pane, color: fused, weight: 9, opacity: .38, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.layer);
       L.polyline(path, { pane, color: '#e6ebf0', weight: 1, opacity: .7, dashArray: '1 5', interactive: false }).addTo(this.layer);
     }
-    this.lines = [];
+    this.lines = []; this.tags = [];
     let before = null;
     const named = new Set();
     e.parts.forEach((p, i) => {
@@ -89,10 +95,12 @@ export class Entity {
       if (named.has(p.track)) { this.lines.push({ line, halo, i }); return; }
       named.add(p.track);
       const mid = pts[Math.min(pts.length - 1, Math.floor(pts.length * .15))];
-      L.marker(mid, { pane, interactive: false, icon: L.divIcon({ className: 'part-tag', html: '', iconSize: null }) })
-        .addTo(this.layer).getElement()?.replaceChildren(el('span', { textContent: p.track, style: `--c:${col}` }));
+      const tag = L.marker(mid, { pane, interactive: false, icon: L.divIcon({ className: 'part-tag', html: '', iconSize: null }) }).addTo(this.layer);
+      tag.getElement()?.replaceChildren(el('span', { textContent: p.track, style: `--c:${col}` }));
+      this.tags.push(tag);
       this.lines.push({ line, halo, i });
     });
+    this.declutter();
     this.dot = L.circleMarker([0, 0], { pane, radius: 7, color: '#fff', weight: 2, fill: true, fillColor: fused, fillOpacity: .9, interactive: false });
   }
   partWords(p) {
@@ -142,7 +150,7 @@ export class Entity {
       : `Version ${e.version} of ${e.versions}, issued ${when(e.issued)}${e.newer ? '. Later versions say more' : ''}.`;
     wrap.append(el('p', { className: 'said' + (e.future ? ' warn' : ''), textContent: said }));
     if (e.status === 'merged' && e.into) {
-      wrap.append(el('div', { className: 'merged' }, el('span', { textContent: `It turned out to be ${e.into}, and went into it.` }),
+      wrap.append(el('div', { className: 'went-into' }, el('span', { textContent: `It turned out to be ${e.into}, and went into it.` }),
         el('button', { className: 'field', textContent: 'Open ' + e.into, onclick: () => on.select('entity', e.into) })));
     }
     if (e.before) wrap.append(el('p', { className: 'note', textContent: `A merged entity holds nothing of its own. Shown is what it was in version ${e.before}, before the merge.` }));

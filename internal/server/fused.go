@@ -316,7 +316,7 @@ func (s *Server) fused(w http.ResponseWriter, r *http.Request) error {
 		out.Warnings = append(out.Warnings, kindTitle(k))
 	}
 	if s := rec.Settings; s != nil {
-		v := "match ≥ " + strconv.FormatFloat(s.Threshold, 'f', -1, 64) + ", horizon " + ago(time.Duration(s.Horizon*float64(time.Second)))
+		v := "match ≥ " + strconv.FormatFloat(s.Threshold, 'f', -1, 64) + ", horizon " + horizon(s.Horizon)
 		if s.Learned {
 			v += ", learned"
 		}
@@ -421,6 +421,15 @@ func history(vs []store.Entity, shown int, at time.Time, now bool) []versionView
 		var before *store.Entity
 		if i > 0 {
 			before = &vs[i-1]
+			// A merged version holds nothing: what came after is told against
+			// what it held before the merge.
+			for j := i - 1; j >= 0 && before.Status == feed.EntityMerged && len(before.Tracks) == 0; j-- {
+				if vs[j].Status != feed.EntityMerged || j == 0 {
+					was := vs[j]
+					was.Status, was.Into = vs[i-1].Status, vs[i-1].Into
+					before = &was
+				}
+			}
 		}
 		ch, links, notable := changes(before, v)
 		row := versionView{Version: v.Version, Last: v.Version, Issued: v.Issued, Status: v.Status, Changes: ch, Links: links,
@@ -466,6 +475,9 @@ func changes(a, b *store.Entity) (out []string, links []string, notable bool) {
 				out = append(out, "Seen again")
 			}
 		}
+	}
+	if b.Status == feed.EntityMerged {
+		return out, links, true // it holds nothing more to compare
 	}
 	if b.SplitFrom != "" && !(a.Status == feed.EntityMerged && a.Into == b.SplitFrom) {
 		out = append(out, "Split off from "+b.SplitFrom)
@@ -627,4 +639,15 @@ func between(a, b time.Time) string {
 		return a.Format("2 Jan 15:04:05") + " to " + b.Format("15:04:05")
 	}
 	return a.Format("2 Jan 15:04") + " to " + b.Format("2 Jan 15:04")
+}
+
+// horizon puts a number of seconds in words.
+func horizon(s float64) string {
+	switch {
+	case s >= 48*3600:
+		return strconv.FormatFloat(math.Round(s/86400*10)/10, 'f', -1, 64) + " days"
+	case s >= 3600:
+		return strconv.FormatFloat(math.Round(s/3600*10)/10, 'f', -1, 64) + " h"
+	}
+	return strconv.FormatFloat(math.Round(s/60), 'f', -1, 64) + " min"
 }

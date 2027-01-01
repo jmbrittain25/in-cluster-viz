@@ -116,7 +116,11 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 				if t.Note.Class != "" {
 					note += ", " + lower(words(t.Note.Class))
 				}
-				out = append(out, hit{Kind: "entity", ID: t.ID, Title: t.Title(), Note: note, Lon: t.Lon, Lat: t.Lat, dist: max(0, d-1)})
+				title := t.ID
+				if t.Title() != t.ID {
+					title = t.Title() + " · " + t.ID
+				}
+				out = append(out, hit{Kind: "entity", ID: t.ID, Title: title, Note: note, Lon: t.Lon, Lat: t.Lat, dist: max(0, d-1)})
 			}
 		}
 	}
