@@ -20,8 +20,10 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,19 +33,40 @@ import (
 
 func main() {
 	run := flag.String("run", "runs/viewer-syn", "the run, with tracks in <run>/out/tracks")
+	clear := flag.Bool("clear", false, "remove what <run>/fusion holds first")
+	heavy := flag.Int("heavy", 0, "write only one entity, made of this many tracks from all over the run, to time queries")
+	records := flag.String("records", "", "write only these records of a fusion, from .jsonl files or .json files with versions, comma-separated")
+	clock := flag.String("clock", "", "with -records: copy clock.json from this run, so that the records make a run of their own")
 	flag.Parse()
 	ctx := context.Background()
 	obj, err := objstore.Open(objstore.FromEnv())
 	if err != nil {
 		log.Fatal(err)
 	}
+	if *clear {
+		if err := obj.RemoveAll(ctx, *run+"/fusion/"); err != nil {
+			log.Fatal(err)
+		}
+	}
 	if old, _ := obj.List(ctx, *run+"/fusion/"); len(old) > 0 {
 		log.Fatalf("%s/fusion already holds %d files; remove them first", *run, len(old))
 	}
 	w := &writer{obj: obj, run: *run}
+	if *records != "" {
+		if err := w.records(ctx, strings.Split(*records, ","), *clock); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	tracks, err := w.tracks(ctx)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *heavy > 0 {
+		if err := w.heavy(ctx, tracks, *heavy); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	signals, err := w.signals(ctx)
 	if err != nil {
@@ -130,10 +153,15 @@ func (w *writer) tracks(ctx context.Context) ([]*track, error) {
 		if err != nil {
 			continue
 		}
-		t := by[f.ID]
+		// Files are named by the track, or by the track and a count of its points.
+		id := f.ID
+		if i := strings.LastIndexByte(id, '-'); i > 0 && strings.Trim(id[i+1:], "0123456789") == "" {
+			id = id[:i]
+		}
+		t := by[id]
 		if t == nil {
-			t = &track{id: f.ID}
-			by[f.ID] = t
+			t = &track{id: id}
+			by[id] = t
 		}
 		t.files = append(t.files, f)
 	}
@@ -520,4 +548,74 @@ func (w *writer) scenarios(chains [][]*track, signals []signal) {
 	h.parts, h.probs = []*track{m, n}, []float64{1, 0.55}
 	h.issue(ends(n).Add(30*sec), nil)
 	h.fused(soon(n, 0), ends(n))
+}
+
+// heavy writes one entity made of n of the longest tracks, spread over the
+// whole run, with a version for each track it takes in.
+func (w *writer) heavy(ctx context.Context, ts []*track, n int) error {
+	long := slices.Clone(ts)
+	sort.Slice(long, func(i, j int) bool { return len(long[i].files) > len(long[j].files) })
+	long = long[:min(len(long), 4*n)]
+	sort.Slice(long, func(i, j int) bool { return long[i].start().Before(long[j].start()) })
+	var pick []*track
+	for i := range n {
+		if t := long[i*len(long)/n]; len(pick) == 0 || t.start().After(pick[len(pick)-1].end()) {
+			pick = append(pick, t)
+		}
+	}
+	if err := w.read(ctx, pick); err != nil {
+		return err
+	}
+	e := w.entity("F990001", fmt.Sprintf("%d tracks from all over the run, for timing", len(pick)))
+	e.rec.Name = "Synthetic Heavy"
+	for _, t := range pick {
+		e.parts, e.probs = append(e.parts, t), append(e.probs, 0.9)
+		e.issue(ends(t).Add(30*time.Second), nil)
+	}
+	e.fused(time.Time{}, ends(pick[len(pick)-1]))
+	if err := w.flush(ctx); err != nil {
+		return err
+	}
+	log.Printf("wrote %d versions of F990001, %s to %s", w.versions, pick[0].start().UTC().Format(time.DateTime), pick[len(pick)-1].end().UTC().Format(time.DateTime))
+	return nil
+}
+
+// records writes records that a fusion wrote elsewhere.
+func (w *writer) records(ctx context.Context, files []string, clock string) error {
+	if clock != "" {
+		b, err := w.obj.Get(ctx, clock+"/clock.json")
+		if err != nil {
+			return err
+		}
+		if err := w.obj.Put(ctx, w.run+"/clock.json", b); err != nil {
+			return err
+		}
+	}
+	for _, name := range files {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		var recs []json.RawMessage
+		if strings.HasSuffix(name, ".jsonl") {
+			for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
+				recs = append(recs, json.RawMessage(line))
+			}
+		} else {
+			var f struct{ Versions []json.RawMessage }
+			if err := json.Unmarshal(b, &f); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			recs = f.Versions
+		}
+		for _, raw := range recs {
+			var r feed.EntityRecord
+			if err := json.Unmarshal(raw, &r); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			w.put(feed.Key(w.run+"/fusion/entities", r.Issued, fmt.Sprintf("%s-v%04d", r.Entity, r.Version), "json"), raw)
+		}
+		log.Printf("%s: %d records", name, len(recs))
+	}
+	return w.flush(ctx)
 }

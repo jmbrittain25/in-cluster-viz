@@ -41,6 +41,10 @@ func TestOwnedDetections(t *testing.T) {
 	add(point("T1", s(50), []string{"m5"}, []string{"m2"})) // m2 was not of T1 after all
 	add(point("T1", s(60), nil, []string{"m4"}))
 	add(point("T1", s(70), []string{"m4"}, nil)) // and m4 was, after all
+	// A withdrawal counts only from the track that named it last.
+	add(point("T1", s(80), []string{"m6"}, nil))
+	add(point("T2", s(90), []string{"m6"}, nil))
+	add(point("T1", s(100), nil, []string{"m6"}))
 	if err := st.SaveTrackPoints(ctx, ds, ps, fs); err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +59,9 @@ func TestOwnedDetections(t *testing.T) {
 		{"before the tracker changed its mind about m2", whole, s(52), []string{"m1", "m2", "m4"}},
 		{"before m3 went to T2", whole, s(44), []string{"m1", "m2", "m3", "m4"}},
 		{"only the start of the track", []Stretch{{Track: "T1", From: s(0), To: s(15)}}, time.Time{}, []string{"m1"}},
-		{"the other track", []Stretch{{Track: "T2", From: s(0), To: s(90)}}, time.Time{}, []string{"m3"}},
-		{"both", append([]Stretch{{Track: "T2", From: s(0), To: s(90)}}, whole...), time.Time{}, []string{"m1", "m3", "m4", "m5"}},
+		{"the other track", []Stretch{{Track: "T2", From: s(0), To: s(90)}}, time.Time{}, []string{"m3", "m6"}},
+		{"both", append([]Stretch{{Track: "T2", From: s(0), To: s(90)}}, whole...), time.Time{}, []string{"m1", "m3", "m4", "m5", "m6"}},
+		{"the first to name m6, before the second did", []Stretch{{Track: "T1", From: s(75), To: s(85)}}, s(86), []string{"m6"}},
 	} {
 		got, err := st.Owned(ctx, ds, c.ps, c.by)
 		if err != nil {

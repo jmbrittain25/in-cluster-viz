@@ -28,6 +28,7 @@ func TestEntityChanges(t *testing.T) {
 	merged := v(4, feed.EntityMerged, "T1", "T2")
 	merged.Into = "F000009"
 	undone := v(5, feed.EntityOpen, "T1", "T2")
+	undone.SplitFrom = "F000009" // as the fusion says it too
 	dormant := v(6, feed.EntityDormant, "T1", "T2")
 	again := v(7, feed.EntityOpen, "T1", "T2", "T3")
 	again.MergedFrom, again.Address, again.Warnings = []string{"F000004"}, "AIS:237000001", []string{"false_position"}
@@ -51,6 +52,7 @@ func TestEntityChanges(t *testing.T) {
 		{&undone, &dormant, "Dormant: not seen for longer than it may be", nil, true},
 		{&dormant, &again, "Seen again · Took in F000004 · Joined track T3 · Matched to AIS:237000001 · Doubted: false position", []string{"F000004"}, true},
 		{&again, &split, "Split off F000005 · Let go of track T2", []string{"F000005"}, true},
+		{&more, &child, "Split off from F000001 · Joined track T2 · Let go of track T1", []string{"F000001"}, true},
 	} {
 		got, links, notable := changes(c.a, c.b)
 		if strings.Join(got, " · ") != c.want || !slices.Equal(links, c.links) || notable != c.notable {

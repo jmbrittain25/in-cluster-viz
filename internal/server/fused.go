@@ -50,6 +50,7 @@ type believing struct {
 	shown    int            // the version shown, in versions
 	future   bool           // there was none yet at the selected time: this is the first
 	rec      feed.EntityRecord
+	before   int          // a merged version holds nothing: what it was is taken from this version, if not 0
 	items    []store.Item // its files, oldest first
 	tied     map[string]bool
 	by       time.Time // what had arrived and been said by then counts; zero for now
@@ -93,6 +94,9 @@ func (s *Server) believed(ctx context.Context, set *store.Dataset, id string, at
 		if err := json.Unmarshal(body, &b.rec); err != nil {
 			return nil, 0, 0, err
 		}
+		if err := s.before(ctx, set, b); err != nil {
+			return nil, 0, 0, err
+		}
 		f := store.EntityFiles{From: b.rec.FirstSeen, To: b.rec.LastSeen, By: b.by}
 		f.System, f.Address, _ = strings.Cut(b.rec.Address, ":")
 		if f.Address == "" {
@@ -132,6 +136,33 @@ func (s *Server) believed(ctx context.Context, set *store.Dataset, id string, at
 		return b, len(body) + len(b.items)*int(unsafe.Sizeof(store.Item{})+80), ttl, nil
 	})
 	return b, err
+}
+
+// before fills a merged version, which says only where it went, with what the
+// newest version before it held: so that one can see what went into the other.
+func (s *Server) before(ctx context.Context, set *store.Dataset, b *believing) error {
+	r := &b.rec
+	if r.Status != feed.EntityMerged || len(r.Parts)+len(r.Path) > 0 {
+		return nil
+	}
+	for i := b.shown - 1; i >= 0; i-- {
+		if b.versions[i].Status == feed.EntityMerged {
+			continue
+		}
+		body, err := s.st.EntityBody(ctx, set.Name, r.Entity, b.versions[i].Version)
+		if err != nil {
+			return err
+		}
+		var was feed.EntityRecord
+		if err := json.Unmarshal(body, &was); err != nil {
+			return err
+		}
+		was.Entity, was.Version, was.Issued, was.Status, was.Into = r.Entity, r.Version, r.Issued, r.Status, r.Into
+		was.SplitFrom, was.MergedFrom, was.SplitOff = r.SplitFrom, r.MergedFrom, r.SplitOff
+		*r, b.before = was, b.versions[i].Version
+		return nil
+	}
+	return nil
 }
 
 // focus is what the map draws of the entity in focus, if there is one. One that
@@ -203,6 +234,7 @@ type (
 		Into     string               `json:"into,omitempty"`
 		Future   bool                 `json:"future,omitempty"`
 		Newer    bool                 `json:"newer,omitempty"` // a later version exists than the one shown
+		Before   int                  `json:"before,omitempty"` // a merged one shows what this version held
 		Domain   string               `json:"domain"`
 		Classes  []guessView          `json:"classes"`
 		Facts    []fact               `json:"facts"`
@@ -243,7 +275,7 @@ func (s *Server) fused(w http.ResponseWriter, r *http.Request) error {
 	}
 	row, rec := b.row(), &b.rec
 	out := entityView{Entity: rec.Entity, Title: cmp.Or(rec.Name, rec.Entity), Version: rec.Version, Versions: len(b.versions), Issued: rec.Issued,
-		Status: rec.Status, Into: rec.Into, Future: b.future, Newer: b.shown < len(b.versions)-1, Domain: rec.Domain,
+		Status: rec.Status, Into: rec.Into, Future: b.future, Before: b.before, Newer: b.shown < len(b.versions)-1, Domain: rec.Domain,
 		First: rec.FirstSeen, Last: rec.LastSeen, Settings: rec.Settings, Counts: map[string]int{}, Radar: []int64{}, Reports: []int64{}, Files: []fileView{}}
 	kind := ""
 	if len(rec.Classes) > 0 {
@@ -435,6 +467,10 @@ func changes(a, b *store.Entity) (out []string, links []string, notable bool) {
 			}
 		}
 	}
+	if b.SplitFrom != "" && !(a.Status == feed.EntityMerged && a.Into == b.SplitFrom) {
+		out = append(out, "Split off from "+b.SplitFrom)
+		links = append(links, b.SplitFrom)
+	}
 	if len(b.MergedFrom) > 0 {
 		out = append(out, "Took in "+strings.Join(b.MergedFrom, ", "))
 		links = append(links, b.MergedFrom...)
@@ -519,7 +555,9 @@ func (s *Server) related(ctx context.Context, set *store.Dataset, vs []store.Ent
 		out = append(out, relation{Entity: id, Words: words, At: at})
 	}
 	for i, v := range vs {
-		add(v.SplitFrom, "split off from it", v.Issued)
+		if i == 0 || !(vs[i-1].Status == feed.EntityMerged && vs[i-1].Into == v.SplitFrom) {
+			add(v.SplitFrom, "split off from it", v.Issued)
+		}
 		for _, x := range v.MergedFrom {
 			add(x, "went into this one", v.Issued)
 		}

@@ -145,6 +145,7 @@ export class Entity {
       wrap.append(el('div', { className: 'merged' }, el('span', { textContent: `It turned out to be ${e.into}, and went into it.` }),
         el('button', { className: 'field', textContent: 'Open ' + e.into, onclick: () => on.select('entity', e.into) })));
     }
+    if (e.before) wrap.append(el('p', { className: 'note', textContent: `A merged entity holds nothing of its own. Shown is what it was in version ${e.before}, before the merge.` }));
     for (const w of e.warnings || []) wrap.append(el('div', { className: 'alert' }, el('span', {}, el('strong', { textContent: 'Doubted: ' + w }), el('small', { textContent: 'A consistency check doubts what it says of itself.' }))));
     if (e.classes?.length) {
       const bars = el('div', { className: 'bars' });

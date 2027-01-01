@@ -196,7 +196,7 @@ func (s *Store) EntityVersions(ctx context.Context, dataset string, ids ...strin
 
 // CountEntities tells how many entities a run has, and how many versions.
 func (s *Store) CountEntities(ctx context.Context, dataset string) (entities, versions uint64, err error) {
-	err = s.Conn.QueryRow(ctx, "SELECT uniqExact(entity), count() FROM entities WHERE dataset = "+quote(dataset)).Scan(&entities, &versions)
+	err = s.Conn.QueryRow(ctx, "SELECT uniqExact(entity), uniqExact(entity, version) FROM entities WHERE dataset = "+quote(dataset)).Scan(&entities, &versions)
 	return
 }
 
@@ -256,9 +256,10 @@ func big(ctx context.Context) context.Context {
 
 // OwnedSQL selects the IDs of the measurements that belong to some stretches of
 // tracks, as the points issued by a moment say: those that a point of a track
-// in a stretch names as a source, unless a later point gave them up or another
-// track named them since. The newest point that names a measurement says where
-// it belongs. A zero moment takes all points.
+// in a stretch names as a source, unless another track named them since or a
+// later point of the same track gave them up. The newest point that names a
+// measurement says where it belongs, and a withdrawal counts only from the
+// track that named it last. A zero moment takes all points.
 func OwnedSQL(dataset string, ps []Stretch, by time.Time) string {
 	if len(ps) == 0 {
 		return "SELECT '' WHERE 0"
@@ -273,12 +274,13 @@ func OwnedSQL(dataset string, ps []Stretch, by time.Time) string {
 	}
 	d := quote(dataset)
 	return fmt.Sprintf(`SELECT m FROM (
-		SELECT p.1 AS m, argMax(track, (issued, p.2)) AS owner, argMax(t, (issued, p.2)) AS at, argMax(p.2, (issued, p.2)) AS claim
-		FROM track_files ARRAY JOIN arrayConcat(arrayMap(x -> (x, 1), sources), arrayMap(x -> (x, 0), withdrawn)) AS p
+		SELECT p.1 AS m, argMaxIf(track, issued, p.2) AS owner, argMaxIf(t, issued, p.2) AS at, maxIf(issued, p.2) AS named,
+			groupArrayIf((track, issued), NOT p.2) AS gone
+		FROM track_files ARRAY JOIN arrayConcat(arrayMap(x -> (x, true), sources), arrayMap(x -> (x, false), withdrawn)) AS p
 		WHERE dataset = %[1]s AND issued >= %[2]s%[3]s
 			AND p.1 IN (SELECT arrayJoin(sources) FROM track_files WHERE dataset = %[1]s AND track IN (%[4]s)%[3]s AND %[5]s)
 		GROUP BY m
-	) WHERE claim = 1 AND %[6]s`, d, ts(lo), limit, list1(tracksOf(ps)), partsSQL("track", "t", ps), partsSQL("owner", "at", ps))
+	) WHERE NOT arrayExists(x -> x.1 = owner AND x.2 > named, gone) AND %[6]s`, d, ts(lo), limit, list1(tracksOf(ps)), partsSQL("track", "t", ps), partsSQL("owner", "at", ps))
 }
 
 // Owned returns the IDs of the measurements of some stretches of tracks, as
