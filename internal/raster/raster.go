@@ -454,3 +454,11 @@ func EllipsePoints(x, y, major, minor, angle float64, n int) []Point {
 	}
 	return out
 }
+
+// Fade makes all that is drawn so far fainter: k of its opacity is left.
+func (c *Canvas) Fade(k float64) {
+	m := uint32(max(0, min(1, k))*256 + 0.5)
+	for i := range c.Pix {
+		c.Pix[i] = uint8((uint32(c.Pix[i]) * m) >> 8)
+	}
+}

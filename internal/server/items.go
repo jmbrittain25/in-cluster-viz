@@ -391,6 +391,7 @@ func (s *Server) clock(w http.ResponseWriter, r *http.Request) error {
 		box = []float64{min(box[0], p.Lon), min(box[1], p.Lat), max(box[2], p.Lon), max(box[3], p.Lat)}
 	}
 	out := map[string]any{"box": box, "clock": c, "stored": runs[set.Name].Stored, "status": set.Status, "message": set.Message, "wall": time.Now().UTC(), "updated": set.Updated}
+	out["fused"] = runs[set.Name].EntityMark != "" || runs[set.Name].FusedMark != "" // the fusion wrote something
 	if t, err := time.Parse("20060102/1504", runs[set.Name].OutMark); err == nil {
 		out["tracked"] = t // the tracker may be far behind the sensors
 	}

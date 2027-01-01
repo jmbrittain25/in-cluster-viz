@@ -71,6 +71,14 @@ type Scene struct {
 	SelKind, SelID string
 	Link           *Link // selected track to its true object
 
+	// The fusion's own tracks, beside the tracker's, and their past.
+	Fused       []store.Track
+	FusedTrails []store.Trail
+	// Focus, if set, is the entity of the fusion that the map is about.
+	Focus *Focus
+	// Bright draws items at full strength up to the selected time, and faint after.
+	Bright bool
+
 	Warnings []Warning // what a consistency check doubts
 }
 
@@ -258,7 +266,12 @@ func Overlay(c *raster.Canvas, v store.View, s *Scene) {
 	f.tasks(s)
 	f.satellites(s)
 	f.sites(s)
-	f.items(s)
+	if s.Focus != nil {
+		f.items(s.without(s.Focus.Tied))
+	} else {
+		f.items(s)
+	}
+	f.fusedTrails(s)
 	for _, t := range s.TruthTrails {
 		sel := s.SelKind == "truth" && s.SelID == t.ID
 		f.trail(&t, s, Truth, 1, sel)
@@ -273,12 +286,30 @@ func Overlay(c *raster.Canvas, v store.View, s *Scene) {
 			raster.Stroke{Width: 1, Color: KindColor[wire.ParseKind(m.Kind)], Alpha: 0.45}, 2)
 	}
 	f.truth(s)
+	if s.Icons {
+		f.fusedIcons(s)
+	}
 	f.tracks(s)
 	if s.Icons {
 		f.satelliteIcons(s)
 	}
 	f.warnings(s)
+	if s.Focus != nil {
+		f.focus(s)
+	}
 	f.write()
+}
+
+// without is the scene without some items.
+func (s *Scene) without(ids map[string]bool) *Scene {
+	o := *s
+	o.Items = nil
+	for _, m := range s.Items {
+		if !ids[m.ID] {
+			o.Items = append(o.Items, m)
+		}
+	}
+	return &o
 }
 
 // The strongest that overlapping areas get, so that the map shows through.

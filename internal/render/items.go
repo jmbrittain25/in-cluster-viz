@@ -44,6 +44,12 @@ func ClassTitle(id string) string {
 
 // band is how old an item is, in quarters of the look-back.
 func (s *Scene) band(m *store.Item) int {
+	if s.Bright {
+		if m.Collected.After(s.At) {
+			return 3
+		}
+		return 0
+	}
 	t := m.Collected
 	if s.ByArrival {
 		t = m.Available

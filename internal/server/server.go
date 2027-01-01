@@ -118,6 +118,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/feeds/{ds}", s.handle(s.feeds))
 	mux.HandleFunc("GET /api/history/{ds}", s.handle(s.history))
 	mux.HandleFunc("GET /api/trust/{ds}", s.handle(s.trust))
+	mux.HandleFunc("GET /api/fused/{ds}", s.handle(s.fused))
 	mux.HandleFunc("GET /api/item/{ds}/{id}", s.handle(s.item))
 	mux.HandleFunc("GET /api/item/{ds}/{id}/raw", s.handle(s.raw))
 	mux.HandleFunc("GET /api/item/{ds}/{id}/picture", s.handle(s.picture))
@@ -266,6 +267,10 @@ type request struct {
 	byArrival   bool // items of a run show by when they arrived, not when they were measured
 	known       bool // items that had not arrived by the selected time are left out
 	fast        bool // time runs so fast that measurements up to a minute late will do
+	// focus is an entity of the fusion that the map is about; focusNow shows it
+	// as known now instead of as believed at the selected time.
+	focus    string
+	focusNow bool
 }
 
 // window is the look-back span. It starts on a whole minute unless it is short:
@@ -321,6 +326,7 @@ func (s *Server) parse(r *http.Request) (*request, error) {
 	q.byArrival, q.known = v.Get("by") == "arrival", v.Get("known") != "0"
 	q.fast = v.Get("fast") == "1"
 	q.selKind, q.selID, _ = strings.Cut(v.Get("sel"), ":")
+	q.focus, q.focusNow = v.Get("focus"), v.Get("asof") == "now"
 	return q, err
 }
 
@@ -640,6 +646,29 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 			return
 		})
 	}
+	if q.set.Run && (q.layers["fused"] || q.focus != "") {
+		fs := fusedSet(q.set)
+		g.Go(func() error {
+			all, err := s.d.tracksAt(ctx, fs, q.at, q.layers["meas"])
+			for _, t := range all {
+				if q.layers["fused"] && wantTrack(t.Kind) || t.ID == q.focus {
+					sc.Fused = append(sc.Fused, t)
+				}
+			}
+			return err
+		})
+		if q.layers["fused"] && q.layers["trails"] && back > 0 {
+			pixel := 40e6 / float64(v.World())
+			step := max(trailStep(back), time.Duration(4*pixel/300*float64(time.Second)))
+			g.Go(func() (err error) {
+				sc.FusedTrails, err = s.d.trails(ctx, fs, store.Window{From: q.at.Add(-back), To: q.at}, q.filter.Kinds, step, v.Box().Grow(trailMargin))
+				return
+			})
+		}
+	}
+	if q.focus != "" {
+		g.Go(func() (err error) { sc.Focus, err = s.focus(ctx, q); return })
+	}
 	var one []store.Trail
 	if q.selKind == "track" && q.back > 0 {
 		g.Go(func() (err error) {
@@ -728,6 +757,8 @@ func (s *Server) fill(ctx context.Context, q *request, v store.View, sc *render.
 	}
 	slices.SortStableFunc(sc.Truth, func(a, b render.Object) int { return cmp.Compare(a.ID, b.ID) })
 	slices.SortStableFunc(sc.Tracks, func(a, b store.Track) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortStableFunc(sc.Fused, func(a, b store.Track) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortStableFunc(sc.FusedTrails, func(a, b store.Trail) int { return cmp.Compare(a.ID, b.ID) })
 	return nil
 }
 

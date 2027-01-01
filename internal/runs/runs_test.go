@@ -457,3 +457,101 @@ func TestWriteSample(t *testing.T) {
 	b, _ := json.Marshal(r.Counts)
 	t.Log(string(b))
 }
+
+// The fusion's entities and fused tracks are followed with the run, each
+// version once over restarts of the watcher, and go when their folder goes.
+func TestFollowFusion(t *testing.T) {
+	ctx, st, obj := services(t)
+	const root, name = "tests/fusion", "fusion-test"
+	clean := func() {
+		c := context.WithoutCancel(ctx)
+		obj.RemoveAll(c, root+"/")
+		st.Delete(c, name)
+		st.ForgetRun(c, name)
+	}
+	clean()
+	t.Cleanup(clean)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	watching := func() (stop func()) {
+		c, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { Watch(c, st, obj, root, feed.Out, time.Hour); close(done) }()
+		return func() { cancel(); <-done }
+	}
+	prefix := root + "/" + name
+	r, err := sample.New(ctx, obj, prefix)
+	must(err)
+	// Each minute: one more version of each of three entities, and a point of each fused track.
+	fusion := func(m int) {
+		at := sample.Start.Add(time.Duration(m)*time.Minute + 30*time.Second)
+		for i := range 3 {
+			id := fmt.Sprintf("F%06d", i+1)
+			rec := feed.EntityRecord{Entity: id, Version: m + 1, Issued: at, Status: feed.EntityOpen, Domain: "maritime", FirstSeen: sample.Start, LastSeen: at,
+				Parts: []feed.EntityPart{{Track: fmt.Sprintf("T%03d", i+1), From: sample.Start, To: at, Hits: m + 1, Prob: 1}}, Path: []feed.EntityPlace{{T: at.UnixMilli(), Lon: 34, Lat: 35}}}
+			if i == 2 && m == 5 {
+				rec.Status, rec.Into = feed.EntityMerged, "F000001"
+			}
+			b, err := json.Marshal(rec)
+			must(err)
+			must(obj.Put(ctx, prefix+"/fusion/"+feed.Key("entities", at, fmt.Sprintf("%s-v%04d", id, rec.Version), "json"), b))
+			p := feed.TrackPoint{Track: wire.Track{ID: id, Issued: at.UnixMilli(), Kind: wire.Maritime, State: wire.State{T: at.UnixMilli(), Lon: 34, Lat: 35}}, Status: "confirmed"}
+			for _, k := range []int{0, 6, 11, 15, 18, 20} {
+				p.Cov[k] = 400
+			}
+			b, err = json.Marshal(p)
+			must(err)
+			must(obj.Put(ctx, prefix+"/fusion/"+feed.Key(feed.Tracks, at, fmt.Sprintf("%s-v%04d", id, rec.Version), "json"), b))
+		}
+	}
+	count := func(q string) (n, distinct uint64) {
+		must(st.Conn.QueryRow(ctx, q).Scan(&n, &distinct))
+		return
+	}
+	stop := watching()
+	for m := range 6 {
+		must(r.Minute(m, 20, "running"))
+		fusion(m)
+		if m == 2 {
+			stop()
+			stop = watching()
+		}
+	}
+	until(t, "all versions", func() bool {
+		n, _ := count("SELECT count(), toUInt64(0) FROM entities WHERE dataset = '" + name + "'")
+		return n >= 18
+	})
+	until(t, "the fused tracks", func() bool {
+		n, _ := count("SELECT count(), toUInt64(0) FROM track_files WHERE dataset = '" + store.Fused(name) + "'")
+		return n >= 18
+	})
+	if n, d := count("SELECT count(), uniqExact(entity, version) FROM entities WHERE dataset = '" + name + "'"); n != 18 || d != 18 {
+		t.Errorf("%d versions stored, %d different; want 18", n, d)
+	}
+	found, err := st.FindEntities(ctx, name, "T003", time.Time{}, 10)
+	if err != nil || len(found) != 1 || found[0].Status != feed.EntityMerged || found[0].Version != 6 {
+		t.Errorf("found %+v, %v", found, err)
+	}
+	// The raw tracks are still the run's own, apart from the fused ones.
+	if n, _ := count("SELECT count(), toUInt64(0) FROM track_files WHERE dataset = '" + name + "' AND startsWith(track, 'F')"); n != 0 {
+		t.Errorf("%d fused points among the tracker's", n)
+	}
+	until(t, "marks of where it got to", func() bool {
+		known, err := st.Runs(ctx)
+		must(err)
+		return known[name].EntityMark != "" && known[name].FusedMark != ""
+	})
+
+	// The fusion is run again from the start: what it wrote before goes.
+	must(obj.RemoveAll(ctx, prefix+"/fusion/"))
+	until(t, "the entities to go", func() bool {
+		n, _ := count("SELECT count(), toUInt64(0) FROM entities WHERE dataset = '" + name + "'")
+		f, _ := count("SELECT count(), toUInt64(0) FROM track_files WHERE dataset = '" + store.Fused(name) + "'")
+		return n == 0 && f == 0
+	})
+	stop()
+}

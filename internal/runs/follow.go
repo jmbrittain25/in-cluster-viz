@@ -126,8 +126,12 @@ func (f *follower) follow(ctx context.Context, known *store.Run) error {
 	f.run.Clock = clock
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return f.watchClock(ctx) })
-	g.Go(func() error { return f.watchFiles(ctx, true) })
-	g.Go(func() error { return f.watchFiles(ctx, false) })
+	g.Go(func() error { return f.watchFiles(ctx, inputs) })
+	g.Go(func() error { return f.watchFiles(ctx, points) })
+	if f.tracks != checks { // the fused tracks are the tracks shown already
+		g.Go(func() error { return f.watchFiles(ctx, fused) })
+	}
+	g.Go(func() error { return f.watchFiles(ctx, versions) })
 	g.Go(func() error { return f.watchTruth(ctx) })
 	g.Go(func() error { return f.watchQuality(ctx) })
 	g.Go(func() error { return f.keepScore(ctx) })
@@ -245,14 +249,49 @@ func since(mark string) time.Time {
 	return t
 }
 
-// watchFiles stores the measurements, or the tracks, as they appear.
-func (f *follower) watchFiles(ctx context.Context, in bool) error {
-	prefix, feeds, mark := f.prefix+"/"+feed.In, feed.All, f.run.InMark
-	keep, stored := f.storeIn, f.st.StoredItems
-	if !in {
-		prefix, feeds, mark = f.prefix+"/"+f.tracks, []string{feed.Tracks}, f.run.OutMark
-		keep, stored = f.storeTracks, f.st.StoredTracks
+// stream is one kind of file of a run that is followed.
+type stream int
+
+const (
+	inputs   stream = iota // what the sensors delivered
+	points                 // the points of the tracks that the map shows
+	fused                  // those of the fusion beside the tracker
+	versions               // the versions of the fusion's entities
+)
+
+// source says where the files of a stream are, how far they were stored and how
+// to store them.
+func (f *follower) source(s stream) (prefix string, feeds []string, mark *string, keep func(context.Context, []feed.File) error, stored func(context.Context, time.Time) (map[string]bool, error)) {
+	switch s {
+	case inputs:
+		return f.prefix + "/" + feed.In, feed.All, &f.run.InMark, f.storeIn, func(ctx context.Context, t time.Time) (map[string]bool, error) {
+			return f.st.StoredItems(ctx, f.name, t)
+		}
+	case points:
+		return f.prefix + "/" + f.tracks, []string{feed.Tracks}, &f.run.OutMark, func(ctx context.Context, fs []feed.File) error { return f.storeTracks(ctx, f.name, fs) },
+			func(ctx context.Context, t time.Time) (map[string]bool, error) {
+				return f.st.StoredTracks(ctx, f.name, t)
+			}
+	case fused:
+		set := store.Fused(f.name)
+		return f.prefix + "/" + checks, []string{feed.Tracks}, &f.run.FusedMark, func(ctx context.Context, fs []feed.File) error { return f.storeTracks(ctx, set, fs) },
+			func(ctx context.Context, t time.Time) (map[string]bool, error) { return f.st.StoredTracks(ctx, set, t) }
 	}
+	return f.prefix + "/" + checks, []string{entities}, &f.run.EntityMark, f.storeEntities, func(ctx context.Context, t time.Time) (map[string]bool, error) {
+		return f.st.StoredEntities(ctx, f.name, t.Add(-time.Hour)) // a version may be written a little after it was issued
+	}
+}
+
+// entities is the folder of a fusion's entity records.
+const entities = "entities"
+
+// watchFiles stores the files of a stream as they appear.
+func (f *follower) watchFiles(ctx context.Context, which stream) error {
+	in := which == inputs
+	f.mu.Lock()
+	prefix, feeds, markOf, keep, stored := f.source(which)
+	mark := *markOf
+	f.mu.Unlock()
 	from := since(mark)
 	w := feed.NewWatcher(f.obj, prefix, feeds, from)
 	have := map[string]bool{}
@@ -262,7 +301,7 @@ func (f *follower) watchFiles(ctx context.Context, in bool) error {
 	if since.Year() < 1970 {
 		since = time.UnixMilli(0)
 	}
-	if err := f.persist(ctx, func() (err error) { have, err = stored(ctx, f.name, since); return }); err != nil {
+	if err := f.persist(ctx, func() (err error) { have, err = stored(ctx, since); return }); err != nil {
 		return err
 	}
 	looked := time.Now()
@@ -287,13 +326,12 @@ func (f *follower) watchFiles(ctx context.Context, in bool) error {
 			last := part[len(part)-1].Available
 			f.mu.Lock()
 			f.dirty = true
-			if in {
-				f.run.InMark = minute(last)
-				if more || len(files) > chunk {
-					f.run.Stored = last
-				}
-			} else {
-				f.run.OutMark = minute(last)
+			*markOf = minute(last)
+			if in && (more || len(files) > chunk) {
+				f.run.Stored = last
+			}
+			if which == versions {
+				f.quality++ // a new version makes the pictures of the run anew
 			}
 			f.mu.Unlock()
 		}
@@ -323,7 +361,7 @@ func (f *follower) watchFiles(ctx context.Context, in bool) error {
 			}
 			if len(files) == 0 && time.Since(looked) > 10*time.Second {
 				looked = time.Now()
-				if over, err := f.tracksGone(ctx); err != nil {
+				if over, err := f.gone(ctx, which); err != nil {
 					slog.Warn("looking for tracks", "err", err)
 				} else if over {
 					w = feed.NewWatcher(f.obj, prefix, feeds, time.Time{})
@@ -336,25 +374,35 @@ func (f *follower) watchFiles(ctx context.Context, in bool) error {
 	}
 }
 
-// tracksGone notices that someone removed the tracks of a run, to run a tracker
-// on it once more, and removes them from the database too.
-func (f *follower) tracksGone(ctx context.Context) (bool, error) {
+// gone notices that someone removed the tracks or the entities of a run, to run
+// a tracker or a fusion on it once more, and removes them from the database too.
+func (f *follower) gone(ctx context.Context, which stream) (bool, error) {
 	f.mu.Lock()
-	mark := f.run.OutMark
+	prefix, feeds, markOf, _, _ := f.source(which)
+	mark := *markOf
 	f.mu.Unlock()
 	if mark == "" {
 		return false, nil
 	}
-	days, err := f.obj.Folders(ctx, f.prefix+"/"+f.tracks+"/"+feed.Tracks+"/")
+	days, err := f.obj.Folders(ctx, prefix+"/"+feeds[0]+"/")
 	if err != nil || len(days) > 0 && path.Base(days[len(days)-1]) >= mark[:8] {
 		return false, err
 	}
-	if err := f.st.ClearTracks(ctx, f.name); err != nil {
+	switch which {
+	case points:
+		err = f.st.ClearTracks(ctx, f.name)
+	case fused:
+		err = f.st.ClearTracks(ctx, store.Fused(f.name))
+	case versions:
+		err = f.st.ClearEntities(ctx, f.name)
+	}
+	if err != nil {
 		return false, err
 	}
-	slog.Info("the tracks of a run were removed", "run", f.prefix)
+	slog.Info("the files of a run were removed", "run", f.prefix, "folder", prefix+"/"+feeds[0])
 	f.mu.Lock()
-	f.run.OutMark, f.dirty = "", true
+	*markOf, f.dirty = "", true
+	f.quality++
 	f.mu.Unlock()
 	return true, nil
 }
@@ -476,7 +524,7 @@ func (f *follower) storeIn(ctx context.Context, files []feed.File) error {
 	})
 }
 
-func (f *follower) storeTracks(ctx context.Context, files []feed.File) error {
+func (f *follower) storeTracks(ctx context.Context, dataset string, files []feed.File) error {
 	got, err := read(ctx, f, files, func(ctx context.Context, o feed.File) (*feed.TrackPoint, error) {
 		b, _, err := f.obj.GetRange(ctx, o.Key, 0, 0)
 		if err != nil {
@@ -501,7 +549,7 @@ func (f *follower) storeTracks(ctx context.Context, files []feed.File) error {
 		have := map[string]bool{}
 		if tried {
 			var err error
-			if have, err = f.st.StoredTracks(ctx, f.name, files[0].Available); err != nil {
+			if have, err = f.st.StoredTracks(ctx, dataset, files[0].Available); err != nil {
 				return err
 			}
 		}
@@ -511,6 +559,51 @@ func (f *follower) storeTracks(ctx context.Context, files []feed.File) error {
 				points, from = append(points, *p), append(from, files[i])
 			}
 		}
-		return f.st.SaveTrackPoints(ctx, f.name, points, from)
+		return f.st.SaveTrackPoints(ctx, dataset, points, from)
+	})
+}
+
+// storeEntities stores versions of the fusion's entities.
+func (f *follower) storeEntities(ctx context.Context, files []feed.File) error {
+	type version struct {
+		r    feed.EntityRecord
+		body []byte
+	}
+	got, err := read(ctx, f, files, func(ctx context.Context, o feed.File) (*version, error) {
+		b, err := f.obj.Get(ctx, o.Key)
+		if err != nil {
+			return nil, err
+		}
+		v := &version{body: b}
+		if err := json.Unmarshal(b, &v.r); err != nil {
+			return nil, &broken{err}
+		}
+		if v.r.Entity == "" || v.r.Issued.IsZero() {
+			return nil, &broken{errors.New("an entity record needs an entity and the time it was issued")}
+		}
+		return v, nil
+	})
+	if err != nil {
+		return err
+	}
+	tried := false
+	return f.persist(ctx, func() error {
+		have := map[string]bool{}
+		if tried {
+			var err error
+			if have, err = f.st.StoredEntities(ctx, f.name, files[0].Available.Add(-time.Hour)); err != nil {
+				return err
+			}
+		}
+		tried = true
+		var recs []feed.EntityRecord
+		var bodies [][]byte
+		var from []feed.File
+		for i, v := range got {
+			if v != nil && !have[files[i].Key] {
+				recs, bodies, from = append(recs, v.r), append(bodies, v.body), append(from, files[i])
+			}
+		}
+		return f.st.SaveEntities(ctx, f.name, recs, bodies, from)
 	})
 }

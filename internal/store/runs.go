@@ -21,9 +21,11 @@ type Run struct {
 	// Identity tells one run from the next that takes its place.
 	Identity        string
 	Clock           feed.Clock
-	InMark, OutMark string    // minute folders, as in keys, from which to look again
-	Stored          time.Time // everything available before this is in the database
-	Updated         time.Time
+	InMark, OutMark string // minute folders, as in keys, from which to look again
+	// The same for the fused tracks and the entities of a fusion beside the tracker.
+	FusedMark, EntityMark string
+	Stored                time.Time // everything available before this is in the database
+	Updated               time.Time
 }
 
 func (s *Store) SaveRun(ctx context.Context, r Run) error {
@@ -31,13 +33,13 @@ func (s *Store) SaveRun(ctx context.Context, r Run) error {
 	if err != nil {
 		return err
 	}
-	return s.Conn.Exec(ctx, "INSERT INTO runs (dataset, prefix, identity, clock, in_mark, out_mark, stored) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		r.Dataset, r.Prefix, r.Identity, string(c), r.InMark, r.OutMark, r.Stored)
+	return s.Conn.Exec(ctx, "INSERT INTO runs (dataset, prefix, identity, clock, in_mark, out_mark, stored, fused_mark, entity_mark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		r.Dataset, r.Prefix, r.Identity, string(c), r.InMark, r.OutMark, r.Stored, r.FusedMark, r.EntityMark)
 }
 
 // Runs lists all runs that the watcher has seen, by dataset.
 func (s *Store) Runs(ctx context.Context) (map[string]Run, error) {
-	rows, err := s.Conn.Query(ctx, "SELECT dataset, prefix, identity, clock, in_mark, out_mark, stored, updated FROM runs FINAL")
+	rows, err := s.Conn.Query(ctx, "SELECT dataset, prefix, identity, clock, in_mark, out_mark, stored, updated, fused_mark, entity_mark FROM runs FINAL")
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +48,7 @@ func (s *Store) Runs(ctx context.Context) (map[string]Run, error) {
 	for rows.Next() {
 		var r Run
 		var c string
-		if err := rows.Scan(&r.Dataset, &r.Prefix, &r.Identity, &c, &r.InMark, &r.OutMark, &r.Stored, &r.Updated); err != nil {
+		if err := rows.Scan(&r.Dataset, &r.Prefix, &r.Identity, &c, &r.InMark, &r.OutMark, &r.Stored, &r.Updated, &r.FusedMark, &r.EntityMark); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(c), &r.Clock); err != nil {
@@ -88,7 +90,7 @@ func (s *Store) SaveTrackPoints(ctx context.Context, dataset string, points []fe
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	ts := make([]wire.Track, len(points))
-	b, err := s.Conn.PrepareBatch(ctx, "INSERT INTO track_files (dataset, track, t, issued, id, key, class, prob, name, status, hits, sources, warnings, addresses)")
+	b, err := s.Conn.PrepareBatch(ctx, "INSERT INTO track_files (dataset, track, t, issued, id, key, class, prob, name, status, hits, sources, warnings, addresses, withdrawn)")
 	if err != nil {
 		return err
 	}
@@ -98,7 +100,7 @@ func (s *Store) SaveTrackPoints(ctx context.Context, dataset string, points []fe
 		if len(p.Classes) > 0 {
 			class, prob = p.Classes[0].Name, p.Classes[0].Prob
 		}
-		if err := b.Append(dataset, p.ID, time.UnixMilli(p.T), time.UnixMilli(p.Issued), files[i].ID, files[i].Key, class, float32(prob), p.Name, p.Status, uint32(max(0, p.Hits)), p.Sources, p.Warnings, p.Names); err != nil {
+		if err := b.Append(dataset, p.ID, time.UnixMilli(p.T), time.UnixMilli(p.Issued), files[i].ID, files[i].Key, class, float32(prob), p.Name, p.Status, uint32(max(0, p.Hits)), p.Sources, p.Warnings, p.Names, nonNil(p.Withdrawn)); err != nil {
 			return err
 		}
 	}
@@ -134,10 +136,12 @@ type TrackFile struct {
 	Status  string    `json:"status"`
 	Hits    uint32    `json:"hits"`
 	Sources []string  `json:"sources"`
+	// Withdrawn are sources of earlier points that the tracker gave up.
+	Withdrawn []string `json:"withdrawn,omitempty"`
 }
 
 func (s *Store) trackFiles(ctx context.Context, where string) ([]TrackFile, error) {
-	rows, err := s.Conn.Query(ctx, "SELECT track, id, key, t, issued, toString(class), prob, name, toString(status), hits, sources FROM track_files WHERE "+where)
+	rows, err := s.Conn.Query(ctx, "SELECT track, id, key, t, issued, toString(class), prob, name, toString(status), hits, sources, withdrawn FROM track_files WHERE "+where)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +149,7 @@ func (s *Store) trackFiles(ctx context.Context, where string) ([]TrackFile, erro
 	out := []TrackFile{}
 	for rows.Next() {
 		var f TrackFile
-		if err := rows.Scan(&f.Track, &f.ID, &f.Key, &f.T, &f.Issued, &f.Class, &f.Prob, &f.Name, &f.Status, &f.Hits, &f.Sources); err != nil {
+		if err := rows.Scan(&f.Track, &f.ID, &f.Key, &f.T, &f.Issued, &f.Class, &f.Prob, &f.Name, &f.Status, &f.Hits, &f.Sources, &f.Withdrawn); err != nil {
 			return nil, err
 		}
 		out = append(out, f)

@@ -75,6 +75,9 @@
         <label class="row" title="The path that the tracker predicts"><input type="checkbox" data-layer="projections"> <span>Projected</span></label>
       </div>
     </section>
+    <section id="fused-section" hidden>
+      <label class="row" title="What the fusion believes: one entity for each object, made of the tracker's tracks and other files"><input type="checkbox" data-layer="fused"> <svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.300" fill="none" stroke="#c4d0dc" stroke-width="1.500"/><circle cx="6" cy="6" r="1.500" fill="#c4d0dc"/></svg><span>Fused entities</span></label>
+    </section>
     <section class="kinds" aria-label="Types shown">
       <label class="kind"><input type="checkbox" data-kind="ground"><svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="var(--ground)"/></svg><span>Ground</span></label>
       <label class="kind"><input type="checkbox" data-kind="maritime"><svg viewBox="0 0 12 12"><path d="M6 .5 10.500 6 6 11.500 1.500 6z" fill="var(--maritime)"/></svg><span>Maritime</span></label>
@@ -117,6 +120,7 @@
 </aside>
 
 <aside id="details" hidden>
+  <button class="grip" aria-label="Taller or shorter"></button>
   <button class="close" aria-label="Close">×</button>
   <div id="details-body"></div>
 </aside>
@@ -193,6 +197,10 @@
     <dd><b>Image,</b> by its outline. Zoom in to see the image itself on the map.</dd>
     <dt><svg viewBox="0 0 64 24"><path d="m18 4 7 2-5 15-7-2z" fill="none" stroke="var(--air)" stroke-width="1.500"/><path d="m46 4 5 15H41z" fill="none" stroke="var(--maritime)" stroke-width="1.500"/></svg></dt>
     <dd><b>Object in an image,</b> a box along its long axis. <b>Self report,</b> an arrowhead that points to where it is headed.</dd>
+    <dt><svg viewBox="0 0 64 24"><path d="M2 16 22 12" stroke="#a9bccf" stroke-width="5" opacity=".35" stroke-linecap="round"/><circle cx="32" cy="10" r="6.500" fill="none" stroke="#a9bccf" stroke-width="1.600"/><circle cx="32" cy="10" r="1.800" fill="#a9bccf"/></svg></dt>
+    <dd><b>Fused entity,</b> a ring with a pale band behind it. It is what the fusion believes is one object, whatever tracks and files it was seen in. Its ID starts with F. The tracker's own tracks keep their symbols and IDs starting with T.</dd>
+    <dt><svg viewBox="0 0 64 24"><path d="M2 14h60" stroke="#a9bccf" stroke-width="9" opacity=".3" stroke-linecap="round"/><path d="M4 14h18" stroke="#d28e05" stroke-width="3"/><path d="M22 14h10" stroke="#e6ebf0" stroke-dasharray="3 3"/><path d="M32 14h28" stroke="#e24d8b" stroke-width="3"/></svg></dt>
+    <dd><b>An entity opened.</b> Its fused path is the pale band. On it each track it is made of has its own colour and ID. Dashes join one track to the next. All its files stay bright, whenever they were measured, and the rest is dimmed.</dd>
   </dl>
   <h3>Keys</h3>
   <p><kbd>/</kbd> search · <kbd>Space</kbd> play or pause · <kbd>←</kbd> <kbd>→</kbd> step through time, with <kbd>Shift</kbd> five times as far · <kbd>T</kbd> go to a time · <kbd>L</kbd> follow live data or a running simulation · <kbd>Esc</kbd> let go of the selection</p>

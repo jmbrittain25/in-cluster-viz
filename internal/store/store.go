@@ -320,10 +320,12 @@ func (s *Store) Expire(ctx context.Context) error {
 
 // Clear removes a dataset's data, so that it can be loaded afresh.
 func (s *Store) Clear(ctx context.Context, name string) error {
-	if _, err := s.drop(ctx, name, time.Date(2149, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
-		return err
+	for _, n := range []string{name, Fused(name)} {
+		if _, err := s.drop(ctx, n, time.Date(2149, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+			return err
+		}
 	}
-	for _, t := range []string{"orbits", "sensors", "tasks", "loaded_files", "scores", "matches", "faults", "run_docs", "findings"} {
+	for _, t := range []string{"orbits", "sensors", "tasks", "loaded_files", "scores", "matches", "faults", "run_docs", "findings", "entities"} {
 		if err := s.Conn.Exec(ctx, "DELETE FROM "+t+" WHERE dataset = "+quote(name)); err != nil {
 			return err
 		}
