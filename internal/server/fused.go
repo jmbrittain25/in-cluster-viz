@@ -233,7 +233,7 @@ type (
 		Status   string               `json:"status"`
 		Into     string               `json:"into,omitempty"`
 		Future   bool                 `json:"future,omitempty"`
-		Newer    bool                 `json:"newer,omitempty"` // a later version exists than the one shown
+		Newer    bool                 `json:"newer,omitempty"`  // a later version exists than the one shown
 		Before   int                  `json:"before,omitempty"` // a merged one shows what this version held
 		Domain   string               `json:"domain"`
 		Classes  []guessView          `json:"classes"`
