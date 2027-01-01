@@ -43,6 +43,8 @@ The fusion beside a tracker keeps an ID of its own for each object: an *entity*,
 | ![versions](plots/entity-versions.jpg) | As known now: F900002 took in F900003 when the tracker had lost the object for 12 minutes. The second part is 88% likely to follow the first. |
 | ![merged](plots/entity-merged.jpg) | A version that the fusion wrote (by the `ids` branch): E0001334 went into E0000440. The view shows what it held before the merge. |
 | ![phone](plots/entity-phone.jpg) | The same entity on a phone. |
+| ![end to end](plots/entity-e2e.jpg) | A real run end to end (simulator, the MHT, the fusion with public IDs): E0000686, a tractor-trailer, as believed at 04:00, made of eight parts of six tracks of the MHT. |
+| ![end to end, now](plots/entity-e2e-now.jpg) | The same as known now: 19 parts, with the MHT's later lives of a track (`T0056273b`) and a track it cut in two; its versions show a split into E0002634 and the merge back. |
 
 Made-up entities for tests: `go run ./e2e/entities -run runs/<name>` writes an entity of many tracks, a merge, a split, an undone merge and one that goes dormant and comes back, on the tracks of the run. `-records` loads records that a fusion wrote elsewhere; `-heavy 60` writes one entity of 60 stretches over the whole run, to time queries.
 
