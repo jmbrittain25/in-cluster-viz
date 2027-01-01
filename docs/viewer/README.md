@@ -1,6 +1,6 @@
 # The map: runs of the simulator, live and afterwards
 
-`viz watch` (or `viz serve -watch`, or `VIZ_WATCH=1`) looks for `runs/<name>/clock.json`, follows the files of each run and puts them into ClickHouse. The page then offers the run like any other dataset. A run and a recording never share a name: a run beside a recording of its name is called `<name>-run`, and a recording of `scenarios/<name>` beside a run is called `<name>-recording`. `RUNS_PREFIX` names another folder than `runs`. `VIZ_TRACKS` names another folder of tracks than `out`: with `VIZ_TRACKS=fusion` the map and the scores show `runs/<name>/fusion/tracks/`. When it changes, the runs are read again.
+`viz watch` (or `viz serve -watch`, or `VIZ_WATCH=1`) looks for `runs/<name>/clock.json`, follows the files of each run and puts them into ClickHouse. The page then offers the run like any other dataset. A run and a recording never share a name: a run beside a recording of its name is called `<name>-run`, and a recording of `scenarios/<name>` beside a run is called `<name>-recording`. `RUNS_PREFIX` names another folder than `runs`, and may end in a pattern such as `runs/viewer-*`. `VIZ_TRACKS` names another folder of tracks than `out`: with `VIZ_TRACKS=fusion` the map and the scores show `runs/<name>/fusion/tracks/`. When it changes, the runs are read again. The fusion's own tracks and entities are read as well, whatever `VIZ_TRACKS` says (see *Entities* below).
 
 ## What it does
 
@@ -20,6 +20,31 @@ A consistency check beside a tracker writes what it finds to `runs/<name>/fusion
 - **On the map**, a warning triangle stands beside a track, or the newest self report of an address, that a finding doubts (a false position, a copied or changed address, a false type) or that the tracker flags itself. A recent finding that nothing carries is marked at its place. A click on a triangle is a click on the thing. *Warnings* in the list of layers switches them off.
 - **Details.** A track's details and a finding's say what is doubted. The window of a self report, a signal or an object in an image also shows how far its source and its feed are trusted. The search finds tracks and self reports by address, and findings by address or kind.
 - **With the truth layer on**, each finding is right, partly right, wrong or cannot be told (as for a run that keeps no record of what was falsified); what was falsified and not yet found is listed; and a window says whether what the file says was falsified. Without it nothing of the truth is shown.
+
+## Entities
+
+The fusion beside a tracker keeps an ID of its own for each object: an *entity*, such as `F000123` or `E0000283`. It is never renumbered. One entity is often made of several tracks of the tracker, one after the other, because the tracker loses an object and finds it again under a new ID, or changes its mind. Each change of an entity is a new *version* in `runs/<name>/fusion/entities/` (`feed.EntityRecord`, in `internal/feed/entity.go`). The fusion's tracks are in `runs/<name>/fusion/tracks/`, with the entity's ID as their track ID.
+
+- **Reading.** The watcher follows both folders into ClickHouse while the run goes on and afterwards: versions into the table `entities`, fused tracks as the dataset `<name>~fused` beside the tracker's. A fusion run again from the start replaces what it wrote before.
+- **On the map**, the layer *Fused entities* shows each entity as a pale ring, with a wide pale band for its past path. The tracker's tracks keep their own symbols and IDs (starting with `T`) inside it. The layer shows only for runs with a fusion.
+- **Search** finds entities by their ID, name or address, and by a track ID of the tracker: all entities that hold a part of that track. A track's details name its entities too. A click on a ring opens its entity.
+- **The entity view** shows the entity as it was believed at the selected time: the newest version issued by then. *As known now* shows the newest of all. On the map:
+  - its fused path over its whole life, as a pale band;
+  - each part of a tracker's track on it, in a colour of its own with the track's ID, and dashes from one part to the next;
+  - all its files lit and the rest of the map dimmed, whenever they were measured: the detections of its parts, its self reports by address while it was seen, its signals, the objects of it in images and their images, and detections that no track took;
+  - a dot where it was at the selected time.
+- **Its detections** are the sources of its parts' track points from each part's start to its end. The newest point that names a detection says which track it belongs to, and `withdrawn` counts only from the track that named it last. As believed at a time, only what the tracker had said and what had arrived by then counts.
+- **The panel** has a time strip of its parts (lanes for tracks that overlap, dashes for gaps) and of its radar detections, reports, images and signals; a click sets the time. Below are its class, size, name, address and the settings that joined it; the parts, with how likely each follows the one before (in yellow below 90%); the entities it was split from, merged with or split off; and its versions, each with what changed. A click on a version goes to the time it was issued. A merged entity leads to the one it went into, and shows what it held before the merge. Routine versions that only took in more of the same are one row.
+- **On a phone** the panel is a sheet over the lower half of the map. The grip makes it taller.
+
+| | |
+|---|---|
+| ![entity](plots/entity-desktop.jpg) | An entity made of five tracks over two hours, each part in its own colour with its ID. All else is dimmed. (Made-up entity on real tracks of the tracker: `runs/viewer-syn`.) |
+| ![versions](plots/entity-versions.jpg) | As known now: F900002 took in F900003 when the tracker had lost the object for 12 minutes. The second part is 88% likely to follow the first. |
+| ![merged](plots/entity-merged.jpg) | A version that the fusion wrote (by the `ids` branch): E0001334 went into E0000440. The view shows what it held before the merge. |
+| ![phone](plots/entity-phone.jpg) | The same entity on a phone. |
+
+Made-up entities for tests: `go run ./e2e/entities -run runs/<name>` writes an entity of many tracks, a merge, a split, an undone merge and one that goes dormant and comes back, on the tracks of the run. `-records` loads records that a fusion wrote elsewhere; `-heavy 60` writes one entity of 60 stretches over the whole run, to time queries.
 
 ## Pictures
 
@@ -60,12 +85,19 @@ Measured on 4 shared cores with S3 and ClickHouse on the same machine.
 | The same: following, pausing and resuming a running simulation | pass | |
 | `e2e/page.cjs`, all 7 tests, with live data over Kafka | pass | |
 | `VIZ_INTEGRATION=1 go test ./internal/store ./internal/runs` | pass | |
+| `e2e/entities.cjs`, all 6 tests, desktop and phone: search, the entity view, highlighting, versions, a click on a ring, records of the fusion | pass | |
+| Entity with 60 parts over 24 h (`runs/viewer-day`, 306,000 track points, 519,000 files), panel first time; again | 2.2 s (0.1 s for 1 part); 1 to 15 ms | |
+| The same: map picture 1720 x 1040 with the entity lit; without | 0.07 to 0.36 s; 0.07 to 0.26 s | |
+| Search of entities, 19,000 entities in 64,000 versions (`runs/viewer-a`, real fusion, 6 h) | median 0.41 to 0.72 s | |
 | Findings, trust and the record of what was falsified followed while written, over restarts of the watcher and of the check (`TestFollowQuality`) | pass | |
 | Run started over with `-fresh`, and its files removed, while a page had it open | the page says so, then follows the new run | |
 
 The restart test found an error: a watcher stopped in its first second stored track points twice. It now always compares with what is stored, and removes rows of a half-finished insert.
 
 ## Known limits
+
+- Entities were tried with the fusion of multi-int-tracker on a 6 h run, with made-up entities on real tracks, and with records from the `ids` branch without their tracks. Not yet with the MHT tracker's output and the fusion together.
+- Search of entities reads the newest version of every entity; with 64,000 versions it takes about 0.4 s. Far more versions will want an index.
 
 - The data-quality views were tried with sample files made to the formats. The checks that write them are not part of this repository.
 - A finding marks a thing by the track it names, or by the address it sends. A finding about a sensor or a classifier marks nothing on the map.
