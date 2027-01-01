@@ -117,9 +117,11 @@ const tests = {
 
   async 'a track leads to its measurements'(browser, set) {
     if (!set.tracks) return 'skipped: the run has no tracks';
-    // The tracker may be behind the sensors: go to where it is.
+    // The tracker may be behind the sensors: go to where it is. A tracker that
+    // names classes has trucks; the MHT names none, so then any of its tracks.
+    const find = async (t, q) => (await get(`search/${run}?t=${t}&q=${q}`)).find(h => h.kind === 'track')?.id;
     let id, t = Date.parse(set.to);
-    while (!id && t > Date.parse(set.from)) id = (await get(`search/${run}?t=${t -= 900e3}&q=truck`)).find(h => h.kind === 'track')?.id;
+    while (!id && t > Date.parse(set.from)) { t -= 900e3; id = await find(t, 'truck') || await find(t, 'T0'); }
     assert(id, 'no track is found');
     const page = await open(browser, `&t=${t}&layers=tracks,trails,mti,self_reports&at=9,35,33`);
     await page.evaluate(id => { viz.items.on.select('track', id, 8); }, id);
