@@ -282,7 +282,8 @@ class Strip {
     const step = steps.find(s => span / s <= 5) || 86400e3;
     for (let t = Math.ceil(this.lo / step) * step; t <= this.hi; t += step) {
       g.append(svg('line', { x1: x(t), x2: x(t), y1: y, y2: y + 4, class: 'grid' }));
-      g.append(svg('text', { x: x(t), y: y + 15, 'text-anchor': 'middle' }, new Date(t).toISOString().slice(11, 16)));
+      const at = x(t), anchor = at > W - 18 ? 'end' : at < left + 14 ? 'start' : 'middle';
+      g.append(svg('text', { x: at, y: y + 15, 'text-anchor': anchor }, new Date(t).toISOString().slice(11, 16)));
     }
     this.now = svg('line', { y1: 0, y2: y + 2, class: 'now' });
     g.append(this.now);
