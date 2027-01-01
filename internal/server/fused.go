@@ -50,8 +50,9 @@ type believing struct {
 	shown    int            // the version shown, in versions
 	future   bool           // there was none yet at the selected time: this is the first
 	rec      feed.EntityRecord
-	before   int          // a merged version holds nothing: what it was is taken from this version, if not 0
-	items    []store.Item // its files, oldest first
+	before   int                     // a merged version holds nothing: what it was is taken from this version, if not 0
+	items    []store.Item            // its files, oldest first
+	spots    map[string][]store.Spot // where the tracker had its parts
 	tied     map[string]bool
 	by       time.Time // what had arrived and been said by then counts; zero for now
 }
@@ -109,7 +110,13 @@ func (s *Server) believed(ctx context.Context, set *store.Dataset, id string, at
 		for _, e := range b.rec.Emitters {
 			f.IDs = append(f.IDs, e.ID)
 		}
-		if b.items, err = s.st.ItemsOfEntity(ctx, set.Name, f); err != nil {
+		// Its files and the places of its parts are asked for side by side.
+		var spotErr error
+		done := make(chan struct{})
+		go func() { b.spots, spotErr = s.st.Stretches(ctx, set.Name, f.Stretches, b.by); close(done) }()
+		b.items, err = s.st.ItemsOfEntity(ctx, set.Name, f)
+		<-done
+		if err = cmp.Or(err, spotErr); err != nil {
 			return nil, 0, 0, err
 		}
 		// The images that its objects were found in belong to it too.
@@ -133,7 +140,11 @@ func (s *Server) believed(ctx context.Context, set *store.Dataset, id string, at
 		if ttl > 0 {
 			ttl = 5 * time.Second
 		}
-		return b, len(body) + len(b.items)*int(unsafe.Sizeof(store.Item{})+80), ttl, nil
+		n := 0
+		for _, sp := range b.spots {
+			n += len(sp)
+		}
+		return b, len(body) + len(b.items)*int(unsafe.Sizeof(store.Item{})+80) + n*int(unsafe.Sizeof(store.Spot{})), ttl, nil
 	})
 	return b, err
 }
@@ -337,14 +348,7 @@ func (s *Server) fused(w http.ResponseWriter, r *http.Request) error {
 		out.Lon, out.Lat = &lon, &lat
 	}
 	// Where the tracker had each part.
-	var ps []store.Stretch
-	for _, p := range rec.Parts {
-		ps = append(ps, store.Stretch{Track: p.Track, From: p.From, To: p.To})
-	}
-	spots, err := s.st.Stretches(r.Context(), q.set.Name, ps, b.by)
-	if err != nil {
-		return err
-	}
+	spots := b.spots
 	for _, p := range rec.Parts {
 		v := partView{Track: p.Track, Part: p.Part, From: p.From, To: p.To, Hits: p.Hits, Prob: p.Prob, Path: [][3]float64{}}
 		for _, x := range spots[p.Track] {
