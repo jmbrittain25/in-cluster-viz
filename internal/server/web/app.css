@@ -343,7 +343,7 @@ tr.leads:hover, tr.leads:focus-visible { background: rgb(255 255 255 / .06); }
 .said { margin: 0 0 10px; color: var(--soft); font-size: 12px; }
 .said.warn { color: var(--warn); }
 .went-into { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 7px 9px; margin: 0 0 8px; border: 1px solid var(--satellite); border-radius: 6px; }
-.entity-view .bars { margin: 0 0 10px; }
+.entity-view .bars { margin: 12px 0 10px; }
 .entity-view .actions { flex-wrap: wrap; }
 .strip-box { margin: 0 -4px; }
 svg.strip { display: block; width: 100%; height: auto; cursor: pointer; user-select: none; }
@@ -385,3 +385,4 @@ svg.strip .now { stroke: var(--ink); stroke-width: 1.5; pointer-events: none; }
 }
 .parts .doubt { color: var(--warn); }
 @media (max-width: 760px) { #details.entity { z-index: 1001; } }
+.entity-view h3.first { margin-top: 8px; }

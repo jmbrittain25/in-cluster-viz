@@ -559,23 +559,43 @@ func (w *writer) scenarios(chains [][]*track, signals []signal) {
 	h.fused(soon(n, 0), ends(n))
 }
 
-// heavy writes one entity made of n of the longest tracks, spread over the
-// whole run, with a version for each track it takes in.
+// heavy writes one entity made of n stretches of tracks, one in each nth of
+// the run: of each, the track with the most points then. It has a version for
+// each stretch it takes in.
 func (w *writer) heavy(ctx context.Context, ts []*track, n int) error {
-	long := slices.Clone(ts)
-	sort.Slice(long, func(i, j int) bool { return len(long[i].files) > len(long[j].files) })
-	long = long[:min(len(long), 4*n)]
-	sort.Slice(long, func(i, j int) bool { return long[i].start().Before(long[j].start()) })
+	lo, hi := ts[0].files[0].Available, ts[0].files[0].Available
+	for _, t := range ts {
+		lo, hi = minTime(lo, t.files[0].Available), maxTime(hi, t.files[len(t.files)-1].Available)
+	}
+	step := hi.Sub(lo) / time.Duration(n)
+	used := map[string]bool{}
 	var pick []*track
 	for i := range n {
-		if t := long[i*len(long)/n]; len(pick) == 0 || t.start().After(pick[len(pick)-1].end()) {
-			pick = append(pick, t)
+		a, b := lo.Add(time.Duration(i)*step), lo.Add(time.Duration(i+1)*step)
+		var best *track
+		for _, t := range ts {
+			if used[t.id] {
+				continue
+			}
+			var in []feed.File
+			for _, f := range t.files {
+				if !f.Available.Before(a) && f.Available.Before(b) {
+					in = append(in, f)
+				}
+			}
+			if len(in) >= 5 && (best == nil || len(in) > len(best.files)) {
+				best = &track{id: t.id, files: in, first: t.first, last: t.last}
+			}
+		}
+		if best != nil {
+			used[best.id] = true
+			pick = append(pick, best)
 		}
 	}
 	if err := w.read(ctx, pick); err != nil {
 		return err
 	}
-	e := w.entity("F990001", fmt.Sprintf("%d tracks from all over the run, for timing", len(pick)))
+	e := w.entity("F990001", fmt.Sprintf("%d stretches of tracks from all over the run, for timing", len(pick)))
 	e.rec.Name = "Synthetic Heavy"
 	for _, t := range pick {
 		e.parts, e.probs = append(e.parts, t), append(e.probs, 0.9)
@@ -585,8 +605,22 @@ func (w *writer) heavy(ctx context.Context, ts []*track, n int) error {
 	if err := w.flush(ctx); err != nil {
 		return err
 	}
-	log.Printf("wrote %d versions of F990001, %s to %s", w.versions, pick[0].start().UTC().Format(time.DateTime), pick[len(pick)-1].end().UTC().Format(time.DateTime))
+	log.Printf("wrote %d versions of F990001, %s to %s", w.versions, lo.UTC().Format(time.DateTime), hi.UTC().Format(time.DateTime))
 	return nil
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // records writes records that a fusion wrote elsewhere.

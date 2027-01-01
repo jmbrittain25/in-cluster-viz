@@ -316,7 +316,10 @@ func (s *Server) fused(w http.ResponseWriter, r *http.Request) error {
 		out.Warnings = append(out.Warnings, kindTitle(k))
 	}
 	if s := rec.Settings; s != nil {
-		v := "match ≥ " + strconv.FormatFloat(s.Threshold, 'f', -1, 64) + ", horizon " + horizon(s.Horizon)
+		v := "horizon " + horizon(s.Horizon)
+		if s.Threshold > 0 {
+			v = "match ≥ " + strconv.FormatFloat(s.Threshold, 'f', -1, 64) + ", " + v
+		}
 		if s.Learned {
 			v += ", learned"
 		}

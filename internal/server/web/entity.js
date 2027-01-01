@@ -155,6 +155,14 @@ export class Entity {
     }
     if (e.before) wrap.append(el('p', { className: 'note', textContent: `A merged entity holds nothing of its own. Shown is what it was in version ${e.before}, before the merge.` }));
     for (const w of e.warnings || []) wrap.append(el('div', { className: 'alert' }, el('span', {}, el('strong', { textContent: 'Doubted: ' + w }), el('small', { textContent: 'A consistency check doubts what it says of itself.' }))));
+    wrap.append(el('h3', { className: 'first', textContent: 'Over time' }));
+    this.strip = new Strip(e, this.colour, on, i => this.light(i));
+    wrap.append(this.strip.node);
+    const files = el('p', { className: 'files' });
+    const counts = Object.entries(FEED).filter(([f]) => e.counts[f]).map(([f, [name, col]]) => el('span', {}, el('i', { className: 'sw', style: `--c:${col}` }), `${num(e.counts[f])} ${name.toLowerCase()}`));
+    files.append(...counts.length ? counts : [el('span', { textContent: 'No files are tied to it yet.' })]);
+    wrap.append(files, el('p', { className: 'note', textContent: 'All of its files are lit on the map, whenever they were measured. The rest is dimmed.' }));
+
     if (e.classes?.length) {
       const bars = el('div', { className: 'bars' });
       for (const c of e.classes) bars.append(el('span', { textContent: c.title }), el('div', {}, el('i', { style: `width:${(c.prob * 100).toFixed(1)}%;background:${KIND[e.domain] || 'var(--soft)'}` })), el('b', { textContent: Math.round(c.prob * 100) + '%' }));
@@ -169,13 +177,6 @@ export class Entity {
       el('button', { className: 'field', textContent: 'Its end', onclick: () => on.goAt(Date.parse(e.last)) }));
     wrap.append(does);
 
-    wrap.append(el('h3', { textContent: 'Over time' }));
-    this.strip = new Strip(e, this.colour, on, i => this.light(i));
-    wrap.append(this.strip.node);
-    const files = el('p', { className: 'files' });
-    const counts = Object.entries(FEED).filter(([f]) => e.counts[f]).map(([f, [name, col]]) => el('span', {}, el('i', { className: 'sw', style: `--c:${col}` }), `${num(e.counts[f])} ${name.toLowerCase()}`));
-    files.append(...counts.length ? counts : [el('span', { textContent: 'No files are tied to it yet.' })]);
-    wrap.append(files, el('p', { className: 'note', textContent: 'All of its files are lit on the map, whenever they were measured. The rest is dimmed.' }));
 
     const nTracks = new Set(e.parts.map(p => p.track)).size;
     wrap.append(el('h3', { textContent: e.parts.length ? `Its parts: ${e.parts.length}, of ${nTracks} ${nTracks === 1 ? 'track' : 'tracks'}` : 'No parts of tracks' }));
