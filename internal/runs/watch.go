@@ -15,7 +15,9 @@ import (
 )
 
 // Watch follows every run under a root prefix, such as "runs", until ctx ends.
-// It shows the tracks in the folder <run>/<tracks>/tracks, usually feed.Out.
+// The last part of the root may be a pattern, as "runs/night-*", to follow only
+// the runs whose names fit it. It shows the tracks in the folder
+// <run>/<tracks>/tracks, usually feed.Out.
 // Several may run side by side: one works and the others wait to take over.
 func Watch(ctx context.Context, st *store.Store, obj *objstore.Store, root, tracks string, stale time.Duration) error {
 	root, tracks = strings.Trim(root, "/"), strings.Trim(tracks, "/")
@@ -71,7 +73,17 @@ func Watch(ctx context.Context, st *store.Store, obj *objstore.Store, root, trac
 // discover finds the runs in the bucket, and drops the datasets of those that
 // were removed from it.
 func discover(ctx context.Context, st *store.Store, obj *objstore.Store, root, tracks string, start func(prefix, name string, known *store.Run)) error {
-	folders, err := obj.Folders(ctx, root+"/")
+	dir, fits := root, func(string) bool { return true }
+	if strings.ContainsAny(path.Base(root), "*?[") {
+		pattern := path.Base(root)
+		dir = path.Dir(root)
+		fits = func(prefix string) bool {
+			ok, _ := path.Match(pattern, path.Base(prefix))
+			return ok && path.Dir(prefix) == dir
+		}
+		root = dir
+	}
+	folders, err := obj.Folders(ctx, dir+"/")
 	if err != nil {
 		return err
 	}
@@ -92,6 +104,9 @@ func discover(ctx context.Context, st *store.Store, obj *objstore.Store, root, t
 	there := map[string]bool{}
 	for _, folder := range folders {
 		prefix := strings.TrimSuffix(folder, "/")
+		if !fits(prefix) {
+			continue
+		}
 		name := path.Base(prefix)
 		if others[name] {
 			name += "-run"
@@ -124,7 +139,7 @@ func discover(ctx context.Context, st *store.Store, obj *objstore.Store, root, t
 		}
 	}
 	for name, r := range known {
-		if there[name] || !strings.HasPrefix(r.Prefix, root+"/") || time.Since(r.Updated) < 10*time.Second {
+		if there[name] || !strings.HasPrefix(r.Prefix, root+"/") || !fits(r.Prefix) || time.Since(r.Updated) < 10*time.Second {
 			continue
 		}
 		// Its files are gone, so nothing on the map could be opened any more.

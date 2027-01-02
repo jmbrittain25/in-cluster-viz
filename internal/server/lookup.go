@@ -104,6 +104,26 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 	} else {
 		placed = flag(doubts, nil, nil).places
 	}
+	if q.set.Run && q.layers["fused"] {
+		fs, err := s.d.tracksAt(r.Context(), fusedSet(q.set), q.at, false)
+		if err != nil {
+			return err
+		}
+		for i := range fs {
+			t := &fs[i]
+			if d := far(t.Lon, t.Lat); d < reach+4 && kindWanted(q.filter.Kinds, t.Kind) {
+				note := "fused entity"
+				if t.Note.Class != "" {
+					note += ", " + lower(words(t.Note.Class))
+				}
+				title := t.ID
+				if t.Title() != t.ID {
+					title = t.Title() + " · " + t.ID
+				}
+				out = append(out, hit{Kind: "entity", ID: t.ID, Title: title, Note: note, Lon: t.Lon, Lat: t.Lat, dist: max(0, d-1)})
+			}
+		}
+	}
 	// The findings whose place shows: those that nothing carries, of late, and
 	// the selected one.
 	placed = slices.DeleteFunc(placed, func(f *feed.Finding) bool {
@@ -164,6 +184,17 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		near = near[:min(len(near), 40)]
+		// The files of an entity in focus show whenever they were measured.
+		if fc, err := s.focus(r.Context(), q); err != nil {
+			return err
+		} else if fc != nil {
+			for i := range fc.Items {
+				m := &fc.Items[i]
+				if d := far(m.Lon, m.Lat); d < reach && !slices.ContainsFunc(near, func(h hit) bool { return h.ID == m.ID }) && m.Feed != feed.Imagery {
+					near = append(near, hit{Kind: "item", ID: m.ID, Title: itemTitle(m), Note: itemNote(m), Feed: m.Feed, Lon: m.Lon, Lat: m.Lat, dist: d})
+				}
+			}
+		}
 		if err := s.doubtItems(r.Context(), q, doubts, near); err != nil {
 			return err
 		}
@@ -312,6 +343,8 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 		Lat   *float64 `json:"lat,omitempty"`
 		Start int64    `json:"start,omitempty"`
 		End   int64    `json:"end,omitempty"`
+		// For a track of a run: the entities of the fusion that hold it.
+		Entities []hit `json:"entities,omitempty"`
 	}
 	out.Title = q.selID
 	p, err := s.d.plan(r.Context(), q.set)
@@ -357,6 +390,15 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request) error {
 		}
 		for _, f := range flag(qual.open(q.at), ts, nil).tracks[q.selID] {
 			out.Alerts = append(out.Alerts, alertOf(f))
+		}
+		if q.set.Run {
+			es, err := s.st.EntitiesOfTrack(r.Context(), q.set.Name, q.selID, q.entityTime())
+			if err != nil {
+				return err
+			}
+			for i := range es {
+				out.Entities = append(out.Entities, entityHit(&es[i], q.selID))
+			}
 		}
 		if i := slices.IndexFunc(ts, func(t store.Track) bool { return t.ID == q.selID }); i >= 0 && len(out.Alerts) == 0 && len(ts[i].Note.Warnings) > 0 {
 			out.Alerts = append(out.Alerts, alert{Title: "The tracker flags what it says", Detail: kinds(nil, ts[i].Note.Warnings)})
@@ -559,13 +601,23 @@ func (s *Server) searchRun(w http.ResponseWriter, r *http.Request, q *request, h
 		return err
 	}
 	// Tracks come first: there are the most of them, and places have many tasks.
+	// Entities of the fusion come before them: each stands for tracks.
 	plan := out[:min(len(out), 8)]
 	out = []hit{}
+	text := strings.TrimSpace(r.URL.Query().Get("q"))
+	es, err := s.st.FindEntities(r.Context(), q.set.Name, text, q.entityTime(), 10)
+	if err != nil {
+		return err
+	}
+	for i := range es {
+		out = append(out, entityHit(&es[i], text))
+	}
+	took := len(out)
 	shown := map[string]bool{} // the addresses of the tracks that are listed
 	for i := range ts {
 		t := &ts[i]
 		at := slices.IndexFunc(t.Note.Addresses, has)
-		if len(out) < 12 && (has(t.ID) || has(t.Note.Name) || has(words(t.Note.Class)) || at >= 0) {
+		if len(out) < 12+took && (has(t.ID) || has(t.Note.Name) || has(words(t.Note.Class)) || at >= 0) {
 			note := trackNote(t)
 			if at >= 0 && !has(t.ID) && !has(t.Note.Name) {
 				note += ", sends " + bare(t.Note.Addresses[at])
@@ -583,7 +635,7 @@ func (s *Server) searchRun(w http.ResponseWriter, r *http.Request, q *request, h
 		return err
 	}
 	for _, x := range senders {
-		if !shown[x.Address] && len(out) < 18 {
+		if !shown[x.Address] && len(out) < 18+took {
 			out = append(out, hit{Kind: "item", ID: x.Item, Title: x.Name, Note: "self report of " + x.Address + ", " + stamp(x.T), Lon: x.Lon, Lat: x.Lat, Feed: feed.SelfReports})
 		}
 	}

@@ -4,6 +4,7 @@ import { showTrust, sign, verdict } from './trust.js';
 import { Items } from './item.js';
 import { FEED } from './kit.js';
 import { Activity } from './activity.js';
+import { Entity } from './entity.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -18,17 +19,19 @@ const SCALES = {
 
 const S = {
   ds: '', set: null, sets: [], t: 0, back: 600, ahead: 1800, mode: 'type', conf: '0.95', sel: '', selTitle: '', sensor: '',
-  layers: new Set(['measurements', 'tracks', 'trails', 'projections', 'satellites', 'tasks', 'warnings']),
+  layers: new Set(['measurements', 'tracks', 'trails', 'projections', 'satellites', 'tasks', 'warnings', 'fused']),
   kinds: new Set(['ground', 'maritime', 'air']), live: false, playing: false, speed: 60,
   by: 'arrival', known: true, // for runs: which time counts, and whether what was still on its way is left out
+  asof: '', // 'now': an entity as known now, not as believed at the selected time
 };
+let beneath = ''; // what was selected before the window of a file came in front
 const FEEDS = ['mti', 'signals', 'imagery', 'pixels', 'classification', 'self_reports'];
 const growing = (set = S.set) => !!set?.run && (set.status === 'running' || set.status === 'paused');
 
 /* ---- address bar: a link reopens the same view ---- */
 
 const start = new URLSearchParams(location.hash.slice(1));
-for (const k of ['ds', 'mode', 'conf', 'sel', 'sensor', 'by']) if (start.get(k)) S[k] = start.get(k);
+for (const k of ['ds', 'mode', 'conf', 'sel', 'sensor', 'by', 'asof']) if (start.get(k)) S[k] = start.get(k);
 for (const k of ['back', 'ahead', 'speed']) if (start.get(k)) S[k] = +start.get(k) || 0;
 for (const k of ['layers', 'kinds']) if (start.has(k)) S[k] = new Set(start.get(k).split(',').filter(Boolean));
 if (start.get('known') === '0') S.known = false;
@@ -40,6 +43,7 @@ const saveState = () => {
   if (S.sensor) h.set('sensor', S.sensor);
   if (S.by !== 'arrival') h.set('by', S.by);
   if (!S.known) h.set('known', 0);
+  if (S.asof && focusOf()) h.set('asof', S.asof);
   history.replaceState(null, '', '#' + h.toString().replaceAll('%2C', ',').replaceAll('%3A', ':'));
 };
 
@@ -65,6 +69,8 @@ const query = (extra = {}) => {
   if (S.kinds.size < 3) q.set('kinds', [...S.kinds].join() || 'none');
   if (S.sel) q.set('sel', S.sel);
   if (S.sensor) q.set('sensor', S.sensor);
+  const ent = focusOf();
+  if (ent) { q.set('focus', ent); if (S.asof) q.set('asof', S.asof); }
   if (S.set?.run) { if (S.by === 'arrival') q.set('by', S.by); if (!S.known) q.set('known', 0); }
   // Pictures that the browser kept are out of date once a recording is loaded again.
   if (S.set && S.set.status !== 'live' && !growing()) q.set('v', Date.parse(S.set.updated));
@@ -72,6 +78,9 @@ const query = (extra = {}) => {
 };
 // area is the part of the map in view, in pixels, with a margin. It stays inside
 // the map from north to south: Leaflet would squash a picture that reaches past.
+// focusOf is the entity whose files stand out on the map: the one selected, or
+// the one beneath the window of one of its files.
+const focusOf = () => S.sel.startsWith('entity:') ? S.sel.slice(7) : S.sel.startsWith('item:') && beneath.startsWith('entity:') ? beneath.slice(7) : '';
 const area = pad => {
   const b = map.getPixelBounds(), z = map.getZoom(), world = 256 * 2 ** z;
   const x = Math.floor(b.min.x) - pad, y = Math.min(world - 1, Math.max(0, Math.floor(b.min.y) - pad));
@@ -88,6 +97,23 @@ async function api(path, opts) {
   if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || 'The server did not answer (' + r.status + ')'), { status: r.status });
   return r;
 }
+
+// entity shows one entity of the fusion: its panel, and its parts on the map.
+const entity = new Entity({
+  api, query, map, ds: () => S.ds, now: () => S.t,
+  goAt(t) { goLive(false); if (S.playing) togglePlay(false); setTime(slider.clamp(t)); },
+  select(kind, id) {
+    if (kind === 'track') { S.layers.add('tracks'); showLayers(); }
+    select(kind, id, kind === 'entity' ? 7 : 9);
+  },
+  open: id => items.open(id),
+  // asOf tells, or sets, whether the entity shows as known now.
+  asOf(now, apply) {
+    if (now === undefined) return S.asof === 'now';
+    S.asof = now ? 'now' : '';
+    if (apply) S.playing || settle();
+  },
+});
 
 // The server's clock says what is live. This computer's own may be minutes off.
 let skew = 0;
@@ -346,7 +372,7 @@ function togglePlay(on = !S.playing) {
 /* ---- time ---- */
 
 function setTime(t, quiet) {
-  S.t = Math.round(t); cancelAnimationFrame(gliding); showTime(S.t); tasksView.draw();
+  S.t = Math.round(t); cancelAnimationFrame(gliding); showTime(S.t); tasksView.draw(); entity.moveTo(S.t);
   if (!quiet) scrub();
 }
 function showTime(t) {
@@ -484,6 +510,7 @@ async function refreshRun() {
       return runEdge;
     }
     const stored = Date.parse(r.stored), now = Date.parse(c.now), was = S.set.status;
+    $('fused-section').hidden = !r.fused;
     // A run that is done may still get tracks, findings or scores: draw it anew.
     const newer = was === r.status && !growing() && S.set.updated && r.updated !== S.set.updated;
     if (newer) { S.set.updated = r.updated; S.playing || settle(); }
@@ -591,8 +618,9 @@ async function useDataset(name, keepTime) {
   document.querySelector('#dataset .dot').className = 'dot ' + set.status;
   $('live').hidden = set.status !== 'live' && !growing(); $('run').hidden = true;
   $('feeds-section').hidden = $('feeds-open').hidden = !set.run; $('meas-section').hidden = !!set.run;
+  if (changed || !set.run) $('fused-section').hidden = true;
   // On a phone there is no room for what can be searched for.
-  $('search').placeholder = matchMedia('(max-width: 760px)').matches ? 'Search' : set.run ? 'Find a name, address or track' : 'Find a track, satellite or task';
+  $('search').placeholder = matchMedia('(max-width: 760px)').matches ? 'Search' : set.run ? 'Find an entity, name, address or track' : 'Find a track, satellite or task';
   // A link may ask for a run without any of its feeds. Otherwise they all show.
   if (set.run && !FEEDS.some(f => S.layers.has(f)) && !(start.has('layers') && start.get('ds') === name)) { for (const f of FEEDS) S.layers.add(f); showLayers(); }
   if (!set.run) {
@@ -793,6 +821,9 @@ const alerts = list => (list || []).map(a => {
 const facts = list => { const d = el('dl'); for (const f of list || []) d.append(el('dt', { textContent: f.name }), el('dd', { textContent: f.value })); return d; };
 let detailsFor = 0;
 async function refreshDetails() {
+  const ent = focusOf();
+  if (!ent) { entity.clear(); $('details').classList.remove('entity'); }
+  else return showEntity(ent);
   if (!S.sel || S.sel.startsWith('item:')) return;
   const id = ++detailsFor;
   try {
@@ -814,9 +845,28 @@ async function refreshDetails() {
     }
     if (does.children.length) box.append(does);
     const [kind, name] = [S.sel.split(':')[0], S.sel.slice(S.sel.indexOf(':') + 1)];
+    if (e.entities?.length) {
+      box.append(el('h3', { textContent: e.entities.length === 1 ? 'Its entity' : 'Its entities' }),
+        ...e.entities.map(h => el('button', { className: 'hit', title: 'What the fusion made of it', onclick: () => select('entity', h.id) }, h.title, el('small', { textContent: h.note }))));
+    }
     if (S.set.run && (kind === 'track' || kind === 'truth')) await items.history(box, kind, name);
     $('details').hidden = false;
   } catch (e) { flying = 0; if (e.name !== 'AbortError') { S.sel = ''; $('details').hidden = true; } }
+}
+// showEntity fills the panel with one entity of the fusion, and puts it on the map.
+async function showEntity(ent) {
+  const id = ++detailsFor;
+  try {
+    const fly = flying; flying = 0;
+    const e = await entity.show(box, ent, fly);
+    if (id !== detailsFor || focusOf() !== ent) return;
+    spot = e.lat != null ? e : null;
+    $('details').classList.add('entity'); $('details').hidden = false;
+  } catch (e) {
+    if (e.name === 'AbortError' || id !== detailsFor) return;
+    if (e.status === 404 && S.sel === 'entity:' + ent) { S.sel = ''; entity.clear(); $('details').hidden = true; toast(`There is no entity ${ent} in this run`); }
+    else trouble(e);
+  }
 }
 // onlySensor narrows the measurements to those of one satellite.
 function onlySensor(name) {
@@ -826,6 +876,7 @@ function onlySensor(name) {
 }
 $('only').onclick = $('only-run').onclick = () => onlySensor('');
 document.querySelector('#details .close').onclick = () => select('');
+document.querySelector('#details .grip').onclick = () => $('details').classList.toggle('tall');
 
 const lookup = async (ll, layers, signal) => (await api(`api/pick/${S.ds}?${new URLSearchParams({ ...Object.fromEntries(query({ layers })), lon: ll.lng, lat: ll.lat, z: map.getZoom() })}`, { signal })).json();
 map.on('click', async e => {
@@ -840,7 +891,7 @@ map.on('click', async e => {
     detailsFor++;
     const most = S.set.run && hits.filter(h => h.kind !== 'task').length >= 24; // the server gives no more
     // Under a heading for each sort of thing, the nearest sort first.
-    const sorts = new Map(), sort = h => h.feed ? FEED[h.feed][0] : { track: 'Tracks', truth: 'Truth', satellite: 'Satellites', task: 'Tasks', measurement: 'Measurements', finding: 'Findings' }[h.kind];
+    const sorts = new Map(), sort = h => h.feed ? FEED[h.feed][0] : { entity: 'Entities', track: 'Tracks', truth: 'Truth', satellite: 'Satellites', task: 'Tasks', measurement: 'Measurements', finding: 'Findings' }[h.kind];
     for (const h of hits) sorts.set(sort(h), [...sorts.get(sort(h)) || [], h]);
     box.replaceChildren(el('h2', { textContent: 'At this point' }), el('p', { textContent: most ? `The nearest ${hits.length} things. Zoom in to tell them apart.` : hits.length + (hits.length === 1 ? ' thing found' : ' things found') }),
       ...most && map.getZoom() < map.getMaxZoom() ? [el('div', { className: 'actions' }, el('button', { className: 'field', textContent: 'Zoom in here', onclick: () => { $('details').hidden = true; map.setView(e.latlng, map.getZoom() + 3); } }))] : [],
@@ -965,7 +1016,6 @@ map.on('moveend', () => { tasksView.draw(); if (S.playing) return; settle(); });
 map.on('zoomstart', () => { frame?.remove(); frame = null; if (!S.playing) setRough(false); });
 new ResizeObserver(() => map.invalidateSize({ pan: false })).observe($('map'));
 
-let beneath = '';
 const items = new Items($('windows'), {
   api, query, ds: () => S.ds, truth: () => S.layers.has('truth') && S.set?.truth > 0,
   // The item of the window in front is marked on the map.
@@ -985,6 +1035,7 @@ const items = new Items($('windows'), {
 const activity = new Activity($('feeds-panel'), $('feeds-open'), { api, query, ds: () => S.ds, now: () => S.t, busy, by: () => S.by });
 
 showLayers();
+if (S.sel.startsWith('entity:') && !start.get('at')) flying = 7; // a link to an entity goes to it
 try {
   await datasets();
   const t = start.get('t');

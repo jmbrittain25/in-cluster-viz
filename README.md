@@ -61,7 +61,7 @@ docker compose -f compose.hifi.yaml up -d --build
 ```
 
 `RUN`, `SPEED`, `DURATION` and `SEED` choose the name, pace, length and world of a run.
-With `--profile fusion` the fusion runs too, and `TRACKS=fusion` shows its tracks.
+With `--profile fusion` the fusion runs too. Its tracks and entities show beside the tracker's (see [Entities](docs/viewer/README.md#entities)), and `TRACKS=fusion` shows its tracks in place of the tracker's.
 
 - [The page for these runs](docs/viewer/README.md), with pictures and measurements.
 - [The simulator's report](https://github.com/jmbrittain25/multi-int-sim/blob/main/docs/hifi/REPORT.md): what is modelled, how it was
@@ -330,7 +330,8 @@ VIZ_INTEGRATION=1 go test ./internal/store ./internal/runs   # needs ClickHouse 
 ```
 
 `e2e/page.cjs` tries the page in a real browser. How to run it stands at its top, and
-GitHub runs it for every push.
+GitHub runs it for every push. `e2e/runs.cjs` and `e2e/entities.cjs` do the same for runs of the
+simulator and for the entities of the fusion.
 
 `internal/feed`, `wire`, `class`, `geo`, `objstore` and `kafka` are copies: multi-int-sim is the
 home of the formats. Change them there, then run `scripts/formats.sh copy` here. The checks on

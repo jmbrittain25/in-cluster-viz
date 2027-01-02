@@ -229,7 +229,12 @@ type TrackPoint struct {
 	Names   []string `json:"addresses,omitempty"`
 	Status  string   `json:"status,omitempty"`  // tentative, confirmed, coasting or dropped
 	Sources []string `json:"sources,omitempty"` // IDs of the measurements used since the last point
-	Hits    int      `json:"hits,omitempty"`
+	// Withdrawn are measurements that an earlier point of this track gave as
+	// sources and that the tracker no longer takes to be of it, because it
+	// changed its mind. Another track may name them again; the newest point that
+	// names a measurement says where it belongs.
+	Withdrawn []string `json:"withdrawn,omitempty"`
+	Hits      int      `json:"hits,omitempty"`
 	// Length and its deviation in metres, from trackers that estimate it.
 	Length      float64 `json:"length_m,omitempty"`
 	LengthSigma float64 `json:"length_sigma_m,omitempty"`
@@ -240,6 +245,10 @@ type TrackPoint struct {
 	// Warnings are the kinds of finding about what the entity says of itself,
 	// such as FalsePosition. From consistency checks.
 	Warnings []string `json:"warnings,omitempty"`
+	// Library is the ID of the library of radar signatures that classes and
+	// length come from, if any did: a point is only comparable with others of
+	// the same library.
+	Library string `json:"library,omitempty"`
 }
 
 // Key is where a file goes under the input or output prefix: a folder for each
